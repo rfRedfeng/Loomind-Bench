@@ -69,6 +69,8 @@ class SiteConfig(BaseModel):
     redact_rules: List[RedactRule] = Field(default_factory=list)
     project_aliases: Dict[str, str] = Field(default_factory=dict)
     usage_plugin_id: str = "usage-tracker"
+    activity_plugin_id: str = "desktop-git"
+    evidence_plugin_id: str = "legacy-evidence"
     extra_templates_dir: str = ""
     extra_static_dir: str = ""
     custom_pages: List[CustomPageConfig] = Field(default_factory=list)

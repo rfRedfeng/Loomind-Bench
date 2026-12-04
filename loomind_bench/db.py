@@ -724,9 +724,19 @@ class LoomindDB(ConnectionsMixin):
                     (cutoff_ts,),
                 ).fetchall()
 
-            git_row = conn.execute("SELECT payload_json FROM plugin_data WHERE plugin_id = 'git-tracker'").fetchone()
+            _act_pid = getattr(self.config, "activity_plugin_id", "desktop-git")
+            _evd_pid = getattr(self.config, "evidence_plugin_id", "legacy-evidence")
+            git_row = conn.execute(
+                "SELECT payload_json FROM plugin_data WHERE plugin_id = ?", (_act_pid,)
+            ).fetchone()
             if not git_row:
-                git_row = conn.execute("SELECT payload_json FROM plugin_data WHERE plugin_id = 'legacy-evidence'").fetchone()
+                git_row = conn.execute(
+                    "SELECT payload_json FROM plugin_data WHERE plugin_id = ?", (_evd_pid,)
+                ).fetchone()
+            if not git_row:
+                git_row = conn.execute(
+                    "SELECT payload_json FROM plugin_data WHERE plugin_id = 'git-tracker'"
+                ).fetchone()
 
         items: List[Dict[str, Any]] = []
         for ev in ev_rows:
@@ -789,6 +799,96 @@ class LoomindDB(ConnectionsMixin):
                             "_sort": float(c_ts),
                         }
                     )
+
+        # 采集器聚合好的 activities（git-tracker / desktop-git 等）
+        if git_row:
+            try:
+                gdata2 = json.loads(git_row["payload_json"] or "{}")
+            except Exception:
+                gdata2 = {}
+            for a in gdata2.get("activities") or []:
+                if not isinstance(a, dict):
+                    continue
+                d = str(a.get("date") or "")
+                if not d or d < cutoff_date:
+                    continue
+                pslug = str(a.get("slug") or "")
+                if target_slug and pslug != target_slug:
+                    continue
+                pinfo = proj_map.get(pslug) or {}
+                internal = bool(a.get("internal")) or (pinfo.get("visibility") == "internal")
+                try:
+                    c_ts = datetime.strptime(d, "%Y-%m-%d").timestamp()
+                except Exception:
+                    c_ts = 0.0
+                items.append(
+                    {
+                        "source": "git",
+                        "slug": pslug,
+                        "project_name": a.get("project") or pinfo.get("name") or pslug,
+                        "kind": "commit",
+                        "actor": "git",
+                        "summary": "内部项目提交（细节不公开）" if internal else str(a.get("text") or ""),
+                        "detail": "",
+                        "hash": "" if internal else str(a.get("h") or ""),
+                        "date": d,
+                        "at": str(a.get("at") or ""),
+                        "created_at": d,
+                        "internal": internal,
+                        "_sort": float(c_ts),
+                    }
+                )
+
+        # 插件上报（按 天+插件 聚合；有失败则单列）
+        try:
+            with self._connect() as _conn2:
+                pr_rows = _conn2.execute(
+                    "SELECT plugin_id, status, error, received_at FROM plugin_reports "
+                    "WHERE received_at >= ? ORDER BY received_at DESC",
+                    (cutoff_date,),
+                ).fetchall()
+        except Exception as _exc:
+            logger.debug("plugin_reports 查询失败: %s", _exc)
+            pr_rows = []
+        _agg = {}
+        for r in pr_rows:
+            d = str(r["received_at"] or "")[:10]
+            if not d:
+                continue
+            pid = str(r["plugin_id"])
+            a = _agg.setdefault((d, pid), {"n": 0, "failed": 0, "last": "", "err": ""})
+            a["n"] += 1
+            if not a["last"] or str(r["received_at"]) > a["last"]:
+                a["last"] = str(r["received_at"])
+            if str(r["status"]) != "ok":
+                a["failed"] += 1
+                a["err"] = str(r["error"] or "")
+        for (d, pid), a in _agg.items():
+            if target_slug:
+                continue
+            try:
+                c_ts = datetime.strptime(d, "%Y-%m-%d").timestamp() + 1
+            except Exception:
+                c_ts = 0.0
+            ok_n = a["n"] - a["failed"]
+            summary = "采集上报 %d 次" % ok_n if a["failed"] == 0 else "采集上报 %d 次，失败 %d 次：%s" % (ok_n, a["failed"], a["err"][:60])
+            items.append(
+                {
+                    "source": "plugin",
+                    "slug": "",
+                    "project_name": pid,
+                    "kind": "ingest",
+                    "actor": pid,
+                    "summary": summary,
+                    "detail": "",
+                    "hash": "",
+                    "date": d,
+                    "at": str(a["last"])[11:16],
+                    "created_at": a["last"],
+                    "internal": False,
+                    "_sort": float(c_ts),
+                }
+            )
 
         items.sort(key=lambda x: (x["date"], x["_sort"], x["at"]), reverse=True)
         for it in items:
@@ -1158,6 +1258,124 @@ class LoomindDB(ConnectionsMixin):
                 except Exception:
                     pass
                 raise
+
+    def append_schedule(
+        self,
+        date: str,
+        title: str,
+        time: str = "",
+        note: str = "",
+        by: str = "",
+    ) -> Dict[str, Any]:
+        """写入/更新一条日程（同 date+title 覆盖），存 site_kv['schedule'].items。"""
+        date = (date or "").strip()
+        title = (title or "").strip()
+        if not date or not title:
+            raise ValueError("date 与 title 均不能为空")
+        _, _, day = self._connect_meta() if hasattr(self, "_connect_meta") else (None, None, None)
+        now_ts = now_ts_val()
+        now_iso = iso_from_ts(now_ts)
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute("SELECT value_json FROM site_kv WHERE key='schedule'").fetchone()
+                data = json.loads(row["value_json"]) if row else {}
+                items = [i for i in (data.get("items") or [])
+                         if not (str(i.get("date")) == date and str(i.get("title")) == title)]
+                items.append({"date": date, "title": title, "time": time or "", "note": note or ""})
+                items.sort(key=lambda x: (str(x.get("date") or ""), str(x.get("time") or "")))
+                data["items"] = items
+                data["updated_at"] = date
+                conn.execute(
+                    """
+                    INSERT INTO site_kv (key, value_json, updated_at) VALUES (?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at
+                    """,
+                    ("schedule", json.dumps(data, ensure_ascii=False), now_iso),
+                )
+                conn.execute(
+                    "INSERT INTO events (slug, kind, actor, summary, detail, created_at, created_ts) "
+                    "VALUES (?, 'schedule', ?, ?, '', ?, ?)",
+                    ("", by or "agent", "%s %s" % (date, title), now_iso, now_ts),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+        if self.event_bus:
+            self._publish("schedule", {"date": date, "title": title})
+        return {"ok": True, "date": date, "title": title, "count": len(items)}
+
+    def upsert_project_detail(
+        self,
+        slug: str,
+        blocks: Optional[Dict[str, Any]] = None,
+        issues: Optional[List[Dict[str, Any]]] = None,
+        resources: Optional[List[Dict[str, Any]]] = None,
+        next_step: Optional[str] = None,
+        by: str = "",
+    ) -> Dict[str, Any]:
+        """合并写入项目详情块（按块名覆盖，其余保留），可同时更新 next。"""
+        now_ts = now_ts_val()
+        now_iso = iso_from_ts(now_ts)
+        with self._connect() as conn:
+            resolved = self.resolve_project_slug(conn, slug or "")
+            if not resolved:
+                return {"ok": False, "reason": "project_not_found", "slug": slug}
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                row = conn.execute(
+                    "SELECT blocks_json, issues_json, resources_json FROM projects WHERE slug=?",
+                    (resolved,),
+                ).fetchone()
+
+                def _load(raw):
+                    try:
+                        return json.loads(raw) if raw else None
+                    except Exception:
+                        return None
+
+                cur_blocks = _load(row["blocks_json"] if row else None) or {}
+                cur_issues = _load(row["issues_json"] if row else None) or []
+                cur_res = _load(row["resources_json"] if row else None) or []
+
+                if isinstance(blocks, dict):
+                    for k, v in blocks.items():
+                        cur_blocks[str(k)] = v
+                if isinstance(issues, list):
+                    cur_issues = issues + [i for i in cur_issues if i not in issues]
+                if isinstance(resources, list):
+                    cur_res = resources + [i for i in cur_res if i not in resources]
+
+                sets = ["blocks_json=?", "issues_json=?", "resources_json=?", "updated_at=?"]
+                vals = [json.dumps(cur_blocks, ensure_ascii=False),
+                        json.dumps(cur_issues, ensure_ascii=False),
+                        json.dumps(cur_res, ensure_ascii=False), now_iso]
+                if next_step is not None:
+                    sets.insert(0, "next=?")
+                    vals.insert(0, str(next_step))
+                conn.execute("UPDATE projects SET %s WHERE slug=?" % ", ".join(sets), vals + [resolved])
+
+                changed = ", ".join(list(blocks.keys()) if isinstance(blocks, dict) else []) or "detail"
+                conn.execute(
+                    "INSERT INTO events (slug, kind, actor, summary, detail, created_at, created_ts) "
+                    "VALUES (?, 'progress', ?, ?, '', ?, ?)",
+                    (resolved, by or "agent", "详情更新：%s" % changed, now_iso, now_ts),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+        if self.event_bus:
+            self._publish("progress", {"slug": resolved})
+        return {"ok": True, "slug": resolved,
+                "blocks": len(cur_blocks), "issues": len(cur_issues), "resources": len(cur_res)}
 
     def render_llms_txt(self) -> str:
         st = self.get_status()

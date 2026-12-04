@@ -234,6 +234,41 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         """Read collector health, freshness, source bindings and diagnostics before using collected data."""
         return db.get_connections()
 
+    @mcp.tool()
+    def loomind_schedule(
+        date: str,
+        title: str,
+        time: str = "",
+        note: str = "",
+        by: str = "",
+    ) -> Dict[str, Any]:
+        """Add or update a confirmed schedule entry (date YYYY-MM-DD + title)."""
+        _require_write()
+        try:
+            return db.append_schedule(date=date, title=title, time=time, note=note,
+                                      by=_resolve_actor(by))
+        except Exception as exc:
+            return {"ok": False, "reason": "schedule_failed", "error": str(exc)}
+
+    @mcp.tool()
+    def loomind_project_detail(
+        slug: str,
+        blocks: Optional[Dict[str, Any]] = None,
+        issues: Optional[List[Dict[str, Any]]] = None,
+        resources: Optional[List[Dict[str, Any]]] = None,
+        next_step: Optional[str] = None,
+        by: str = "",
+    ) -> Dict[str, Any]:
+        """Merge project detail blocks (modules / issues / resources) and optionally update next step."""
+        _require_write()
+        try:
+            return db.upsert_project_detail(
+                slug=slug, blocks=blocks, issues=issues, resources=resources,
+                next_step=next_step, by=_resolve_actor(by),
+            )
+        except Exception as exc:
+            return {"ok": False, "reason": "detail_failed", "error": str(exc)}
+
     @mcp.resource("loomind://now")
     def resource_now() -> str:
         """Live JSON snapshot of current focus, available, claimed, blocked, and recent events."""

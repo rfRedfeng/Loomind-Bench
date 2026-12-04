@@ -25,7 +25,7 @@ dev = [
 ]
 
 [project.scripts]
-loomind = "loomind.cli:main"
+loomind = "loomind_bench.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["."]

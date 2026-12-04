@@ -95,7 +95,7 @@
 .venv/bin/python -m loomind_bench serve --port 8130
 ```
 
-完整步骤见 [SETUP.md](SETUP.md)：认证、systemd 服务、采集器、故障排查。
+完整步骤见 [install.md](install.md)：认证、systemd 服务、采集器、故障排查。
 
 ### 让 AI 装
 

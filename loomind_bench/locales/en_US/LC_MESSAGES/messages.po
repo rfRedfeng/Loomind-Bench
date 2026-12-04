@@ -1,0 +1,1458 @@
+# English (United States) translations for Loomind.
+# Copyright (C) 2026 ORGANIZATION
+# This file is distributed under the same license as the Loomind project.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Loomind 2.0.0\n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-04 18:42+0800\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language: en_US\n"
+"Language-Team: en_US <LL@li.org>\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.19.0\n"
+
+#: browser_messages.py:6
+msgid "Characters"
+msgstr "Characters"
+
+#: browser_messages.py:6
+msgid "Changes saved"
+msgstr "Changes saved"
+
+#: browser_messages.py:6
+msgid "Claim released"
+msgstr "Claim released"
+
+#: browser_messages.py:7 templates/partials/now_board.html:68 templates/project_detail.html:32
+msgid "Confirm force release?"
+msgstr "Confirm force release?"
+
+#: browser_messages.py:7 templates/partials/now_board.html:68
+msgid "Force release"
+msgstr "Force release"
+
+#: browser_messages.py:8
+msgid "The operation failed. Please try again."
+msgstr "The operation failed. Please try again."
+
+#: browser_messages.py:9
+msgid "Live connection"
+msgstr "Live connection"
+
+#: browser_messages.py:9
+msgid "Reconnecting"
+msgstr "Reconnecting"
+
+#: browser_messages.py:10
+msgid "Your draft could not be kept in this browser. Save your work before leaving this page."
+msgstr "Your draft could not be kept in this browser. Save your work before leaving this page."
+
+#: db.py:1216
+msgid "Workspace export"
+msgstr "Workspace export"
+
+#: db.py:1217
+#, python-format
+msgid "Generated: %(time)s"
+msgstr "Generated: %(time)s"
+
+#: db.py:1218 web_render.py:18
+msgid "Collaboration"
+msgstr "Collaboration"
+
+#: db.py:1221
+#, python-format
+msgid "Focus: %(name)s"
+msgstr "Focus: %(name)s"
+
+#: db.py:1222 templates/overview.html:67 templates/projects.html:22
+#, python-format
+msgid "Next: %(text)s"
+msgstr "Next: %(text)s"
+
+#: db.py:1223
+#, python-format
+msgid "Status: %(status)s · Deadline: %(deadline)s · Days remaining: %(days)s"
+msgstr "Status: %(status)s · Deadline: %(deadline)s · Days remaining: %(days)s"
+
+#: db.py:1226
+#, python-format
+msgid "Claim: %(slug)s · %(actor)s · %(minutes)s min remaining · %(action)s"
+msgstr "Claim: %(slug)s · %(actor)s · %(minutes)s min remaining · %(action)s"
+
+#: db.py:1228
+#, python-format
+msgid "Available: %(slug)s · %(action)s"
+msgstr "Available: %(slug)s · %(action)s"
+
+#: db.py:1231 templates/projects.html:4 web_render.py:20
+msgid "Projects"
+msgstr "Projects"
+
+#: db.py:1236
+msgid "Purpose"
+msgstr "Purpose"
+
+#: db.py:1236 templates/overview.html:32 templates/partials/now_board.html:24
+msgid "Current status"
+msgstr "Current status"
+
+#: db.py:1236 templates/overview.html:33 templates/partials/now_board.html:25
+msgid "Next step"
+msgstr "Next step"
+
+#: db.py:1236
+msgid "Deadline"
+msgstr "Deadline"
+
+#: db.py:1240
+msgid "Path"
+msgstr "Path"
+
+#: db.py:1241 templates/overview.html:77 templates/partials/now_board.html:5
+#: templates/project_detail.html:163
+msgid "Open decisions"
+msgstr "Open decisions"
+
+#: db.py:1243 templates/partials/now_board.html:131
+msgid "Blocking"
+msgstr "Blocking"
+
+#: db.py:1245 server.py:346 templates/ideas.html:4 web_render.py:21
+msgid "Ideas"
+msgstr "Ideas"
+
+#: db.py:1247 templates/ideas.html:18 templates/ideas.html:20 templates/ideas.html:53
+#: templates/overview.html:108
+msgid "Uncategorized"
+msgstr "Uncategorized"
+
+#: db.py:1248
+msgid "Actions"
+msgstr "Actions"
+
+#: db.py:1250 templates/connections.html:4 web_render.py:28
+msgid "Connections"
+msgstr "Connections"
+
+#: db.py:1253
+#, python-format
+msgid "Last report: %(time)s"
+msgstr "Last report: %(time)s"
+
+#: db.py:1253 i18n.py:103 i18n.py:119 server.py:493 templates/connections.html:24
+#: templates/connections.html:50
+msgid "Unknown"
+msgstr "Unknown"
+
+#: db.py:1255 templates/connections.html:9 templates/connections.html:49
+msgid "Unbound"
+msgstr "Unbound"
+
+#: i18n.py:135 templates/usage.html:61 web_render.py:304
+msgid "Today"
+msgstr "Today"
+
+#: i18n.py:137 web_render.py:306
+msgid "Yesterday"
+msgstr "Yesterday"
+
+#: i18n.py:144
+#, python-format
+msgid "Unknown status: %(value)s"
+msgstr "Unknown status: %(value)s"
+
+#: i18n.py:148
+#, python-format
+msgid "Unknown stage: %(value)s"
+msgstr "Unknown stage: %(value)s"
+
+#: messages.py:9
+msgid "Active"
+msgstr "Active"
+
+#: messages.py:9
+msgid "Wrapping up"
+msgstr "Wrapping up"
+
+#: messages.py:10
+msgid "Deadline driven"
+msgstr "Deadline driven"
+
+#: messages.py:10
+msgid "Maintained"
+msgstr "Maintained"
+
+#: messages.py:10
+msgid "Paused"
+msgstr "Paused"
+
+#: messages.py:11
+msgid "Idea"
+msgstr "Idea"
+
+#: messages.py:11
+msgid "Developing"
+msgstr "Developing"
+
+#: messages.py:11
+msgid "Proposal"
+msgstr "Proposal"
+
+#: messages.py:12
+msgid "Drafted"
+msgstr "Drafted"
+
+#: messages.py:12
+msgid "Untriaged"
+msgstr "Untriaged"
+
+#: messages.py:14
+#, python-format
+msgid "%(field)s is required."
+msgstr "%(field)s is required."
+
+#: messages.py:15
+#, python-format
+msgid "%(field)s must be at most %(max)d characters (received %(actual)d)."
+msgstr "%(field)s must be at most %(max)d characters (received %(actual)d)."
+
+#: messages.py:16
+#, python-format
+msgid "%(field)s contains a disallowed phrase: %(phrase)s."
+msgstr "%(field)s contains a disallowed phrase: %(phrase)s."
+
+#: messages.py:17
+#, python-format
+msgid "%(field)s must not contain HH:MM timestamps."
+msgstr "%(field)s must not contain HH:MM timestamps."
+
+#: messages.py:18
+#, python-format
+msgid "%(field)s has an unknown value."
+msgstr "%(field)s has an unknown value."
+
+#: messages.py:19
+msgid "stage and stage_code must identify the same stage."
+msgstr "stage and stage_code must identify the same stage."
+
+#: messages.py:20
+#, python-format
+msgid "Invalid value for %(field)s."
+msgstr "Invalid value for %(field)s."
+
+#: messages.py:23
+#, python-format
+msgid "Project %(slug)s was not found."
+msgstr "Project %(slug)s was not found."
+
+#: messages.py:24
+#, python-format
+msgid "Claim the parent project %(parent)s instead."
+msgstr "Claim the parent project %(parent)s instead."
+
+#: messages.py:25
+#, python-format
+msgid "Project %(slug)s is paused."
+msgstr "Project %(slug)s is paused."
+
+#: messages.py:26
+#, python-format
+msgid "Project %(slug)s has an unknown status and cannot be claimed."
+msgstr "Project %(slug)s has an unknown status and cannot be claimed."
+
+#: messages.py:27
+#, python-format
+msgid "Project %(slug)s is not available to agents."
+msgstr "Project %(slug)s is not available to agents."
+
+#: messages.py:28
+#, python-format
+msgid "Project %(slug)s is blocked by an open decision."
+msgstr "Project %(slug)s is blocked by an open decision."
+
+#: messages.py:29
+#, python-format
+msgid "Project %(slug)s is already claimed by %(claimed_by)s."
+msgstr "Project %(slug)s is already claimed by %(claimed_by)s."
+
+#: messages.py:30 messages.py:31
+msgid "Only the claim owner can release this project."
+msgstr "Only the claim owner can release this project."
+
+#: messages.py:32
+#, python-format
+msgid "Project %(slug)s has no active claim."
+msgstr "Project %(slug)s has no active claim."
+
+#: messages.py:35
+msgid "Imported snapshot only; no protocol report has been received."
+msgstr "Imported snapshot only; no protocol report has been received."
+
+#: messages.py:36
+msgid "No collection report has been received."
+msgstr "No collection report has been received."
+
+#: messages.py:37
+msgid "No new report within the configured timeout."
+msgstr "No new report within the configured timeout."
+
+#: messages.py:38
+msgid "Collection failed."
+msgstr "Collection failed."
+
+#: messages.py:39
+msgid "Some collection inputs failed."
+msgstr "Some collection inputs failed."
+
+#: messages.py:40
+msgid "Heartbeat received; no usable snapshot yet."
+msgstr "Heartbeat received; no usable snapshot yet."
+
+#: messages.py:41
+msgid "No data timestamp; freshness cannot be verified."
+msgstr "No data timestamp; freshness cannot be verified."
+
+#: messages.py:42
+msgid "The data timestamp exceeds the freshness threshold."
+msgstr "The data timestamp exceeds the freshness threshold."
+
+#: messages.py:43
+msgid "Collection succeeded and the data is fresh."
+msgstr "Collection succeeded and the data is fresh."
+
+#: messages.py:44
+msgid "Manually maintained; no automatic collection."
+msgstr "Manually maintained; no automatic collection."
+
+#: messages.py:45
+msgid "Registered but not connected yet."
+msgstr "Registered but not connected yet."
+
+#: messages.py:46
+msgid "No collector is bound to this source."
+msgstr "No collector is bound to this source."
+
+#: messages.py:47
+msgid "No independent result has been reported for this source."
+msgstr "No independent result has been reported for this source."
+
+#: messages.py:65
+msgid "Internal project commit (details withheld)"
+msgstr "Internal project commit (details withheld)"
+
+#: messages.py:66
+#, python-format
+msgid "Claimed: %(action)s"
+msgstr "Claimed: %(action)s"
+
+#: messages.py:67
+msgid "Claim returned"
+msgstr "Claim returned"
+
+#: messages.py:68
+msgid "Claim released by an administrator"
+msgstr "Claim released by an administrator"
+
+#: messages.py:69
+msgid "Completed and returned"
+msgstr "Completed and returned"
+
+#: messages.py:70
+#, python-format
+msgid "Idea recorded: %(title)s"
+msgstr "Idea recorded: %(title)s"
+
+#: messages.py:71
+#, python-format
+msgid "Decision opened: %(question)s"
+msgstr "Decision opened: %(question)s"
+
+#: messages.py:91
+msgid "Awaiting decision"
+msgstr "Awaiting decision"
+
+#: server.py:147
+msgid "Authentication required."
+msgstr "Authentication required."
+
+#: server.py:147
+msgid "You do not have permission for this operation."
+msgstr "You do not have permission for this operation."
+
+#: server.py:148
+msgid "The requested resource was not found."
+msgstr "The requested resource was not found."
+
+#: server.py:148
+msgid "The request conflicts with the current state."
+msgstr "The request conflicts with the current state."
+
+#: server.py:149
+msgid "The request contains invalid values."
+msgstr "The request contains invalid values."
+
+#: server.py:204
+#, python-format
+msgid "Project: %(name)s"
+msgstr "Project: %(name)s"
+
+#: server.py:264
+msgid "Invalid token. Check your read or write token."
+msgstr "Invalid token. Check your read or write token."
+
+#: server.py:293
+msgid "Filter available projects"
+msgstr "Filter available projects"
+
+#: server.py:341
+#, python-format
+msgid "Current focus: %(name)s"
+msgstr "Current focus: %(name)s"
+
+#: server.py:341 templates/overview.html:46 templates/partials/now_board.html:38
+msgid "No primary project selected"
+msgstr "No primary project selected"
+
+#: server.py:343
+msgid "Days remaining"
+msgstr "Days remaining"
+
+#: server.py:344 templates/partials/now_board.html:44
+msgid "Active claims"
+msgstr "Active claims"
+
+#: server.py:345 templates/overview.html:51
+msgid "Active projects"
+msgstr "Active projects"
+
+#: server.py:394
+msgid "Search projects"
+msgstr "Search projects"
+
+#: server.py:525
+#, python-format
+msgid "Workspace: %(name)s"
+msgstr "Workspace: %(name)s"
+
+#: templates/overview.html:5 templates/project_detail.html:59 web_render.py:19
+msgid "Overview"
+msgstr "Overview"
+
+#: templates/calendar.html:4 web_render.py:22
+msgid "Calendar"
+msgstr "Calendar"
+
+#: templates/activity.html:4 web_render.py:23
+msgid "Activity"
+msgstr "Activity"
+
+#: templates/usage.html:4 web_render.py:24
+msgid "Usage"
+msgstr "Usage"
+
+#: web_render.py:29
+msgid "Settings"
+msgstr "Settings"
+
+#: web_render.py:209
+#, python-format
+msgid "%(name)s delivery"
+msgstr "%(name)s delivery"
+
+#: web_render.py:250
+msgid "Delivery"
+msgstr "Delivery"
+
+#: web_render.py:250
+msgid "Scheduled"
+msgstr "Scheduled"
+
+#: web_render.py:298
+msgid "New"
+msgstr "New"
+
+#: web_render.py:305
+#, python-format
+msgid "%(cost)s · Yesterday: %(tokens)s"
+msgstr "%(cost)s · Yesterday: %(tokens)s"
+
+#: templates/usage.html:61 web_render.py:307
+msgid "Last 7 days"
+msgstr "Last 7 days"
+
+#: web_render.py:308 web_render.py:310
+#, python-format
+msgid "%(cost)s · Active days: %(days)s"
+msgstr "%(cost)s · Active days: %(days)s"
+
+#: web_render.py:309
+msgid "All time"
+msgstr "All time"
+
+#: web_render.py:311
+msgid "Daily average"
+msgstr "Daily average"
+
+#: web_render.py:312
+msgid "Total divided by active days"
+msgstr "Total divided by active days"
+
+#: web_render.py:348
+msgid "No records"
+msgstr "No records"
+
+#: templates/activity.html:5
+msgid "Workbench events and repository commits grouped by date."
+msgstr "Workbench events and repository commits grouped by date."
+
+#: templates/activity.html:25 templates/overview.html:96
+msgid "No activity yet"
+msgstr "No activity yet"
+
+#: templates/base.html:14
+msgid "Skip to main content"
+msgstr "Skip to main content"
+
+#: templates/base.html:19
+msgid "Open menu"
+msgstr "Open menu"
+
+#: templates/base.html:21
+msgid "Live workbench"
+msgstr "Live workbench"
+
+#: templates/base.html:24
+msgid "Main navigation"
+msgstr "Main navigation"
+
+#: templates/base.html:43
+msgid "Writable"
+msgstr "Writable"
+
+#: templates/base.html:43
+msgid "Read only"
+msgstr "Read only"
+
+#: templates/base.html:45
+msgid "Toggle light / dark theme"
+msgstr "Toggle light / dark theme"
+
+#: templates/base.html:45
+msgid "Toggle light or dark theme"
+msgstr "Toggle light or dark theme"
+
+#: templates/base.html:49
+msgid "Quick navigation"
+msgstr "Quick navigation"
+
+#: templates/base.html:57
+msgid "Workspace menu"
+msgstr "Workspace menu"
+
+#: templates/base.html:61
+msgid "Close menu"
+msgstr "Close menu"
+
+#: templates/base.html:63
+msgid "Main menu"
+msgstr "Main menu"
+
+#: templates/base.html:71
+msgid "System menu"
+msgstr "System menu"
+
+#: templates/base.html:79
+#, python-format
+msgid "Live service · %(date)s"
+msgstr "Live service · %(date)s"
+
+#: templates/calendar.html:5
+msgid "Confirmed delivery deadlines and scheduled events."
+msgstr "Confirmed delivery deadlines and scheduled events."
+
+#: templates/calendar.html:7
+msgid "Delivery deadline"
+msgstr "Delivery deadline"
+
+#: templates/calendar.html:7
+msgid "Personal schedule"
+msgstr "Personal schedule"
+
+#: templates/calendar.html:31
+msgid "Dates"
+msgstr "Dates"
+
+#: templates/calendar.html:37
+msgid "No scheduled dates"
+msgstr "No scheduled dates"
+
+#: templates/connections.html:5
+msgid ""
+"Collector connectivity, data freshness and source bindings. Failed collections retain the last "
+"usable snapshot."
+msgstr ""
+"Collector connectivity, data freshness and source bindings. Failed collections retain the last "
+"usable snapshot."
+
+#: templates/connections.html:6
+msgid "Health refreshes every minute"
+msgstr "Health refreshes every minute"
+
+#: templates/connections.html:6
+msgid "JSON API"
+msgstr "JSON API"
+
+#: templates/connections.html:6
+msgid "Agents can call loomind_connections"
+msgstr "Agents can call loomind_connections"
+
+#: templates/connections.html:9
+msgid "Healthy"
+msgstr "Healthy"
+
+#: templates/connections.html:9
+msgid "Partial failure"
+msgstr "Partial failure"
+
+#: templates/connections.html:9
+msgid "Collection failed"
+msgstr "Collection failed"
+
+#: templates/connections.html:9
+msgid "Report timed out"
+msgstr "Report timed out"
+
+#: templates/connections.html:9
+msgid "Stale data"
+msgstr "Stale data"
+
+#: templates/connections.html:9
+msgid "Unverified"
+msgstr "Unverified"
+
+#: templates/connections.html:9
+msgid "No collection yet"
+msgstr "No collection yet"
+
+#: templates/connections.html:9
+msgid "Manual"
+msgstr "Manual"
+
+#: templates/connections.html:9
+msgid "Not connected"
+msgstr "Not connected"
+
+#: templates/connections.html:11
+#, python-format
+msgid "Health evaluated at %(time)s"
+msgstr "Health evaluated at %(time)s"
+
+#: templates/connections.html:12
+msgid "Collector health"
+msgstr "Collector health"
+
+#: templates/connections.html:18 templates/connections.html:46
+msgid "Collector diagnostic"
+msgstr "Collector diagnostic"
+
+#: templates/connections.html:19
+msgid "Unregistered: default timeout and freshness thresholds apply."
+msgstr "Unregistered: default timeout and freshness thresholds apply."
+
+#: templates/connections.html:21
+msgid "Collector ID"
+msgstr "Collector ID"
+
+#: templates/connections.html:22
+msgid "Last report"
+msgstr "Last report"
+
+#: templates/connections.html:22
+msgid "No protocol report"
+msgstr "No protocol report"
+
+#: templates/connections.html:23 templates/connections.html:51
+msgid "Last full success"
+msgstr "Last full success"
+
+#: templates/connections.html:23 templates/connections.html:28 templates/connections.html:51
+msgid "None"
+msgstr "None"
+
+#: templates/connections.html:24
+msgid "Data timestamp"
+msgstr "Data timestamp"
+
+#: templates/connections.html:25
+msgid "Recent success rate"
+msgstr "Recent success rate"
+
+#: templates/connections.html:25
+#, python-format
+msgid "%(count)d collection"
+msgid_plural "%(count)d collections"
+msgstr[0] "%(count)d collection"
+msgstr[1] "%(count)d collections"
+
+#: templates/connections.html:26
+msgid "Consecutive incomplete collections"
+msgstr "Consecutive incomplete collections"
+
+#: templates/connections.html:27
+msgid "Report timeout / Freshness limit"
+msgstr "Report timeout / Freshness limit"
+
+#: templates/connections.html:28
+msgid "Bound sources"
+msgstr "Bound sources"
+
+#: templates/connections.html:30
+#, python-format
+msgid "Retained snapshot from %(time)s; the latest collection failed."
+msgstr "Retained snapshot from %(time)s; the latest collection failed."
+
+#: templates/connections.html:31
+msgid "Report history"
+msgstr "Report history"
+
+#: templates/connections.html:34
+msgid "No collectors or snapshots yet. Register a collector and submit a report."
+msgstr "No collectors or snapshots yet. Register a collector and submit a report."
+
+#: templates/connections.html:38
+msgid "Registered sources"
+msgstr "Registered sources"
+
+#: templates/connections.html:48
+msgid "Source ID / Mode"
+msgstr "Source ID / Mode"
+
+#: templates/connections.html:49
+msgid "Collector"
+msgstr "Collector"
+
+#: templates/connections.html:50
+msgid "Data timestamp / Count"
+msgstr "Data timestamp / Count"
+
+#: templates/connections.html:55
+msgid "No sources registered."
+msgstr "No sources registered."
+
+#: templates/ideas.html:5
+msgid "Ideas and drafts with shared web and MCP editing."
+msgstr "Ideas and drafts with shared web and MCP editing."
+
+#: templates/ideas.html:9
+msgid "Search ideas"
+msgstr "Search ideas"
+
+#: templates/ideas.html:11
+msgid "All"
+msgstr "All"
+
+#: templates/ideas.html:24 templates/overview.html:113
+msgid "No ideas yet"
+msgstr "No ideas yet"
+
+#: templates/ideas.html:29
+msgid "＋ Add an idea"
+msgstr "＋ Add an idea"
+
+#: templates/ideas.html:31
+msgid "Idea title"
+msgstr "Idea title"
+
+#: templates/ideas.html:31 templates/settings.html:24
+msgid "Title"
+msgstr "Title"
+
+#: templates/ideas.html:32
+msgid "Idea category"
+msgstr "Idea category"
+
+#: templates/ideas.html:32
+msgid "Category (optional)"
+msgstr "Category (optional)"
+
+#: templates/ideas.html:33
+msgid "Idea stage"
+msgstr "Idea stage"
+
+#: templates/ideas.html:40 templates/partials/now_board.html:144
+msgid "Related project"
+msgstr "Related project"
+
+#: templates/ideas.html:40
+msgid "Project slug (optional)"
+msgstr "Project slug (optional)"
+
+#: templates/ideas.html:41
+msgid "Summary"
+msgstr "Summary"
+
+#: templates/ideas.html:41
+msgid "Summary (up to 150 characters)"
+msgstr "Summary (up to 150 characters)"
+
+#: templates/ideas.html:42
+msgid "Idea body"
+msgstr "Idea body"
+
+#: templates/ideas.html:42
+msgid "Body (Markdown supported)"
+msgstr "Body (Markdown supported)"
+
+#: templates/ideas.html:43
+msgid "Save idea"
+msgstr "Save idea"
+
+#: templates/ideas.html:53
+msgid "· Related project"
+msgstr "· Related project"
+
+#: templates/ideas.html:53 templates/overview.html:110
+#, python-format
+msgid "Updated %(date)s"
+msgstr "Updated %(date)s"
+
+#: templates/ideas.html:55
+msgid "Key point"
+msgstr "Key point"
+
+#: templates/ideas.html:58
+#, python-format
+msgid "Source: %(source)s"
+msgstr "Source: %(source)s"
+
+#: templates/ideas.html:58
+#, python-format
+msgid "%(count)d discussion"
+msgid_plural "%(count)d discussions"
+msgstr[0] "%(count)d discussion"
+msgstr[1] "%(count)d discussions"
+
+#: templates/ideas.html:61
+msgid "Discussion"
+msgstr "Discussion"
+
+#: templates/login.html:7
+msgid "Sign in ·"
+msgstr "Sign in ·"
+
+#: templates/login.html:16
+msgid "Enter your access token"
+msgstr "Enter your access token"
+
+#: templates/login.html:22
+msgid "Access token"
+msgstr "Access token"
+
+#: templates/login.html:23
+msgid "Read or write token"
+msgstr "Read or write token"
+
+#: templates/login.html:24
+msgid "Open workbench"
+msgstr "Open workbench"
+
+#: templates/now.html:5
+msgid "Collaboration workbench"
+msgstr "Collaboration workbench"
+
+#: templates/now.html:6
+msgid "Live claims, progress updates and timeline shared with MCP tools."
+msgstr "Live claims, progress updates and timeline shared with MCP tools."
+
+#: templates/now.html:9
+msgid "Connecting"
+msgstr "Connecting"
+
+#: templates/overview.html:17 templates/partials/now_board.html:11
+msgid "Current focus"
+msgstr "Current focus"
+
+#: templates/overview.html:17
+msgid "Primary focus · Delivery first"
+msgstr "Primary focus · Delivery first"
+
+#: templates/overview.html:22 templates/partials/now_board.html:18
+msgid "Primary focus"
+msgstr "Primary focus"
+
+#: templates/overview.html:26 templates/projects.html:19
+#, python-format
+msgid "Claimed by %(actor)s"
+msgstr "Claimed by %(actor)s"
+
+#: templates/overview.html:38 templates/partials/now_board.html:30
+msgid "Time remaining"
+msgstr "Time remaining"
+
+#: templates/overview.html:38 templates/partials/now_board.html:30 templates/project_detail.html:76
+msgid "day"
+msgid_plural "days"
+msgstr[0] "day"
+msgstr[1] "days"
+
+#: templates/overview.html:38 templates/project_detail.html:20
+#, python-format
+msgid "Due %(date)s"
+msgstr "Due %(date)s"
+
+#: templates/overview.html:40 templates/partials/now_board.html:32
+msgid "Current stage"
+msgstr "Current stage"
+
+#: templates/overview.html:40 templates/partials/now_board.html:32
+msgid "No fixed deadline"
+msgstr "No fixed deadline"
+
+#: templates/overview.html:42
+msgid "Open workspace →"
+msgstr "Open workspace →"
+
+#: templates/overview.html:51
+msgid "View all projects →"
+msgstr "View all projects →"
+
+#: templates/overview.html:61 templates/projects.html:16
+#, python-format
+msgid "Due %(date)s · %(days)s day remaining"
+msgid_plural "Due %(date)s · %(days)s days remaining"
+msgstr[0] "Due %(date)s · %(days)s day remaining"
+msgstr[1] "Due %(date)s · %(days)s days remaining"
+
+#: templates/overview.html:62 templates/partials/now_board.html:98 templates/projects.html:17
+msgid "Internal"
+msgstr "Internal"
+
+#: templates/overview.html:63 templates/project_detail.html:22 templates/projects.html:18
+#, python-format
+msgid "%(count)d child project"
+msgid_plural "%(count)d child projects"
+msgstr[0] "%(count)d child project"
+msgstr[1] "%(count)d child projects"
+
+#: templates/overview.html:67 templates/projects.html:22
+msgid "Workspace →"
+msgstr "Workspace →"
+
+#: templates/overview.html:70
+msgid "No active projects"
+msgstr "No active projects"
+
+#: templates/overview.html:77
+msgid "Open workbench →"
+msgstr "Open workbench →"
+
+#: templates/overview.html:83 templates/partials/now_board.html:136 templates/project_detail.html:110
+msgid "No open decisions"
+msgstr "No open decisions"
+
+#: templates/overview.html:90 templates/project_detail.html:115
+msgid "Recent progress"
+msgstr "Recent progress"
+
+#: templates/overview.html:90 templates/partials/now_board.html:162
+msgid "All activity →"
+msgstr "All activity →"
+
+#: templates/overview.html:104
+msgid "Recent ideas"
+msgstr "Recent ideas"
+
+#: templates/overview.html:104
+#, python-format
+msgid "All ideas (%(count)s) →"
+msgstr "All ideas (%(count)s) →"
+
+#: templates/project_detail.html:4
+#, python-format
+msgid "← Back to %(name)s"
+msgstr "← Back to %(name)s"
+
+#: templates/project_detail.html:6
+msgid "← Projects"
+msgstr "← Projects"
+
+#: templates/project_detail.html:14
+#, python-format
+msgid "Claimed by %(actor)s (%(minutes)s min)"
+msgstr "Claimed by %(actor)s (%(minutes)s min)"
+
+#: templates/project_detail.html:21
+msgid "Internal project"
+msgstr "Internal project"
+
+#: templates/project_detail.html:31
+#, python-format
+msgid "Claimed by %(actor)s: %(elapsed)s min elapsed, %(remaining)s min remaining"
+msgstr "Claimed by %(actor)s: %(elapsed)s min elapsed, %(remaining)s min remaining"
+
+#: templates/project_detail.html:32
+msgid "Release claim"
+msgstr "Release claim"
+
+#: templates/project_detail.html:38
+msgid "Record project progress"
+msgstr "Record project progress"
+
+#: templates/project_detail.html:38
+msgid "Record progress (up to 140 characters)"
+msgstr "Record progress (up to 140 characters)"
+
+#: templates/project_detail.html:39
+msgid "Release when saved"
+msgstr "Release when saved"
+
+#: templates/partials/now_board.html:67 templates/project_detail.html:40
+msgid "Save progress"
+msgstr "Save progress"
+
+#: templates/project_detail.html:49
+msgid "Claim note"
+msgstr "Claim note"
+
+#: templates/partials/now_board.html:105 templates/project_detail.html:49
+msgid "Claim note (optional)"
+msgstr "Claim note (optional)"
+
+#: templates/project_detail.html:50
+msgid "Claim project"
+msgstr "Claim project"
+
+#: templates/project_detail.html:58
+msgid "Project workspace tabs"
+msgstr "Project workspace tabs"
+
+#: templates/project_detail.html:60
+msgid "Modules"
+msgstr "Modules"
+
+#: templates/project_detail.html:61
+msgid "Issues and decisions"
+msgstr "Issues and decisions"
+
+#: templates/project_detail.html:62
+msgid "Resources"
+msgstr "Resources"
+
+#: templates/project_detail.html:63
+msgid "History"
+msgstr "History"
+
+#: templates/project_detail.html:69
+msgid "Project brief"
+msgstr "Project brief"
+
+#: templates/project_detail.html:71
+#, python-format
+msgid "Current status: %(text)s"
+msgstr "Current status: %(text)s"
+
+#: templates/project_detail.html:75
+msgid "Time to delivery"
+msgstr "Time to delivery"
+
+#: templates/project_detail.html:83
+msgid "Child projects"
+msgstr "Child projects"
+
+#: templates/project_detail.html:89
+msgid "Details →"
+msgstr "Details →"
+
+#: templates/project_detail.html:97
+msgid "Next actions"
+msgstr "Next actions"
+
+#: templates/project_detail.html:106
+msgid "Issues and open decisions"
+msgstr "Issues and open decisions"
+
+#: templates/project_detail.html:121
+msgid "No recent progress"
+msgstr "No recent progress"
+
+#: templates/project_detail.html:132
+#, python-format
+msgid "%(count)d item"
+msgid_plural "%(count)d items"
+msgstr[0] "%(count)d item"
+msgstr[1] "%(count)d items"
+
+#: templates/project_detail.html:153
+msgid "Known issues"
+msgstr "Known issues"
+
+#: templates/project_detail.html:158
+#, python-format
+msgid "Evidence: %(text)s"
+msgstr "Evidence: %(text)s"
+
+#: templates/project_detail.html:169
+#, python-format
+msgid "Impact: %(text)s"
+msgstr "Impact: %(text)s"
+
+#: templates/project_detail.html:182
+msgid "Working directory"
+msgstr "Working directory"
+
+#: templates/project_detail.html:196
+msgid "No history yet"
+msgstr "No history yet"
+
+#: templates/projects.html:5
+msgid "Top-level projects with live claims and progress."
+msgstr "Top-level projects with live claims and progress."
+
+#: templates/projects.html:25
+msgid "No projects yet"
+msgstr "No projects yet"
+
+#: templates/settings.html:4
+msgid "Settings and MCP"
+msgstr "Settings and MCP"
+
+#: templates/settings.html:5
+msgid "Instance configuration and MCP runtime information."
+msgstr "Instance configuration and MCP runtime information."
+
+#: templates/settings.html:9
+msgid "Display preferences"
+msgstr "Display preferences"
+
+#: templates/settings.html:11
+msgid "Website language"
+msgstr "Website language"
+
+#: templates/settings.html:15
+msgid ""
+"Choose the interface language for this browser. Your projects, notes and entered text stay "
+"unchanged."
+msgstr ""
+"Choose the interface language for this browser. Your projects, notes and entered text stay "
+"unchanged."
+
+#: templates/settings.html:16
+msgid "Save preferences"
+msgstr "Save preferences"
+
+#: templates/settings.html:22
+msgid "Site instance"
+msgstr "Site instance"
+
+#: templates/settings.html:25
+msgid "Owner"
+msgstr "Owner"
+
+#: templates/settings.html:26
+msgid "Claim TTL"
+msgstr "Claim TTL"
+
+#: templates/settings.html:26
+#, python-format
+msgid "%(count)d minute"
+msgid_plural "%(count)d minutes"
+msgstr[0] "%(count)d minute"
+msgstr[1] "%(count)d minutes"
+
+#: templates/settings.html:27
+msgid "Authentication"
+msgstr "Authentication"
+
+#: templates/settings.html:27
+msgid "Read and write tokens enabled"
+msgstr "Read and write tokens enabled"
+
+#: templates/settings.html:27
+msgid "Open access (authentication disabled)"
+msgstr "Open access (authentication disabled)"
+
+#: templates/settings.html:28
+msgid "Current access"
+msgstr "Current access"
+
+#: templates/settings.html:33
+msgid "MCP connection and protocol"
+msgstr "MCP connection and protocol"
+
+#: templates/settings.html:35
+msgid "SDK version"
+msgstr "SDK version"
+
+#: templates/settings.html:36
+msgid "Latest protocol"
+msgstr "Latest protocol"
+
+#: templates/settings.html:37
+msgid "Supported protocols"
+msgstr "Supported protocols"
+
+#: templates/settings.html:39
+msgid "Streamable HTTP endpoint:"
+msgstr "Streamable HTTP endpoint:"
+
+#: templates/settings.html:40
+msgid "Local stdio command:"
+msgstr "Local stdio command:"
+
+#: templates/settings.html:41
+msgid "Read-only snapshot:"
+msgstr "Read-only snapshot:"
+
+#: templates/settings.html:41
+msgid "Full export:"
+msgstr "Full export:"
+
+#: templates/settings.html:41
+msgid "Health check:"
+msgstr "Health check:"
+
+#: templates/usage.html:5
+#, python-format
+msgid "Token usage and costs reported by %(plugin)s."
+msgstr "Token usage and costs reported by %(plugin)s."
+
+#: templates/usage.html:7
+#, python-format
+msgid "Generated %(time)s · Status: %(status)s"
+msgstr "Generated %(time)s · Status: %(status)s"
+
+#: templates/usage.html:13
+msgid "No usage data yet. Run the usage collector to submit a snapshot."
+msgstr "No usage data yet. Run the usage collector to submit a snapshot."
+
+#: templates/usage.html:27
+#, python-format
+msgid "Tokens today: %(tokens)s"
+msgstr "Tokens today: %(tokens)s"
+
+#: templates/usage.html:27
+#, python-format
+msgid "7-day daily average: %(tokens)s"
+msgstr "7-day daily average: %(tokens)s"
+
+#: templates/usage.html:29
+#, python-format
+msgid "%(percent)s of the daily average"
+msgstr "%(percent)s of the daily average"
+
+#: templates/usage.html:33
+msgid "Daily usage · Last 26 weeks"
+msgstr "Daily usage · Last 26 weeks"
+
+#: templates/usage.html:33
+msgid "Select a cell for details"
+msgstr "Select a cell for details"
+
+#: templates/usage.html:43
+msgid "Last 14 days · By tool"
+msgstr "Last 14 days · By tool"
+
+#: templates/usage.html:57
+msgid "Usage by tool: today and last 7 days"
+msgstr "Usage by tool: today and last 7 days"
+
+#: templates/usage.html:61 templates/usage.html:87
+msgid "Tool"
+msgstr "Tool"
+
+#: templates/usage.html:61
+msgid "Input"
+msgstr "Input"
+
+#: templates/usage.html:61
+msgid "Output"
+msgstr "Output"
+
+#: templates/usage.html:61
+msgid "Cache reads"
+msgstr "Cache reads"
+
+#: templates/usage.html:61 templates/usage.html:87
+msgid "Cost"
+msgstr "Cost"
+
+#: templates/usage.html:61
+msgid "Share"
+msgstr "Share"
+
+#: templates/usage.html:83
+msgid "Model usage"
+msgstr "Model usage"
+
+#: templates/usage.html:87
+msgid "Model"
+msgstr "Model"
+
+#: templates/usage.html:92
+msgid "Unpriced"
+msgstr "Unpriced"
+
+#: templates/partials/now_board.html:2
+msgid "Collaboration overview"
+msgstr "Collaboration overview"
+
+#: templates/partials/now_board.html:3
+msgid "Available"
+msgstr "Available"
+
+#: templates/partials/now_board.html:4
+msgid "In progress"
+msgstr "In progress"
+
+#: templates/partials/now_board.html:6 templates/partials/now_board.html:161
+msgid "Recent events"
+msgstr "Recent events"
+
+#: templates/partials/now_board.html:12
+#, python-format
+msgid "Generated %(time)s"
+msgstr "Generated %(time)s"
+
+#: templates/partials/now_board.html:34
+msgid "Open project →"
+msgstr "Open project →"
+
+#: templates/partials/now_board.html:45
+#, python-format
+msgid "Claims expire after %(minutes)s minutes without updates"
+msgstr "Claims expire after %(minutes)s minutes without updates"
+
+#: templates/partials/now_board.html:53
+#, python-format
+msgid "%(actor)s · %(elapsed)s min / %(remaining)s min left"
+msgstr "%(actor)s · %(elapsed)s min / %(remaining)s min left"
+
+#: templates/partials/now_board.html:55
+#, python-format
+msgid "Action: %(text)s"
+msgstr "Action: %(text)s"
+
+#: templates/partials/now_board.html:57
+#, python-format
+msgid "Note: %(text)s"
+msgstr "Note: %(text)s"
+
+#: templates/partials/now_board.html:63
+#, python-format
+msgid "Progress for %(name)s"
+msgstr "Progress for %(name)s"
+
+#: templates/partials/now_board.html:63
+msgid "Objective progress (up to 140 characters, no HH:MM timestamps)"
+msgstr "Objective progress (up to 140 characters, no HH:MM timestamps)"
+
+#: templates/partials/now_board.html:64
+#, python-format
+msgid "Next steps for %(name)s"
+msgstr "Next steps for %(name)s"
+
+#: templates/partials/now_board.html:64
+msgid "Next steps (optional, separated by →)"
+msgstr "Next steps (optional, separated by →)"
+
+#: templates/partials/now_board.html:66
+msgid "Release claim when saved"
+msgstr "Release claim when saved"
+
+#: templates/partials/now_board.html:77
+msgid "No active claims"
+msgstr "No active claims"
+
+#: templates/partials/now_board.html:83
+msgid "Available work"
+msgstr "Available work"
+
+#: templates/partials/now_board.html:84
+msgid "Unclaimed · Active · Unblocked"
+msgstr "Unclaimed · Active · Unblocked"
+
+#: templates/partials/now_board.html:105
+#, python-format
+msgid "Claim note for %(name)s"
+msgstr "Claim note for %(name)s"
+
+#: templates/partials/now_board.html:106
+msgid "Claim"
+msgstr "Claim"
+
+#: templates/partials/now_board.html:115
+msgid "No available projects"
+msgstr "No available projects"
+
+#: templates/partials/now_board.html:122
+msgid "Decisions and blockers"
+msgstr "Decisions and blockers"
+
+#: templates/partials/now_board.html:123
+msgid "Blocking decisions prevent claims"
+msgstr "Blocking decisions prevent claims"
+
+#: templates/partials/now_board.html:131
+msgid "Notice"
+msgstr "Notice"
+
+#: templates/partials/now_board.html:142
+msgid "＋ Add a decision"
+msgstr "＋ Add a decision"
+
+#: templates/partials/now_board.html:144
+msgid "Project slug or name"
+msgstr "Project slug or name"
+
+#: templates/partials/now_board.html:145
+msgid "Decision question"
+msgstr "Decision question"
+
+#: templates/partials/now_board.html:145
+msgid "Decision to make"
+msgstr "Decision to make"
+
+#: templates/partials/now_board.html:146
+msgid "Options"
+msgstr "Options"
+
+#: templates/partials/now_board.html:146
+msgid "Options (one per line)"
+msgstr "Options (one per line)"
+
+#: templates/partials/now_board.html:147
+msgid "Evidence"
+msgstr "Evidence"
+
+#: templates/partials/now_board.html:147
+msgid "Evidence (optional)"
+msgstr "Evidence (optional)"
+
+#: templates/partials/now_board.html:148
+msgid "Impact"
+msgstr "Impact"
+
+#: templates/partials/now_board.html:148
+msgid "Impact (optional)"
+msgstr "Impact (optional)"
+
+#: templates/partials/now_board.html:150
+msgid "Block claims for this project"
+msgstr "Block claims for this project"
+
+#: templates/partials/now_board.html:151
+msgid "Save decision"
+msgstr "Save decision"
+
+#: templates/partials/now_board.html:173
+msgid "No recent events"
+msgstr "No recent events"
+

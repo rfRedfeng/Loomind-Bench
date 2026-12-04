@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator
+from zoneinfo import ZoneInfo
 
 DEFAULT_BANNED_PHRASES: List[str] = [
     "他让", "他说", "他问", "他定", "他要", "他确认", "他反馈",
@@ -49,7 +50,7 @@ class CustomPageConfig(BaseModel):
     def _bare_template_name(cls, value: str) -> str:
         txt = (value or "").strip()
         if not txt:
-            raise ValueError("template is required (e.g. \"fitness.html\")")
+            raise ValueError('template is required (e.g. "fitness.html")')
         if "/" in txt or "\\" in txt:
             raise ValueError("template must be a bare filename, not a path: %r" % txt)
         if not txt.endswith(".html"):
@@ -67,9 +68,8 @@ class CustomPageConfig(BaseModel):
     def label_for(self, locale: str = "") -> str:
         """Resolve the navigation label for a locale.
 
-        Accepts either a plain string (rendered as-is, never translated) or a
-        {"zh-CN": "...", "en-US": "..."} mapping so one page can serve both
-        languages without touching gettext catalogues.
+        Accepts a plain string (rendered as-is, never translated) or a
+        {"zh-CN": "...", "en-US": "..."} mapping.
         """
         if isinstance(self.label, dict):
             if locale and locale in self.label:
@@ -101,6 +101,9 @@ class SiteConfig(BaseModel):
     site_title: str = "Loomind"
     site_subtitle: str = "Personal Workspace"
     owner: str = "Owner"
+    default_locale: Literal["zh-CN", "en-US"] = "zh-CN"
+    agent_locale: Literal["zh-CN", "en-US"] = "en-US"
+    display_time_zone: str = ""
     base_url: str = "http://127.0.0.1:8130"
     host: str = "127.0.0.1"
     port: int = 8130
@@ -113,15 +116,23 @@ class SiteConfig(BaseModel):
     redact_rules: List[RedactRule] = Field(default_factory=list)
     project_aliases: Dict[str, str] = Field(default_factory=dict)
     usage_plugin_id: str = "usage-tracker"
+    activity_plugin_id: str = "desktop-git"
+    evidence_plugin_id: str = "legacy-evidence"
     # "jinja" = server-rendered templates (default, zero build step)
     # "react" = prebuilt SPA from webdist/ (requires `cd web && npm run build`)
     ui_mode: Literal["jinja", "react"] = "jinja"
-    activity_plugin_id: str = "desktop-git"
-    evidence_plugin_id: str = "legacy-evidence"
     extra_templates_dir: str = ""
+    extra_locales_dir: str = ""
     extra_static_dir: str = ""
     custom_pages: List[CustomPageConfig] = Field(default_factory=list)
     config_file: Optional[str] = Field(default=None, exclude=True)
+
+    @field_validator("display_time_zone")
+    @classmethod
+    def valid_time_zone(cls, value: str) -> str:
+        if value:
+            ZoneInfo(value)
+        return value
 
     def module_enabled(self, key: str) -> bool:
         return bool(self.modules.get(key, DEFAULT_MODULES.get(key, False)))
@@ -138,6 +149,9 @@ class SiteConfig(BaseModel):
 
     def resolved_extra_templates_dir(self) -> Optional[Path]:
         return self._resolve_rel_path(self.extra_templates_dir)
+
+    def resolved_extra_locales_dir(self) -> Optional[Path]:
+        return self._resolve_rel_path(self.extra_locales_dir)
 
     def resolved_extra_static_dir(self) -> Optional[Path]:
         return self._resolve_rel_path(self.extra_static_dir)

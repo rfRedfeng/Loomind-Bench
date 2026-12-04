@@ -16,6 +16,7 @@ dependencies = [
     "mcp>=2.0.0",
     "sse-starlette>=3.0.0",
     "python-multipart>=0.0.9",
+    "babel>=2.12",
 ]
 
 [project.optional-dependencies]

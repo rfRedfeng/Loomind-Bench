@@ -1,4 +1,78 @@
 (function () {
+  var localeData = document.getElementById("loomind-i18n");
+  var localeConfig = localeData ? JSON.parse(localeData.textContent) : { locale: "en-US", messages: {} };
+  function uiText(key) { return localeConfig.messages[key] || localeConfig.messages.failed || "The operation failed."; }
+  function localeHeaders(extra) { return Object.assign({ "Accept-Language": localeConfig.locale }, extra || {}); }
+  var dirtyForms = new Set();
+  var draftPrefix = "loomind:form-draft:";
+  function draftKey(form) {
+    var slug = form.querySelector('input[type="hidden"][name="slug"]');
+    var actor = form.querySelector('input[type="hidden"][name="by"]');
+    return draftPrefix + JSON.stringify([location.pathname, form.dataset.loomindApi,
+      slug ? slug.value : "", actor ? actor.value : ""]);
+  }
+  function draftControls(form) {
+    return Array.from(form.elements).filter(function (field) {
+      return field.name && !field.disabled && /^(INPUT|TEXTAREA|SELECT)$/.test(field.tagName) &&
+        !/^(hidden|password|file|submit|button|reset)$/.test(field.type);
+    });
+  }
+  function readDraftFields(form) {
+    return draftControls(form).map(function (field) {
+      return { name: field.name, type: field.type, value: field.value,
+        checked: field.type === "checkbox" || field.type === "radio" ? field.checked : undefined };
+    });
+  }
+  function clearDraft(form) {
+    dirtyForms.delete(form);
+    try { sessionStorage.removeItem(draftKey(form)); } catch (error) {}
+  }
+  function saveDraft(form) {
+    try {
+      var fields = readDraftFields(form);
+      if (JSON.stringify(fields) === form.dataset.draftDefaults) {
+        clearDraft(form);
+      } else {
+        sessionStorage.setItem(draftKey(form), JSON.stringify(fields));
+        dirtyForms.add(form);
+      }
+      return true;
+    } catch (error) { return false; }
+  }
+  function restoreDraft(form) {
+    if (form.dataset.draftReady) return;
+    form.dataset.draftReady = "1";
+    form.dataset.draftDefaults = JSON.stringify(readDraftFields(form));
+    try {
+      var fields = JSON.parse(sessionStorage.getItem(draftKey(form)) || "null");
+      if (!Array.isArray(fields)) return;
+      draftControls(form).forEach(function (control) {
+        var item = fields.find(function (field) { return field.name === control.name && field.type === control.type && (control.type !== "radio" || field.value === control.value); });
+        if (!item) return;
+        if (control.type === "checkbox" || control.type === "radio") control.checked = !!item.checked;
+        else if (control.tagName !== "SELECT" || Array.from(control.options).some(function (option) { return option.value === item.value; })) control.value = item.value;
+      });
+      dirtyForms.add(form);
+      var details = form.closest("details");
+      if (details) details.open = true;
+    } catch (error) {}
+  }
+  function rememberInput(event) {
+    var form = event.target.form;
+    if (form && form.matches("[data-loomind-api]")) {
+      dirtyForms.add(form);
+      saveDraft(form);
+    }
+  }
+  document.addEventListener("input", rememberInput);
+  document.addEventListener("change", rememberInput);
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest("a[href]");
+    if (!link || !dirtyForms.size || new URL(link.href, location.href).pathname !== "/settings") return;
+    var stored = true;
+    dirtyForms.forEach(function (form) { if (!saveDraft(form)) stored = false; });
+    if (!stored) { event.preventDefault(); showToast(uiText("draft_unavailable"), "error"); }
+  });
   var root = document.documentElement;
   var tgl = document.getElementById("tgl");
   if (tgl) {
@@ -186,10 +260,10 @@
   async function apiPost(url, payload) {
     var resp = await fetch(url, {
       method: "POST",
-      headers: {
+      headers: localeHeaders({
         "Content-Type": "application/json",
         "X-Loomind-CSRF": "1"
-      },
+      }),
       body: JSON.stringify(payload)
     });
     var data = {};
@@ -199,22 +273,19 @@
 
   function formatError(res) {
     if (res.data && Array.isArray(res.data.errors) && res.data.errors.length) {
-      return res.data.errors.join("；");
+      return res.data.errors.join(" · ");
     }
     if (res.data && res.data.message) return res.data.message;
-    if (res.data && res.data.detail) {
-      return typeof res.data.detail === "string" ? res.data.detail : JSON.stringify(res.data.detail);
-    }
-    return "操作失败（HTTP " + res.status + "）";
+    return uiText("failed");
   }
 
   async function refreshNowBoard() {
     var board = document.getElementById("now-board");
     if (!board) return;
     var activeTag = document.activeElement && document.activeElement.tagName;
-    if (activeTag === "INPUT" || activeTag === "TEXTAREA") return;
+    if (activeTag === "INPUT" || activeTag === "TEXTAREA" || dirtyForms.size) return;
     try {
-      var r = await fetch("/now/fragment", { headers: { "X-Requested-With": "fetch" } });
+      var r = await fetch("/now/fragment", { headers: localeHeaders({ "X-Requested-With": "fetch" }) });
       if (r.ok) {
         board.innerHTML = await r.text();
         bindWorkbenchHandlers();
@@ -223,6 +294,28 @@
   }
 
   function bindWorkbenchHandlers() {
+    document.querySelectorAll("form[data-loomind-api]").forEach(function (form) {
+      restoreDraft(form);
+      var limits = { text: 140, next: 120, summary: 150 };
+      Object.keys(limits).forEach(function (name) {
+        var input = form.elements.namedItem(name);
+        if (!input || input.dataset.hasCounter) return;
+        input.dataset.hasCounter = "1";
+        var counter = document.createElement("output");
+        counter.className = "char-count";
+        counter.setAttribute("aria-label", uiText("characters"));
+        input.insertAdjacentElement("afterend", counter);
+        function updateCounter() {
+          var count = Array.from(input.value).length;
+          var numberFormat = new Intl.NumberFormat(localeConfig.locale);
+          counter.textContent = numberFormat.format(count) + " / " + numberFormat.format(limits[name]);
+          counter.classList.toggle("is-over-limit", count > limits[name]);
+        }
+        input.addEventListener("input", updateCounter);
+        updateCounter();
+      });
+    });
+
     document.querySelectorAll("form[data-loomind-api]").forEach(function (form) {
       if (form.dataset.bound === "1") return;
       form.dataset.bound = "1";
@@ -264,7 +357,8 @@
             showToast(msg, "error");
             return;
           }
-          showToast("操作已保存", "ok");
+          clearDraft(form);
+          showToast(uiText("saved"), "ok");
           if (document.getElementById("now-board")) {
             var activeEl = document.activeElement;
             if (activeEl && form.contains(activeEl)) activeEl.blur();
@@ -272,6 +366,12 @@
           } else {
             location.reload();
           }
+        } catch (error) {
+          if (errBox) {
+            errBox.textContent = uiText("failed");
+            errBox.classList.add("is-visible");
+          }
+          showToast(uiText("failed"), "error");
         } finally {
           if (submitBtn) {
             submitBtn.disabled = false;
@@ -291,13 +391,13 @@
 
         if (force && btn.dataset.confirmPending !== "1") {
           btn.dataset.origLabel = btn.textContent;
-          btn.textContent = btn.getAttribute("data-confirm-label") || "确认强释？";
+          btn.textContent = btn.getAttribute("data-confirm-label") || uiText("force_confirm");
           btn.classList.add("btn-confirming");
           btn.dataset.confirmPending = "1";
           if (resetTimer) clearTimeout(resetTimer);
           resetTimer = setTimeout(function () {
             if (btn.dataset.confirmPending === "1") {
-              btn.textContent = btn.dataset.origLabel || "强释";
+              btn.textContent = btn.dataset.origLabel || uiText("force_release");
               btn.classList.remove("btn-confirming");
               btn.dataset.confirmPending = "0";
             }
@@ -311,7 +411,7 @@
         try {
           var res = await apiPost("/api/v1/release", { slug: slug, by: "web", force: force });
           if (res.ok && (!res.data || res.data.ok !== false)) {
-            showToast("已释放任务锁定", "ok");
+            showToast(uiText("released"), "ok");
             if (document.getElementById("now-board")) {
               await refreshNowBoard();
             } else {
@@ -320,6 +420,8 @@
           } else {
             showToast(formatError(res), "error");
           }
+        } catch (error) {
+          showToast(uiText("failed"), "error");
         } finally {
           btn.disabled = false;
           btn.removeAttribute("aria-busy");
@@ -331,12 +433,40 @@
     });
   }
 
+  var preferencesForm = document.querySelector("[data-locale-preference]");
+  if (preferencesForm) {
+    preferencesForm.querySelector('button[type="submit"]').disabled = false;
+    preferencesForm.addEventListener("submit", async function (event) {
+      event.preventDefault();
+      var button = preferencesForm.querySelector('button[type="submit"]');
+      var errorBox = preferencesForm.querySelector(".wb-err");
+      button.disabled = true;
+      button.setAttribute("aria-busy", "true");
+      errorBox.hidden = true;
+      try {
+        var response = await apiPost("/api/v1/preferences/locale", { locale: preferencesForm.elements.locale.value });
+        if (!response.ok) throw new Error("Preference save failed");
+        var destination = new URL(location.href);
+        destination.searchParams.delete("lang");
+        destination.searchParams.delete("k");
+        location.assign(destination.pathname + destination.search + destination.hash);
+      } catch (error) {
+        errorBox.hidden = false;
+        errorBox.classList.add("is-visible");
+        errorBox.textContent = uiText("failed");
+      } finally {
+        button.disabled = false;
+        button.removeAttribute("aria-busy");
+      }
+    });
+  }
+
   bindWorkbenchHandlers();
 
   async function refreshConnections() {
     if (!connectionsBoard || document.hidden) return;
     try {
-      var response = await fetch("/connections", { credentials: "same-origin" });
+      var response = await fetch("/connections", { credentials: "same-origin", headers: localeHeaders({"X-Requested-With": "fetch"}) });
       if (!response.ok || response.redirected) return;
       var doc = new DOMParser().parseFromString(await response.text(), "text/html");
       var next = doc.getElementById("connections-board");
@@ -361,13 +491,13 @@
     es.onopen = function () {
       if (sseBadge) {
         sseBadge.classList.add("is-live");
-        sseBadge.querySelector("span:last-child").textContent = "实时连接";
+        sseBadge.querySelector("span:last-child").textContent = uiText("live");
       }
     };
     es.onerror = function () {
       if (sseBadge) {
         sseBadge.classList.remove("is-live");
-        sseBadge.querySelector("span:last-child").textContent = "重连中";
+        sseBadge.querySelector("span:last-child").textContent = uiText("reconnecting");
       }
     };
     es.addEventListener("update", function () {
@@ -384,7 +514,7 @@
         description: "Get collector health, source bindings, freshness and diagnostics.",
         inputSchema: { type: "object", properties: {} },
         execute: async function () {
-          var r = await fetch("/api/v1/connections");
+          var r = await fetch("/api/v1/connections", {headers: localeHeaders()});
           if (!r.ok) throw new Error("Connection diagnostics unavailable (HTTP " + r.status + ")");
           return await r.json();
         }
@@ -394,7 +524,7 @@
         description: "Get Loomind focus, available projects, active claims, blocked decisions, and recent events.",
         inputSchema: { type: "object", properties: {} },
         execute: async function () {
-          var r = await fetch("/api/v1/status");
+          var r = await fetch("/api/v1/status", {headers: localeHeaders()});
           return await r.json();
         }
       },
@@ -463,7 +593,7 @@
           var p = new URLSearchParams();
           if (args && args.slug) p.set("slug", args.slug);
           if (args && args.days) p.set("days", String(args.days));
-          var r = await fetch("/api/v1/timeline?" + p.toString());
+          var r = await fetch("/api/v1/timeline?" + p.toString(), {headers: localeHeaders()});
           return await r.json();
         }
       },
@@ -475,7 +605,8 @@
           properties: {
             title: { type: "string" },
             type: { type: "string" },
-            stage: { type: "string" },
+            stage: { type: "string", description: "Legacy stage alias" },
+            stage_code: { type: "string", enum: ["idea", "developing", "proposal", "drafted", "untriaged"] },
             body: { type: "string" },
             project: { type: "string" },
             summary: { type: "string" }

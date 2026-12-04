@@ -12,6 +12,9 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from .config import SiteConfig
+from .messages import N_
+from .domain_codes import add_codes, legacy_stage, project_code, stage_code as normalize_stage_code
+from .validator import issue, StyleValidationError
 from .connections import ConnectionsMixin, validate_plugin_id
 from .schemas import IngestRequest
 from .events import EventBus
@@ -169,7 +172,9 @@ class LoomindDB(ConnectionsMixin):
                     summary TEXT NOT NULL,
                     detail TEXT DEFAULT '',
                     created_at TEXT NOT NULL,
-                    created_ts REAL NOT NULL
+                    created_ts REAL NOT NULL,
+                    message_code TEXT,
+                    message_params_json TEXT
                 );
                 CREATE INDEX IF NOT EXISTS idx_events_slug_ts ON events(slug, created_ts DESC);
                 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(created_ts DESC);
@@ -281,6 +286,22 @@ class LoomindDB(ConnectionsMixin):
                 """
             )
 
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                columns = {r["name"] for r in conn.execute("PRAGMA table_info(events)")}
+                for name in ("message_code", "message_params_json"):
+                    if name not in columns:
+                        conn.execute("ALTER TABLE events ADD COLUMN " + name + " TEXT")
+                conn.execute("COMMIT")
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+
+
+    def _system_event(self, conn, code: str, params: dict) -> None:
+        conn.execute("UPDATE events SET message_code=?, message_params_json=? WHERE id=last_insert_rowid()",
+                     (code, json.dumps(params, ensure_ascii=False)))
+
     def _publish(self, event_type: str, payload: Dict[str, Any]) -> None:
         if self.event_bus is not None:
             self.event_bus.publish(event_type, payload)
@@ -380,7 +401,7 @@ class LoomindDB(ConnectionsMixin):
                 }
             if (
                 not p["parent"]
-                and p["status"] != "暂停"
+                and project_code(p["status"]) not in (None, "paused")
                 and bool(p["agent_claimable"])
                 and bool((p["next"] or "").strip())
                 and p["slug"] not in active_claim_slugs
@@ -447,17 +468,19 @@ class LoomindDB(ConnectionsMixin):
                     "kind": ev["kind"],
                     "actor": ev["actor"],
                     "what": ev["summary"],
+                    "message_code": ev["message_code"],
+                    "message_params": json.loads(ev["message_params_json"] or "{}"),
                 }
             )
 
-        return {
+        return add_codes({
             "generated_at": iso_from_ts(ts),
             "focus": focus,
             "available": available,
             "claimed": claimed,
             "blocked": blocked,
             "recent": recent,
-        }
+        })
 
     def claim(
         self,
@@ -481,7 +504,7 @@ class LoomindDB(ConnectionsMixin):
                 proj = conn.execute("SELECT * FROM projects WHERE slug = ?", (slug,)).fetchone()
                 if not proj:
                     conn.execute("ROLLBACK")
-                    return {"ok": False, "reason": "not_found", "slug": slug, "message": "项目 '%s' 不存在" % slug}
+                    return {"ok": False, "reason": "not_found", "slug": slug, "message_code": "operation.not_found"}
                 if proj["parent"]:
                     conn.execute("ROLLBACK")
                     return {
@@ -489,18 +512,21 @@ class LoomindDB(ConnectionsMixin):
                         "reason": "subproject",
                         "slug": slug,
                         "parent": proj["parent"],
-                        "message": "子项目不能单独认领，请认领父项目 '%s'" % proj["parent"],
+                        "message_code": "operation.subproject",
                     }
-                if proj["status"] == "暂停":
+                if project_code(proj["status"]) is None:
                     conn.execute("ROLLBACK")
-                    return {"ok": False, "reason": "paused", "slug": slug, "message": "项目 '%s' 处于暂停状态" % slug}
+                    return {"ok": False, "reason": "unknown_status", "slug": slug}
+                if project_code(proj["status"]) == "paused":
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "reason": "paused", "slug": slug, "message_code": "operation.paused"}
                 if not proj["agent_claimable"]:
                     conn.execute("ROLLBACK")
                     return {
                         "ok": False,
                         "reason": "not_claimable",
                         "slug": slug,
-                        "message": "项目 '%s' 标记为不可由 Agent 认领" % slug,
+                        "message_code": "operation.not_claimable",
                     }
 
                 blk = conn.execute(
@@ -515,7 +541,7 @@ class LoomindDB(ConnectionsMixin):
                         "slug": slug,
                         "decision_id": blk["id"],
                         "question": blk["question"],
-                        "message": "项目 '%s' 被待拍板阻塞：%s" % (slug, blk["question"]),
+                        "message_code": "operation.blocked",
                     }
 
                 existing = conn.execute("SELECT * FROM claims WHERE slug = ?", (slug,)).fetchone()
@@ -551,7 +577,7 @@ class LoomindDB(ConnectionsMixin):
                         "note": existing["note"],
                         "since_min": since_min,
                         "expires_in_min": exp_in,
-                        "message": "项目 '%s' 已被 %s 认领（已持续 %d 分钟）" % (slug, existing["claimed_by"], since_min),
+                        "message_code": "operation.already_claimed",
                     }
 
                 conn.execute(
@@ -563,6 +589,8 @@ class LoomindDB(ConnectionsMixin):
                     "INSERT INTO events (slug, kind, actor, summary, detail, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (slug, "claim", actor, ev_summary, proj["next"], now_iso, ts),
                 )
+                if not clean_note:
+                    self._system_event(conn, "event.claim", {"action": _first_action(proj["next"])})
                 conn.execute("COMMIT")
             except Exception:
                 try:
@@ -601,7 +629,7 @@ class LoomindDB(ConnectionsMixin):
                 existing = conn.execute("SELECT * FROM claims WHERE slug = ?", (slug,)).fetchone()
                 if not existing:
                     conn.execute("ROLLBACK")
-                    return {"ok": False, "reason": "not_claimed", "slug": slug, "message": "项目 '%s' 当前未被认领" % slug}
+                    return {"ok": False, "reason": "not_claimed", "slug": slug, "message_code": "operation.not_claimed"}
                 if not force and actor and existing["claimed_by"] != actor:
                     conn.execute("ROLLBACK")
                     return {
@@ -609,8 +637,7 @@ class LoomindDB(ConnectionsMixin):
                         "reason": "held_by_other",
                         "slug": slug,
                         "claimed_by": existing["claimed_by"],
-                        "message": "项目 '%s' 由 %s 持有，不能由 %s 释放（可传 force=true）"
-                        % (slug, existing["claimed_by"], actor),
+                        "message_code": "operation.held_by_other",
                     }
 
                 conn.execute("DELETE FROM claims WHERE slug = ?", (slug,))
@@ -620,6 +647,7 @@ class LoomindDB(ConnectionsMixin):
                     "INSERT INTO events (slug, kind, actor, summary, detail, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (slug, "release", ev_actor, ev_summary, existing["note"], now_iso, ts),
                 )
+                self._system_event(conn, "event.force_release" if force else "event.release", {})
                 conn.execute("COMMIT")
             except Exception:
                 try:
@@ -654,7 +682,7 @@ class LoomindDB(ConnectionsMixin):
                 proj = conn.execute("SELECT * FROM projects WHERE slug = ?", (slug,)).fetchone()
                 if not proj:
                     conn.execute("ROLLBACK")
-                    return {"ok": False, "reason": "not_found", "slug": slug, "message": "项目 '%s' 不存在" % slug}
+                    return {"ok": False, "reason": "not_found", "slug": slug, "message_code": "operation.not_found"}
 
                 if clean_next is not None:
                     conn.execute(
@@ -682,6 +710,7 @@ class LoomindDB(ConnectionsMixin):
                             "INSERT INTO events (slug, kind, actor, summary, detail, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
                             (slug, "release", actor, "完成并归还", clean_text, now_iso, ts),
                         )
+                        self._system_event(conn, "event.completed", {})
                         released = True
 
                 conn.execute("COMMIT")
@@ -749,6 +778,8 @@ class LoomindDB(ConnectionsMixin):
                     "kind": ev["kind"],
                     "actor": ev["actor"],
                     "summary": ev["summary"],
+                    "message_code": ev["message_code"],
+                    "message_params": json.loads(ev["message_params_json"] or "{}"),
                     "detail": ev["detail"],
                     "hash": "",
                     "date": date_from_iso(ev["created_at"]),
@@ -790,6 +821,8 @@ class LoomindDB(ConnectionsMixin):
                             "kind": "commit",
                             "actor": "git",
                             "summary": "内部项目提交（细节不公开）" if internal else str(c.get("s") or ""),
+                            "message_code": "event.internal_commit" if internal else None,
+                            "message_params": {},
                             "detail": "",
                             "hash": "" if internal else str(c.get("h") or ""),
                             "date": d,
@@ -800,7 +833,7 @@ class LoomindDB(ConnectionsMixin):
                         }
                     )
 
-        # 采集器聚合好的 activities（git-tracker / desktop-git 等）
+        # 采集器聚合好的 activities（desktop-git 等），每条带 at
         if git_row:
             try:
                 gdata2 = json.loads(git_row["payload_json"] or "{}")
@@ -829,6 +862,7 @@ class LoomindDB(ConnectionsMixin):
                         "kind": "commit",
                         "actor": "git",
                         "summary": "内部项目提交（细节不公开）" if internal else str(a.get("text") or ""),
+                        "message_code": "event.internal_commit" if internal else None,
                         "detail": "",
                         "hash": "" if internal else str(a.get("h") or ""),
                         "date": d,
@@ -839,7 +873,7 @@ class LoomindDB(ConnectionsMixin):
                     }
                 )
 
-        # 插件上报（按 天+插件 聚合；有失败则单列）
+        # 插件上报（按 天+插件 聚合；失败单列）
         try:
             with self._connect() as _conn2:
                 pr_rows = _conn2.execute(
@@ -847,8 +881,7 @@ class LoomindDB(ConnectionsMixin):
                     "WHERE received_at >= ? ORDER BY received_at DESC",
                     (cutoff_date,),
                 ).fetchall()
-        except Exception as _exc:
-            logger.debug("plugin_reports 查询失败: %s", _exc)
+        except Exception:
             pr_rows = []
         _agg = {}
         for r in pr_rows:
@@ -871,7 +904,8 @@ class LoomindDB(ConnectionsMixin):
             except Exception:
                 c_ts = 0.0
             ok_n = a["n"] - a["failed"]
-            summary = "采集上报 %d 次" % ok_n if a["failed"] == 0 else "采集上报 %d 次，失败 %d 次：%s" % (ok_n, a["failed"], a["err"][:60])
+            summary = ("采集上报 %d 次" % ok_n) if a["failed"] == 0 else (
+                "采集上报 %d 次，失败 %d 次：%s" % (ok_n, a["failed"], a["err"][:60]))
             items.append(
                 {
                     "source": "plugin",
@@ -904,17 +938,22 @@ class LoomindDB(ConnectionsMixin):
     def upsert_idea(
         self,
         title: str,
-        type: str = "待整理",
-        stage: str = "想法",
+        type: str = "",
+        stage: Optional[str] = None,
         body: str = "",
         project: str = "",
         summary: str = "",
         by: str = "agent",
         now_ts: Optional[float] = None,
+        stage_code: Optional[str] = None,
     ) -> Dict[str, Any]:
         clean_title = (title or "").strip()
-        clean_type = (type or "").strip() or "待整理"
-        clean_stage = (stage or "").strip() or "想法"
+        clean_type = (type or "").strip()
+        try:
+            clean_stage = legacy_stage(stage, stage_code)
+        except ValueError as exc:
+            code = "validation.stage_conflict" if "conflict" in str(exc) else "validation.enum"
+            raise StyleValidationError([issue(code, "stage")]) from exc
         clean_body = (body or "").strip()
         clean_summary = (summary or "").strip()
         if not clean_summary and clean_body:
@@ -953,6 +992,7 @@ class LoomindDB(ConnectionsMixin):
                     "INSERT INTO events (slug, kind, actor, summary, detail, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (proj_slug, "idea", actor, "记录想法：%s（%s/%s）" % (clean_title, clean_type, clean_stage), slug, now_iso, ts),
                 )
+                self._system_event(conn, "event.idea", {"title": clean_title})
                 conn.execute("COMMIT")
             except Exception:
                 try:
@@ -970,6 +1010,7 @@ class LoomindDB(ConnectionsMixin):
             "project_slug": proj_slug,
             "updated_at": now_iso,
         }
+        res["stage_code"] = normalize_stage_code(clean_stage)
         self._publish("idea", res)
         return res
 
@@ -1026,6 +1067,7 @@ class LoomindDB(ConnectionsMixin):
                     "INSERT INTO events (slug, kind, actor, summary, detail, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     (proj_slug, "decision", actor, "新增待拍板：%s" % clean_q, did, now_iso, ts),
                 )
+                self._system_event(conn, "event.decision", {"question": clean_q})
                 conn.execute("COMMIT")
             except Exception:
                 try:
@@ -1064,6 +1106,13 @@ class LoomindDB(ConnectionsMixin):
             collected_at=collected_at, data_at=data_at, source_results=source_results or [],
             status=status, error=error, payload=payload))
 
+        if status in ("ok", "partial") and payload.get("kind") == "ideas":
+            for item in payload.get("items") or []:
+                if isinstance(item, dict) and item.get("title"):
+                    try:
+                        legacy_stage(item.get("stage"), item.get("stage_code"), default="untriaged")
+                    except ValueError as exc:
+                        raise StyleValidationError([issue("validation.enum", "stage")]) from exc
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
@@ -1105,8 +1154,8 @@ class LoomindDB(ConnectionsMixin):
                             (
                                 islug,
                                 it["title"],
-                                it.get("type") or "待整理",
-                                it.get("stage") or "待整理",
+                                it.get("type") or "",
+                                legacy_stage(it.get("stage"), it.get("stage_code"), default="untriaged"),
                                 proj_slug,
                                 it.get("summary") or it.get("excerpt") or "",
                                 it.get("body") or "",
@@ -1149,7 +1198,7 @@ class LoomindDB(ConnectionsMixin):
             d["extra"] = json.loads(d.pop("extra_json") or "{}")
             d["days_left"] = days_until(d.get("deadline") or "")
             out.append(d)
-        return out
+        return add_codes(out)
 
     def get_project(self, slug: str) -> Optional[Dict[str, Any]]:
         for p in self.list_projects(include_children=True):
@@ -1172,7 +1221,7 @@ class LoomindDB(ConnectionsMixin):
             d["options"] = json.loads(d.pop("options_json") or "[]")
             d["blocking"] = bool(d["blocking"])
             out.append(d)
-        return out
+        return add_codes(out)
 
     def list_ideas(self) -> List[Dict[str, Any]]:
         with self._connect() as conn:
@@ -1186,7 +1235,7 @@ class LoomindDB(ConnectionsMixin):
             d = dict(r)
             d["notes"] = notes_map.get(d["slug"], [])
             out.append(d)
-        return out
+        return add_codes(out)
 
     def list_actions(self, project_slug: Optional[str] = None) -> List[Dict[str, Any]]:
         with self._connect() as conn:
@@ -1272,7 +1321,6 @@ class LoomindDB(ConnectionsMixin):
         title = (title or "").strip()
         if not date or not title:
             raise ValueError("date 与 title 均不能为空")
-        _, _, day = self._connect_meta() if hasattr(self, "_connect_meta") else (None, None, None)
         now_ts = now_ts_val()
         now_iso = iso_from_ts(now_ts)
         with self._connect() as conn:
@@ -1287,10 +1335,8 @@ class LoomindDB(ConnectionsMixin):
                 data["items"] = items
                 data["updated_at"] = date
                 conn.execute(
-                    """
-                    INSERT INTO site_kv (key, value_json, updated_at) VALUES (?, ?, ?)
-                    ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at
-                    """,
+                    "INSERT INTO site_kv (key, value_json, updated_at) VALUES (?, ?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
                     ("schedule", json.dumps(data, ensure_ascii=False), now_iso),
                 )
                 conn.execute(
@@ -1305,8 +1351,6 @@ class LoomindDB(ConnectionsMixin):
                 except Exception:
                     pass
                 raise
-        if self.event_bus:
-            self._publish("schedule", {"date": date, "title": title})
         return {"ok": True, "date": date, "title": title, "count": len(items)}
 
     def upsert_project_detail(
@@ -1372,91 +1416,53 @@ class LoomindDB(ConnectionsMixin):
                 except Exception:
                     pass
                 raise
-        if self.event_bus:
-            self._publish("progress", {"slug": resolved})
         return {"ok": True, "slug": resolved,
                 "blocks": len(cur_blocks), "issues": len(cur_issues), "resources": len(cur_res)}
 
-    def render_llms_txt(self) -> str:
-        st = self.get_status()
-        projects = self.list_projects(include_children=True)
-        decs = self.list_decisions(status="open")
-        ideas = self.list_ideas()
-        actions = self.list_actions()
-        lines: List[str] = [
-            "# %s · 全量视图（llms.txt）" % self.config.site_title,
-            "",
-            "> 生成时间：%s ｜ 主站：%s" % (st["generated_at"], self.config.base_url),
-            "> 实时协作入口：`/now`（人类工作台）、`/now.json`（只读快照）、`/mcp`（Streamable HTTP MCP）",
-            "",
-            "## 0. 当前协作态势（Now）",
-            "",
-        ]
-        if st.get("focus"):
+    def render_llms_txt(self, locale: Optional[str] = None) -> str:
+        from .i18n import LocaleContext
+        from .messages import present_result
+        ctx = LocaleContext(locale or self.config.agent_locale, self.config.display_time_zone)
+        t = ctx.t
+        st = present_result(self.get_status(), ctx)
+        lines = ["# " + self.config.site_title + " · " + t("Workspace export"), "",
+                 t("Generated: %(time)s", time=st["generated_at"]),
+                 "/now · /now.json · /mcp", "", "## " + t("Collaboration")]
+        if st["focus"]:
             f = st["focus"]
-            lines.append("- **焦点项目**：%s (`%s`)，%s" % (
-                f["name"],
-                f["slug"],
-                ("距截止 %d 天" % f["days_left"]) if f.get("days_left") is not None else f.get("status", ""),
-            ))
-            lines.append("  - 下一步：%s" % f.get("next", ""))
-        lines.append("- **可领取项目（%d）**：" % len(st["available"]))
-        for a in st["available"]:
-            lines.append("  - `%s`：%s（%s）" % (a["slug"], a["action"], a["name"]))
-        lines.append("- **进行中认领（%d）**：" % len(st["claimed"]))
+            lines.append(t("Focus: %(name)s", name=f["name"]))
+            lines.append(t("Next: %(text)s", text=f["next"]))
+            lines.append(t("Status: %(status)s · Deadline: %(deadline)s · Days remaining: %(days)s",
+                           status=ctx.project_label(f["status"]), deadline=f.get("deadline") or "—", days=f.get("days_left") if f.get("days_left") is not None else "—"))
         for c in st["claimed"]:
-            lines.append("  - `%s` 由 `%s` 认领 %d 分钟（剩余 %d 分钟）：%s" % (
-                c["slug"], c["by"], c["since_min"], c["expires_in_min"], c.get("note") or c["action"]))
-        lines.append("- **最近动态（%d）**：" % len(st["recent"]))
-        for r in st["recent"][:10]:
-            lines.append("  - %s %s `%s` [%s] %s" % (r["date"], r["at"], r["slug"] or "-", r["actor"], r["what"]))
-
-        lines.extend(["", "## 1. 项目清单（%d）" % len(projects), ""])
-        for p in projects:
+            lines.append(t("Claim: %(slug)s · %(actor)s · %(minutes)s min remaining · %(action)s", slug=c["slug"], actor=c["by"], minutes=c["expires_in_min"], action=c.get("note") or c["action"]))
+        for a in st["available"]:
+            lines.append(t("Available: %(slug)s · %(action)s", slug=a["slug"], action=a["action"]))
+        for r in st["recent"]:
+            lines.append("- %s [%s] %s" % (r["date"], r["actor"], r["what"]))
+        lines.extend(["", "## " + t("Projects")])
+        for p in self.list_projects():
             internal = p.get("visibility") == "internal"
-            name_txt = redact_text(p["name"], self.config) if internal else p["name"]
-            what_txt = redact_text(p.get("what") or "", self.config) if internal else (p.get("what") or "")
-            doing_txt = redact_text(p.get("doing") or "", self.config) if internal else (p.get("doing") or "")
-            next_txt = redact_text(p.get("next") or "", self.config) if internal else (p.get("next") or "")
-            lines.append("### %s (`%s`, %s)" % (name_txt, p["slug"], p.get("status") or ""))
-            if what_txt:
-                lines.append("- 定位：%s" % what_txt)
-            if doing_txt:
-                lines.append("- 现状：%s" % doing_txt)
-            if next_txt:
-                lines.append("- 下一步：%s" % next_txt)
-            if p.get("deadline"):
-                lines.append("- 期限：%s" % p["deadline"])
+            clean = lambda value: redact_text(value or "", self.config) if internal else value or ""
+            lines.append("### %s (`%s`, %s)" % (clean(p["name"]), p["slug"], ctx.project_label(p["status"])))
+            for label, field in ((N_("Purpose"), "what"), (N_("Current status"), "doing"), (N_("Next step"), "next"), (N_("Deadline"), "deadline")):
+                if p.get(field):
+                    lines.append("- %s: %s" % (t(label), clean(p[field])))
             if not internal and p.get("path"):
-                lines.append("- 路径：%s" % redact_text(p["path"], self.config))
-            lines.append("")
-
-        lines.extend(["## 2. 待拍板（%d）" % len(decs), ""])
-        for d in decs:
-            q_txt = redact_text(d["question"], self.config)
-            lines.append("- [%s] **%s** (`%s`%s)" % (
-                d["id"], q_txt, d["project_slug"] or d["project_label"],
-                " · 阻塞项目" if d["blocking"] else ""))
-            for opt in d["options"]:
-                lines.append("  - %s" % redact_text(opt, self.config))
-
-        lines.extend(["", "## 3. 想法储备（%d）" % len(ideas), ""])
-        for it in ideas[:80]:
-            lines.append("- **%s**（%s / %s）%s" % (
-                it["title"], it["type"], it["stage"],
-                (" — " + it["summary"]) if it.get("summary") else ""))
-
-        if actions:
-            lines.extend(["", "## 4. 行动项（%d）" % len(actions), ""])
-            for act in actions[:80]:
-                lines.append("- %s（%s）" % (redact_text(act["title"], self.config), act["project_slug"] or act["project_label"]))
-
-        connections = self.get_connections()
-        lines.extend(["", "## 5. 数据连接", ""])
+                lines.append("- %s: %s" % (t("Path"), redact_text(p["path"], self.config)))
+        lines.extend(["", "## " + t("Open decisions")])
+        for d in self.list_decisions(status="open"):
+            lines.append("- [%s] %s (`%s`%s)" % (d["id"], redact_text(d["question"], self.config), d["project_slug"] or d["project_label"], " · " + t("Blocking") if d["blocking"] else ""))
+            lines.extend("  - " + redact_text(option, self.config) for option in d["options"])
+        lines.extend(["", "## " + t("Ideas")])
+        for idea in self.list_ideas()[:80]:
+            lines.append("- %s (%s / %s): %s" % (idea["title"], idea["type"] or t("Uncategorized"), ctx.stage_label(idea["stage"]), idea["summary"]))
+        lines.extend(["", "## " + t("Actions")])
+        lines.extend("- %s (%s)" % (redact_text(action["title"], self.config), action["project_slug"] or action["project_label"]) for action in self.list_actions()[:80])
+        lines.extend(["", "## " + t("Connections")])
+        connections = self.get_connections(locale=ctx.locale)
         for plugin in connections["plugins"]:
-            lines.append("- `%s`: %s — %s（最近上报 %s）" % (
-                plugin["plugin_id"], plugin["health"], plugin["reason"], plugin["last_report_at"] or "无"))
+            lines.append("- `%s`: %s — %s · %s" % (plugin["plugin_id"], plugin["health"], plugin["reason"], t("Last report: %(time)s", time=plugin["last_report_at"] or t("Unknown"))))
         for source in connections["sources"]:
-            lines.append("- 来源 `%s`: %s（插件 %s）" % (
-                source["id"], source["health"], source.get("plugin_id") or "未关联"))
+            lines.append("- `%s`: %s (%s)" % (source["id"], source["health"], source.get("plugin_id") or t("Unbound")))
         return "\n".join(lines) + "\n"

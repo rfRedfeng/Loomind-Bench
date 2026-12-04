@@ -3,7 +3,14 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
 
+from .domain_codes import IdeaStageCode
+
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
+
+
+class LocalePreferenceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    locale: Literal["zh-CN", "en-US"]
 
 
 class ClaimRequest(BaseModel):
@@ -29,8 +36,9 @@ class ProgressRequest(BaseModel):
 
 class IdeaRequest(BaseModel):
     title: str = Field(..., min_length=1)
-    type: str = "待整理"
-    stage: str = "想法"
+    type: str = ""
+    stage: Optional[str] = None
+    stage_code: Optional[IdeaStageCode] = None
     body: str = ""
     project: str = ""
     summary: str = ""

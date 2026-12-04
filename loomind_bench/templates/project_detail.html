@@ -1,43 +1,43 @@
 {% extends "base.html" %}
 {% block content %}
 {% if parent_proj %}
-<a class="back" href="/projects/{{ parent_proj.slug }}">← 返回 {{ parent_proj.name }}</a>
+<a class="back" href="/projects/{{ parent_proj.slug }}">{{ tr('← Back to %(name)s', name=parent_proj.name) }}</a>
 {% else %}
-<a class="back" href="/projects">← 项目</a>
+<a class="back" href="/projects">{{ _('← Projects') }}</a>
 {% endif %}
 
 <header class="p-hero">
   <div class="p-title">
     <h1>{{ p.name }}</h1>
-    <span class="st {{ 'hot' if p.is_main else ('warn' if p.status == '限期' else ('doing' if p.status in ('进行', '收尾') else '')) }}">{{ p.status }}</span>
+    <span class="st {{ 'hot' if p.is_main else ('warn' if p.status_code == 'deadline_driven' else ('doing' if p.status_code in ('active', 'wrapping_up') else '')) }}">{{ project_label(p.status) }}</span>
     {% if active_claim %}
-    <span class="claim-pill">认领中 · {{ active_claim.by }} ({{ active_claim.since_min }}m)</span>
+    <span class="claim-pill">{{ tr('Claimed by %(actor)s (%(minutes)s min)', actor=active_claim.by, minutes=format_number(active_claim.since_min)) }}</span>
     {% endif %}
   </div>
   <div class="p-pills">
     <span class="meta-chip">{{ p.domain or p.kind }}</span>
     {% if type_label %}<span class="meta-chip">{{ type_label }}</span>{% endif %}
-    {% if p.deadline %}<span class="meta-chip">截止 {{ p.deadline }}</span>{% endif %}
-    {% if p.visibility == 'internal' %}<span class="badge-int">内部项目</span>{% endif %}
-    {% if children %}<span class="badge-sub">含 {{ children | length }} 个子项目</span>{% endif %}
+    {% if p.deadline %}<span class="meta-chip">{{ tr('Due %(date)s', date=format_date(p.deadline)) }}</span>{% endif %}
+    {% if p.visibility == 'internal' %}<span class="badge-int">{{ _('Internal project') }}</span>{% endif %}
+    {% if children %}<span class="badge-sub">{{ ngettext('%(count)d child project', '%(count)d child projects', children | length) % {'count': children | length} }}</span>{% endif %}
   </div>
   <p class="p-goal">{{ p.goal or p.what }}</p>
 </header>
 
-{% if can_write and not p.parent and p.status != '暂停' %}
+{% if can_write and not p.parent and p.status_code not in (none, 'paused') %}
 <div class="card" style="margin-bottom:16px">
   {% if active_claim %}
   <div class="wb-row" style="justify-content:space-between">
-    <span>当前由 <b>{{ active_claim.by }}</b> 认领（已持续 {{ active_claim.since_min }} 分钟，剩余 {{ active_claim.expires_in_min }} 分钟）{% if active_claim.note %} · {{ active_claim.note }}{% endif %}</span>
-    <button class="btn btn-warn btn-sm" type="button" data-loomind-release="{{ p.slug }}" data-force="1" data-confirm-label="确认强释？">释放锁定</button>
+    <span>{{ tr('Claimed by %(actor)s: %(elapsed)s min elapsed, %(remaining)s min remaining', actor=active_claim.by, elapsed=format_number(active_claim.since_min), remaining=format_number(active_claim.expires_in_min)) }}{% if active_claim.note %} · {{ active_claim.note }}{% endif %}</span>
+    <button class="btn btn-warn btn-sm" type="button" data-loomind-release="{{ p.slug }}" data-force="1" data-confirm-label="{{ _('Confirm force release?') }}">{{ _('Release claim') }}</button>
   </div>
   <form class="wb-form" data-loomind-api="/api/v1/progress">
     <input type="hidden" name="slug" value="{{ p.slug }}">
     <input type="hidden" name="by" value="{{ active_claim.by }}">
     <div class="wb-row">
-      <input class="wb-input" type="text" name="text" aria-label="记录项目进展" placeholder="记录进展（≤140 字，更新 doing 并写入时间线）" required>
-      <label class="wb-check"><input type="checkbox" name="release" checked> 同时归还</label>
-      <button class="btn btn-primary btn-sm" type="submit">提交进展</button>
+      <input class="wb-input" type="text" name="text" aria-label="{{ _('Record project progress') }}" placeholder="{{ _('Record progress (up to 140 characters)') }}" required>
+      <label class="wb-check"><input type="checkbox" name="release" checked> {{ _('Release when saved') }}</label>
+      <button class="btn btn-primary btn-sm" type="submit">{{ _('Save progress') }}</button>
     </div>
     <div class="wb-err" role="alert" aria-live="assertive"></div>
   </form>
@@ -46,8 +46,8 @@
     <input type="hidden" name="slug" value="{{ p.slug }}">
     <input type="hidden" name="by" value="web">
     <div class="wb-row">
-      <input class="wb-input" type="text" name="note" aria-label="认领备注" placeholder="输入认领备注（可选）">
-      <button class="btn btn-primary btn-sm" type="submit">领取此项目</button>
+      <input class="wb-input" type="text" name="note" aria-label="{{ _('Claim note') }}" placeholder="{{ _('Claim note (optional)') }}">
+      <button class="btn btn-primary btn-sm" type="submit">{{ _('Claim project') }}</button>
     </div>
     <div class="wb-err" role="alert" aria-live="assertive"></div>
   </form>
@@ -55,38 +55,38 @@
 </div>
 {% endif %}
 
-<div class="tabs" role="tablist" aria-label="项目工作空间分区">
-  <button class="tab on" id="tab-btn-overview" role="tab" aria-selected="true" aria-controls="tab-overview" tabindex="0" data-tab="overview">项目概况</button>
-  {% if block_cards %}<button class="tab" id="tab-btn-content" role="tab" aria-selected="false" aria-controls="tab-content" tabindex="-1" data-tab="content">功能模块</button>{% endif %}
-  {% if p.issues or related_decisions %}<button class="tab" id="tab-btn-issues" role="tab" aria-selected="false" aria-controls="tab-issues" tabindex="-1" data-tab="issues">问题与决策</button>{% endif %}
-  <button class="tab" id="tab-btn-resources" role="tab" aria-selected="false" aria-controls="tab-resources" tabindex="-1" data-tab="resources">项目资料</button>
-  <button class="tab" id="tab-btn-history" role="tab" aria-selected="false" aria-controls="tab-history" tabindex="-1" data-tab="history">历史记录</button>
+<div class="tabs" role="tablist" aria-label="{{ _('Project workspace tabs') }}">
+  <button class="tab on" id="tab-btn-overview" role="tab" aria-selected="true" aria-controls="tab-overview" tabindex="0" data-tab="overview">{{ _('Overview') }}</button>
+  {% if block_cards %}<button class="tab" id="tab-btn-content" role="tab" aria-selected="false" aria-controls="tab-content" tabindex="-1" data-tab="content">{{ _('Modules') }}</button>{% endif %}
+  {% if p.issues or related_decisions %}<button class="tab" id="tab-btn-issues" role="tab" aria-selected="false" aria-controls="tab-issues" tabindex="-1" data-tab="issues">{{ _('Issues and decisions') }}</button>{% endif %}
+  <button class="tab" id="tab-btn-resources" role="tab" aria-selected="false" aria-controls="tab-resources" tabindex="-1" data-tab="resources">{{ _('Resources') }}</button>
+  <button class="tab" id="tab-btn-history" role="tab" aria-selected="false" aria-controls="tab-history" tabindex="-1" data-tab="history">{{ _('History') }}</button>
 </div>
 
 <section class="tab-panel" id="tab-overview" role="tabpanel" aria-labelledby="tab-btn-overview">
   <div class="card ov-hero{% if p.deadline %} ov-hero--split{% endif %}">
     <div class="ov-hero-main">
-      <div class="card-head"><h3>当前项目简报</h3></div>
+      <div class="card-head"><h3>{{ _('Project brief') }}</h3></div>
       <p class="card-body">{{ p.brief or p.what or p.doing }}</p>
-      <p class="note-m">现状：{{ p.doing }}</p>
+      <p class="note-m">{{ tr('Current status: %(text)s', text=p.doing) }}</p>
     </div>
     {% if p.deadline %}
     <div class="ov-hero-side">
-      <span class="hf-due-lbl">距离交付</span>
-      <b class="hf-days">{{ p.days_left if p.days_left is not none else '—' }}<small>天</small></b>
+      <span class="hf-due-lbl">{{ _('Time to delivery') }}</span>
+      <b class="hf-days">{{ p.days_left if p.days_left is not none else '—' }}<small>{{ ngettext('day', 'days', p.days_left or 0) }}</small></b>
       <span class="hf-date">{{ p.deadline }}</span>
     </div>
     {% endif %}
   </div>
 
   {% if children %}
-  <div class="sechead"><h2>子项目 <span class="h2n">{{ children | length }}</span></h2></div>
+  <div class="sechead"><h2>{{ _('Child projects') }} <span class="h2n">{{ children | length }}</span></h2></div>
   <div class="sub-grid">
     {% for ch in children %}
     <a class="card sub-card" href="/projects/{{ ch.slug }}">
-      <div class="card-head"><h3>{{ ch.name }}</h3><span class="st doing">{{ ch.status }}</span></div>
+      <div class="card-head"><h3>{{ ch.name }}</h3><span class="st doing">{{ project_label(ch.status) }}</span></div>
       <p class="card-body">{{ ch.what or ch.doing }}</p>
-      <div class="card-foot"><span class="m">{{ ch.domain }}</span><span class="nx">详情 →</span></div>
+      <div class="card-foot"><span class="m">{{ ch.domain }}</span><span class="nx">{{ _('Details →') }}</span></div>
     </a>
     {% endfor %}
   </div>
@@ -94,7 +94,7 @@
 
   <div class="ov-two">
     <div class="card">
-      <div class="card-head"><h3>下一步行动</h3></div>
+      <div class="card-head"><h3>{{ _('Next actions') }}</h3></div>
       <ul class="checks">
         {% if p.next %}<li><span class="box"></span>{{ p.next }}</li>{% endif %}
         {% for a in related_actions %}
@@ -103,22 +103,22 @@
       </ul>
     </div>
     <div class="card">
-      <div class="card-head"><h3>问题与待决策</h3></div>
+      <div class="card-head"><h3>{{ _('Issues and open decisions') }}</h3></div>
       {% for d in related_decisions[:3] %}
       <div class="dec"><div class="dec-t">{{ d.question }}</div><div class="dec-s">{{ d.evidence }}</div></div>
       {% else %}
-      <p class="empty">没有待决事项</p>
+      <p class="empty">{{ _('No open decisions') }}</p>
       {% endfor %}
     </div>
   </div>
 
-  <div class="sechead"><h2>最近进展</h2></div>
+  <div class="sechead"><h2>{{ _('Recent progress') }}</h2></div>
   <div class="list-card">
     <ul class="recent">
       {% for ev in timeline_items[:6] %}
       <li><span class="rd">{{ ev.at or ev.date }}</span>[{{ ev.actor }}] {{ ev.summary }}</li>
       {% else %}
-      <li class="empty">暂无最近进展</li>
+      <li class="empty">{{ _('No recent progress') }}</li>
       {% endfor %}
     </ul>
   </div>
@@ -129,7 +129,7 @@
   <div class="grid-blocks">
     {% for blk in block_cards %}
     <div class="card">
-      <div class="card-head"><h3>{{ blk.name }}</h3>{% if blk['items'] %}<span class="cnt">{{ blk['items'] | length }} 项</span>{% endif %}</div>
+      <div class="card-head"><h3>{{ blk.name }}</h3>{% if blk['items'] %}<span class="cnt">{{ ngettext('%(count)d item', '%(count)d items', blk['items'] | length) % {'count': blk['items'] | length} }}</span>{% endif %}</div>
       {% if blk.body %}<p class="card-body">{{ blk.body }}</p>{% endif %}
       {% if blk['items'] %}
       <ul class="rows">
@@ -150,23 +150,23 @@
 {% if p.issues or related_decisions %}
 <section class="tab-panel" id="tab-issues" role="tabpanel" aria-labelledby="tab-btn-issues" style="display:none">
   {% if p.issues %}
-  <h2>已知问题</h2>
+  <h2>{{ _('Known issues') }}</h2>
   {% for i in p.issues %}
   <div class="card issue-card">
     <div class="card-head"><span class="tag">{{ i.status }}</span><h3>{{ i.title }}</h3></div>
     <p class="card-body">{{ i.detail }}</p>
-    {% if i.evidence %}<p class="row-ev">依据：{{ i.evidence }}</p>{% endif %}
+    {% if i.evidence %}<p class="row-ev">{{ tr('Evidence: %(text)s', text=i.evidence) }}</p>{% endif %}
   </div>
   {% endfor %}
   {% endif %}
   {% if related_decisions %}
-  <h2>待决事项</h2>
+  <h2>{{ _('Open decisions') }}</h2>
   {% for d in related_decisions %}
   <div class="card issue-card">
     <div class="card-head"><h3>{{ d.question }}</h3></div>
     <p class="card-body">{{ d.evidence }}</p>
     <ul class="opts">{% for o in d.options %}<li>{{ o }}</li>{% endfor %}</ul>
-    {% if d.impact %}<p class="note-m">影响：{{ d.impact }}</p>{% endif %}
+    {% if d.impact %}<p class="note-m">{{ tr('Impact: %(text)s', text=d.impact) }}</p>{% endif %}
   </div>
   {% endfor %}
   {% endif %}
@@ -179,7 +179,7 @@
       {% for res in p.resources %}
       <li class="row"><span class="row-main">{{ res.name }}</span><span class="row-meta">{{ res.path or res.kind }}</span></li>
       {% else %}
-      <li class="row"><span class="row-main">工作目录</span><span class="row-meta mono">{{ p.path or '—' }}</span></li>
+      <li class="row"><span class="row-main">{{ _('Working directory') }}</span><span class="row-meta mono">{{ p.path or '—' }}</span></li>
       {% endfor %}
     </ul>
   </div>
@@ -193,7 +193,7 @@
       <div class="hist-b"><p class="hist-s">[{{ item.kind }} · {{ item.actor }}] {{ item.summary }}{% if item.hash %} ({{ item.hash }}){% endif %}</p></div>
     </div>
     {% else %}
-    <p class="empty">暂无历史记录</p>
+    <p class="empty">{{ _('No history yet') }}</p>
     {% endfor %}
   </div>
 </section>

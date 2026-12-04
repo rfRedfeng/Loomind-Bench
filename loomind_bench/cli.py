@@ -119,10 +119,17 @@ def cmd_export_oss(args: argparse.Namespace) -> int:
         if src.exists():
             shutil.copytree(src, out_dir / folder, ignore=ignore)
 
-    for fname in ("pyproject.toml",):
+    for fname in ("pyproject.toml", "babel.cfg"):
         src = src_root / fname
         if src.exists():
             shutil.copy2(src, out_dir / fname)
+
+    public_docs = out_dir / "docs"
+    public_docs.mkdir(exist_ok=True)
+    for name in ("i18n-design.md", "i18n.md"):
+        doc = src_root / "docs" / name
+        if doc.exists():
+            shutil.copy2(doc, public_docs / name)
 
     readme_oss = src_root / "README_OSS.md"
     if readme_oss.exists():
@@ -148,6 +155,11 @@ def cmd_export_oss(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_i18n(args: argparse.Namespace) -> int:
+    from .i18n_catalog import run_catalog_command
+    return run_catalog_command(args.action)
+
+
 
 def _site_path(args: argparse.Namespace) -> Path:
     """Resolve the site.json path used by the `page` subcommands."""
@@ -168,15 +180,9 @@ def cmd_page_new(args: argparse.Namespace) -> int:
     site = _site_path(args)
     try:
         result = scaffold_page(
-            site,
-            page_id=args.id,
-            label=args.label,
-            label_en=args.label_en or "",
-            route=args.route or "",
-            page_type=args.type,
-            kv_key=args.kv_key or "",
-            icon=args.icon or "",
-            force=args.force,
+            site, page_id=args.id, label=args.label, label_en=args.label_en or "",
+            route=args.route or "", page_type=args.type, kv_key=args.kv_key or "",
+            icon=args.icon or "", force=args.force,
         )
     except PageScaffoldError as exc:
         print("error: %s" % exc, file=sys.stderr)
@@ -207,16 +213,14 @@ def cmd_page_list(args: argparse.Namespace) -> int:
     if not rows:
         print("No custom pages defined.")
         return 0
-    print("%-16s %-16s %-20s %-6s %s" % ("ID", "ROUTE", "TEMPLATE", "OK", "KV KEY"))
+    print("%-16s %-16s %-20s %-8s %s" % ("ID", "ROUTE", "TEMPLATE", "OK", "KV KEY"))
     for r in rows:
         label = r.get("label")
         if isinstance(label, dict):
             label = "/".join(str(v) for v in label.values() if v)
-        print("%-16s %-16s %-20s %-6s %s" % (
+        print("%-16s %-16s %-20s %-8s %s" % (
             r["id"], r["route"], r["template"],
-            "yes" if r["template_exists"] else "MISSING",
-            r["kv_key"] or "-",
-        ))
+            "yes" if r["template_exists"] else "MISSING", r["kv_key"] or "-"))
         if label:
             print("  label: %s" % label)
     return 0
@@ -238,7 +242,6 @@ def cmd_page_remove(args: argparse.Namespace) -> int:
         print("  template kept on disk (pass --delete-template to remove it)")
     if args.drop_kv:
         import sqlite3
-
         site_data = json.loads(site.read_text(encoding="utf-8"))
         db_path = site.parent / (site_data.get("db_path") or "loomind.db")
         if db_path.exists():
@@ -286,7 +289,7 @@ def cmd_page_migrate_labels(args: argparse.Namespace) -> int:
         return 2
     if result["changed"]:
         print("Converted %d label(s) to locale mappings." % result["changed"])
-        print("Add an \"en-US\" key to each to translate the navigation entry.")
+        print('Add an "en-US" key to each to translate the navigation entry.')
     else:
         print("Nothing to migrate.")
     return 0
@@ -295,6 +298,10 @@ def cmd_page_migrate_labels(args: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="loomind", description="Loomind v2 CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
+
+    p_i18n = sub.add_parser("i18n", help="Extract, check or compile translation catalogs")
+    p_i18n.add_argument("action", choices=("extract", "check", "compile"))
+    p_i18n.set_defaults(func=cmd_i18n)
 
     p_init = sub.add_parser("init", help="Initialize an instance directory")
     p_init.add_argument("--out", default="instance", help="Target instance directory")
@@ -334,8 +341,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pnew.add_argument("--label", required=True, help="Navigation label (zh-CN)")
     p_pnew.add_argument("--label-en", default="", help="English navigation label")
     p_pnew.add_argument("--route", default="", help="URL route (default: /<id>)")
-    p_pnew.add_argument("--type", default="list", choices=("list", "table", "kpi", "markdown"),
-                        help="Template skeleton to generate")
+    p_pnew.add_argument("--type", default="list", choices=("list", "table", "kpi", "markdown"))
     p_pnew.add_argument("--kv-key", default="", help="site_kv key (default: <id>)")
     p_pnew.add_argument("--icon", default="", help="SVG path data for the nav icon")
     p_pnew.add_argument("--config", default=None, help="Path to site.json")
@@ -343,22 +349,22 @@ def build_parser() -> argparse.ArgumentParser:
     p_pnew.set_defaults(func=cmd_page_new)
 
     p_plist = page_sub.add_parser("list", help="List custom pages and their templates")
-    p_plist.add_argument("--config", default=None, help="Path to site.json")
+    p_plist.add_argument("--config", default=None)
     p_plist.set_defaults(func=cmd_page_list)
 
     p_prm = page_sub.add_parser("remove", help="Remove a custom page from site.json")
-    p_prm.add_argument("id", help="Page id to remove")
-    p_prm.add_argument("--delete-template", action="store_true", help="Also delete the template file")
-    p_prm.add_argument("--drop-kv", action="store_true", help="Also delete the site_kv data row")
-    p_prm.add_argument("--config", default=None, help="Path to site.json")
+    p_prm.add_argument("id")
+    p_prm.add_argument("--delete-template", action="store_true")
+    p_prm.add_argument("--drop-kv", action="store_true")
+    p_prm.add_argument("--config", default=None)
     p_prm.set_defaults(func=cmd_page_remove)
 
     p_pchk = page_sub.add_parser("check", help="Validate custom page templates")
-    p_pchk.add_argument("--config", default=None, help="Path to site.json")
+    p_pchk.add_argument("--config", default=None)
     p_pchk.set_defaults(func=cmd_page_check)
 
-    p_pmig = page_sub.add_parser("migrate-labels", help="Convert plain-string labels to locale mappings")
-    p_pmig.add_argument("--config", default=None, help="Path to site.json")
+    p_pmig = page_sub.add_parser("migrate-labels", help="Convert plain labels to locale mappings")
+    p_pmig.add_argument("--config", default=None)
     p_pmig.set_defaults(func=cmd_page_migrate_labels)
 
     return parser

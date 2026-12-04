@@ -8,11 +8,13 @@ from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
 from fastapi import FastAPI, Form, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.routing import Route
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from . import __version__
 from .auth import MCPAuthASGIApp, check_csrf, extract_role_from_request, resolve_token_role
@@ -20,8 +22,11 @@ from .config import SiteConfig, load_config
 from .connections import ConnectionConflict
 from .db import LoomindDB
 from .events import EventBus
+from .i18n import LocaleContext, request_locale
+from .messages import operation_response, validation_response, present_result, N_
+from .domain_codes import project_code
 from .mcp_server import build_mcp_http_app, create_mcp_server, get_mcp_runtime_info
-from .schemas import ClaimRequest, DecisionRequest, IdeaRequest, IngestRequest, PluginRegistration, ProgressRequest, ReleaseRequest
+from .schemas import ClaimRequest, DecisionRequest, IdeaRequest, IngestRequest, LocalePreferenceRequest, PluginRegistration, ProgressRequest, ReleaseRequest
 from .validator import IDEA_STAGES, StyleValidationError
 from .web_render import (
     build_calendar_viewmodel,
@@ -113,6 +118,45 @@ def create_app(
         template_dirs.append(str(extra_tpl))
     template_dirs.append(str(BASE_DIR / "templates"))
     templates = Jinja2Templates(directory=template_dirs if len(template_dirs) > 1 else template_dirs[0])
+    templates.env.add_extension("jinja2.ext.i18n")
+
+    @app.middleware("http")
+    async def locale_middleware(request: Request, call_next):
+        path = request.url.path
+        api = (path.startswith("/api/") or path in ("/now.json", "/llms.txt")
+               or request.headers.get("x-requested-with") == "fetch")
+        locale = cfg.agent_locale if path == "/mcp" else request_locale(request, cfg, api=api)
+        request.state.locale_context = LocaleContext(locale, cfg.display_time_zone, str(cfg.resolved_extra_locales_dir() or ""))
+        response = await call_next(request)
+        if not path.startswith(("/static/", "/custom-static/")):
+            response.headers.setdefault("Content-Language", locale)
+            response.headers["Cache-Control"] = "private, no-store"
+        return response
+
+    @app.exception_handler(RequestValidationError)
+    async def request_validation(request: Request, exc: RequestValidationError):
+        from fastapi.encoders import jsonable_encoder
+        details = [{"code": "validation.invalid", "field": ".".join(str(k) for k in e["loc"]), "params": {}} for e in exc.errors()]
+        payload = validation_response(details, request.state.locale_context)
+        payload["detail"] = jsonable_encoder(exc.errors(), custom_encoder={ValueError: str})
+        return JSONResponse(status_code=422, content=payload)
+
+    @app.exception_handler(StarletteHTTPException)
+    async def http_error(request: Request, exc: StarletteHTTPException):
+        ctx = request.state.locale_context
+        messages = {401: N_("Authentication required."), 403: N_("You do not have permission for this operation."),
+                    404: N_("The requested resource was not found."), 409: N_("The request conflicts with the current state."),
+                    422: N_("The request contains invalid values.")}
+        message = ctx.t(messages.get(exc.status_code, "The operation failed. Please try again."))
+        return JSONResponse(status_code=exc.status_code, content={"detail": exc.detail, "errors": [message]}, headers=exc.headers)
+
+    @app.exception_handler(StyleValidationError)
+    async def style_validation(request: Request, exc: StyleValidationError):
+        return JSONResponse(status_code=422, content=validation_response(exc.error_details, request.state.locale_context))
+
+    def template_context(request: Request):
+        return request.state.locale_context.template_context()
+
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
     extra_static = cfg.resolved_extra_static_dir()
     if extra_static is not None and extra_static.exists():
@@ -144,13 +188,20 @@ def create_app(
         ctx: Dict[str, Any] = {
             "request": request,
             "crumb": crumb,
-            "nav": build_nav_context(cfg, active, role),
+            "nav": build_nav_context(cfg, active, role, request.state.locale_context),
+            **template_context(request),
             "config": cfg,
             "mcp_info": mcp_info,
             "can_write": role == "write",
         }
         if extra:
-            ctx.update(extra)
+            ctx.update(present_result(extra, request.state.locale_context))
+        lc = request.state.locale_context
+        if active in ("now", "overview", "projects", "ideas", "calendar", "activity", "usage", "connections", "settings"):
+            titles = {"now": "Collaboration", "overview": "Overview", "projects": "Projects", "ideas": "Ideas", "calendar": "Calendar", "activity": "Activity", "usage": "Usage", "connections": "Connections", "settings": "Settings"}
+            ctx["crumb"] = lc.t(titles[active])
+        if extra and extra.get("p"):
+            ctx["crumb"] = lc.t("Project: %(name)s", name=extra["p"]["name"])
         resp = templates.TemplateResponse(request, template_name, ctx)
         if q_tok:
             resp.set_cookie(cfg.auth.cookie_name, q_tok, httponly=True, samesite="lax")
@@ -186,6 +237,7 @@ def create_app(
             request,
             "login.html",
             {
+                **template_context(request),
                 "site_title": cfg.site_title,
                 "site_subtitle": cfg.site_subtitle,
                 "next_url": _safe_next_url(next),
@@ -205,10 +257,11 @@ def create_app(
                 request,
                 "login.html",
                 {
+                    **template_context(request),
                     "site_title": cfg.site_title,
                     "site_subtitle": cfg.site_subtitle,
                     "next_url": _safe_next_url(next),
-                    "error": "口令无效，请核对只读或可写 Token。",
+                    "error": request.state.locale_context.t("Invalid token. Check your read or write token."),
                 },
                 status_code=401,
             )
@@ -229,25 +282,25 @@ def create_app(
         role, redir, q_tok = _html_guard(request)
         if redir:
             return redir
-        st = store.get_status()
+        st = present_result(store.get_status(), request.state.locale_context)
         return _render(
             request,
             "now.html",
             "now",
-            "工作空间 / 协作",
+            "Workspace / Collaboration",
             role or "write",
             q_tok,
-            {"status": st, "search_placeholder": "过滤可领项目"},
+            {"status": st, "search_placeholder": request.state.locale_context.t("Filter available projects")},
         )
 
     @app.get("/now/fragment", response_class=HTMLResponse)
     async def page_now_fragment(request: Request):
         role = _api_guard(request, "read")
-        st = store.get_status()
+        st = present_result(store.get_status(), request.state.locale_context)
         return templates.TemplateResponse(
             request,
             "partials/now_board.html",
-            {"request": request, "status": st, "can_write": role == "write"},
+            {"request": request, "status": st, "can_write": role == "write", "config": cfg, **template_context(request)},
         )
 
     @app.get("/", response_class=HTMLResponse)
@@ -255,7 +308,7 @@ def create_app(
         role, redir, q_tok = _html_guard(request)
         if redir:
             return redir
-        st = store.get_status()
+        st = present_result(store.get_status(), request.state.locale_context)
         all_projs = store.list_projects(include_children=True)
         child_counts: Dict[str, int] = {}
         for p in all_projs:
@@ -265,7 +318,7 @@ def create_app(
         main_proj = next((p for p in top_projs if p.get("is_main")), None)
         active_projects = []
         for p in top_projs:
-            if p.get("status") in ("限期", "进行", "收尾") and not p.get("is_main"):
+            if project_code(p.get("status")) in ("deadline_driven", "active", "wrapping_up") and not p.get("is_main"):
                 item = dict(p)
                 item["child_count"] = child_counts.get(p["slug"], 0)
                 item["short_body"] = shorten(p.get("what") or p.get("doing"), 108)
@@ -278,27 +331,25 @@ def create_app(
         timeline = store.get_timeline(days=14)["items"]
         recent_feed = [
             {
-                "day": it.get("at") or rel_day(it.get("date") or ""),
+                "day": it.get("at") or request.state.locale_context.relative_day(it.get("date") or ""),
                 "project": (it.get("project_name") or it.get("slug") or it.get("kind") or "").split(" · ")[0],
                 "text": shorten(it.get("summary") or "", 56),
             }
             for it in timeline[:6]
         ]
-        brief = "当前聚焦 %s" % main_proj["name"].split(" · ")[0] if main_proj else "当前无主攻项目"
-        if main_proj and main_proj.get("days_left") is not None:
-            brief += "（距 %s 截止 %d 天）" % (main_proj["deadline"][5:].replace("-", "/"), main_proj["days_left"])
-        brief += "，同步推进 %d 个顶层项目。" % len(active_projects)
+        lc = request.state.locale_context
+        brief = lc.t("Current focus: %(name)s", name=main_proj["name"].split(" · ")[0]) if main_proj else lc.t("No primary project selected")
         stats = [
-            ("/projects/%s" % main_proj["slug"] if main_proj else "/projects", "主攻倒计时", "%d 天" % main_proj["days_left"] if (main_proj and main_proj.get("days_left") is not None) else "—"),
-            ("/now", "进行中认领", "%d 个" % len(st["claimed"])),
-            ("/projects", "推进中项目", "%d 个" % len(active_projects)),
-            ("/ideas", "想法储备", "%d 篇" % len(ideas)),
+            ("/projects/%s" % main_proj["slug"] if main_proj else "/projects", lc.t("Days remaining"), lc.number(main_proj["days_left"]) if main_proj and main_proj.get("days_left") is not None else "—"),
+            ("/now", lc.t("Active claims"), lc.number(len(st["claimed"]))),
+            ("/projects", lc.t("Active projects"), lc.number(len(active_projects))),
+            ("/ideas", lc.t("Ideas"), lc.number(len(ideas))),
         ]
         return _render(
             request,
             "overview.html",
             "overview",
-            "工作空间 / 总览",
+            "Workspace / Overview",
             role or "write",
             q_tok,
             {
@@ -318,7 +369,7 @@ def create_app(
         role, redir, q_tok = _html_guard(request)
         if redir:
             return redir
-        st = store.get_status()
+        st = present_result(store.get_status(), request.state.locale_context)
         all_projs = store.list_projects(include_children=True)
         child_counts: Dict[str, int] = {}
         for p in all_projs:
@@ -337,10 +388,10 @@ def create_app(
             request,
             "projects.html",
             "projects",
-            "工作空间 / 项目",
+            "Workspace / Projects",
             role or "write",
             q_tok,
-            {"projects": top_projs, "claims_map": claims_map, "search_placeholder": "搜索项目"},
+            {"projects": top_projs, "claims_map": claims_map, "search_placeholder": request.state.locale_context.t("Search projects")},
         )
 
     @app.get("/projects/{slug}", response_class=HTMLResponse)
@@ -354,11 +405,11 @@ def create_app(
         all_projs = store.list_projects(include_children=True)
         children = [x for x in all_projs if x.get("parent") == slug]
         parent_proj = store.get_project(proj["parent"]) if proj.get("parent") else None
-        st = store.get_status()
+        st = present_result(store.get_status(), request.state.locale_context)
         active_claim = next((c for c in st["claimed"] if c["slug"] == slug), None)
         related_decisions = [d for d in store.list_decisions(status="open") if d["project_slug"] == slug]
         related_actions = store.list_actions(project_slug=slug)
-        timeline_items = store.get_timeline(slug=slug, days=30)["items"]
+        timeline_items = present_result(store.get_timeline(slug=slug, days=30), request.state.locale_context)["items"]
 
         ptypes = (store.get_kv("project_types", {}) or {}).get("types") or {}
         tpl = ptypes.get(proj.get("detail_type") or "") or {}
@@ -381,7 +432,7 @@ def create_app(
             request,
             "project_detail.html",
             "projects",
-            "项目 / %s" % proj["name"],
+            "Project / %s" % proj["name"],
             role or "write",
             q_tok,
             {
@@ -414,7 +465,7 @@ def create_app(
             request,
             "ideas.html",
             "ideas",
-            "工作空间 / 想法",
+            "Workspace / Ideas",
             role or "write",
             q_tok,
             {"ideas": ideas, "stages": present_stages, "page_class": "page--lib"},
@@ -427,25 +478,25 @@ def create_app(
             return redir
         projs = store.list_projects(include_children=True)
         sch = store.get_kv("schedule", {"items": []}) or {}
-        cal = build_calendar_viewmodel(projs, sch)
-        return _render(request, "calendar.html", "calendar", "工作空间 / 日程", role or "write", q_tok, {"cal": cal})
+        cal = build_calendar_viewmodel(projs, sch, request.state.locale_context)
+        return _render(request, "calendar.html", "calendar", "Workspace / Calendar", role or "write", q_tok, {"cal": cal})
 
     @app.get("/activity", response_class=HTMLResponse)
     async def page_activity(request: Request):
         role, redir, q_tok = _html_guard(request)
         if redir:
             return redir
-        timeline = store.get_timeline(days=30)["items"]
+        timeline = present_result(store.get_timeline(days=30), request.state.locale_context)["items"]
         grouped: Dict[str, List[Dict[str, Any]]] = {}
         order: List[str] = []
         for it in timeline:
-            d = it.get("date") or "未知"
+            d = it.get("date") or request.state.locale_context.t("Unknown")
             if d not in grouped:
                 grouped[d] = []
                 order.append(d)
             grouped[d].append(it)
-        day_groups = [{"date": d, "label": rel_day(d), "items": grouped[d]} for d in order]
-        return _render(request, "activity.html", "activity", "工作空间 / 动态", role or "write", q_tok, {"day_groups": day_groups})
+        day_groups = [{"date": d, "label": request.state.locale_context.relative_day(d), "items": grouped[d]} for d in order]
+        return _render(request, "activity.html", "activity", "Workspace / Activity", role or "write", q_tok, {"day_groups": day_groups})
 
     @app.get("/usage", response_class=HTMLResponse)
     async def page_usage(request: Request):
@@ -455,8 +506,8 @@ def create_app(
         if redir:
             return redir
         pdata = store.get_plugin_data(cfg.usage_plugin_id)
-        usage_vm = build_usage_viewmodel(pdata["payload"] if pdata else {})
-        return _render(request, "usage.html", "usage", "工作空间 / 用量", role or "write", q_tok, {"usage_vm": usage_vm})
+        usage_vm = build_usage_viewmodel(pdata["payload"] if pdata else {}, request.state.locale_context)
+        return _render(request, "usage.html", "usage", "Workspace / Usage", role or "write", q_tok, {"usage_vm": usage_vm})
 
     def _register_custom_page(page_cfg) -> None:
         @app.get(page_cfg.route, response_class=HTMLResponse)
@@ -471,7 +522,7 @@ def create_app(
                 request,
                 page_cfg.template,
                 page_cfg.id,
-                "工作空间 / %s" % page_cfg.label_for(),
+                request.state.locale_context.t("Workspace: %(name)s", name=page_cfg.label),
                 role or "write",
                 q_tok,
                 {
@@ -489,12 +540,12 @@ def create_app(
         role, redir, q_tok = _html_guard(request)
         if redir:
             return redir
-        connections = store.get_connections()
+        connections = store.get_connections(locale=request.state.locale_context.locale)
         return _render(
             request,
             "connections.html",
             "connections",
-            "系统 / 数据连接",
+            "System / Connections",
             role or "write",
             q_tok,
             connections,
@@ -505,29 +556,39 @@ def create_app(
         role, redir, q_tok = _html_guard(request)
         if redir:
             return redir
-        return _render(request, "settings.html", "settings", "系统 / 设置", role or "write", q_tok)
+        return _render(request, "settings.html", "settings", "System / Settings", role or "write", q_tok)
+
+    @app.post("/api/v1/preferences/locale")
+    async def save_locale_preference(request: Request, body: LocalePreferenceRequest):
+        # This visitor preference does not mutate shared workspace content or site configuration.
+        _api_guard(request, "read")
+        response = JSONResponse({"ok": True, "locale": body.locale})
+        response.headers["Content-Language"] = body.locale
+        response.set_cookie("loomind_locale", body.locale, max_age=31536000, httponly=True,
+                            samesite="lax", secure=request.url.scheme == "https")
+        return response
 
     # ── Machine / JSON / SSE / Ingest Endpoints ───────────────────────────────
 
     @app.get("/now.json")
     async def get_now_json(request: Request) -> Dict[str, Any]:
         _api_guard(request, "read")
-        return store.get_status()
+        return present_result(store.get_status(), request.state.locale_context)
 
     @app.get("/llms.txt", response_class=PlainTextResponse)
     async def get_llms_txt(request: Request) -> PlainTextResponse:
         _api_guard(request, "read")
-        return PlainTextResponse(store.render_llms_txt(), media_type="text/plain; charset=utf-8")
+        return PlainTextResponse(store.render_llms_txt(locale=request.state.locale_context.locale), media_type="text/plain; charset=utf-8")
 
     @app.get("/api/v1/status")
     async def api_status(request: Request) -> Dict[str, Any]:
         _api_guard(request, "read")
-        return store.get_status()
+        return present_result(store.get_status(), request.state.locale_context)
 
     @app.get("/api/v1/timeline")
     async def api_timeline(request: Request, slug: str = "", days: int = 7) -> Dict[str, Any]:
         _api_guard(request, "read")
-        return store.get_timeline(slug=slug, days=days)
+        return present_result(store.get_timeline(slug=slug, days=days), request.state.locale_context)
 
     @app.get("/api/v1/stream")
     async def api_stream(request: Request):
@@ -560,16 +621,16 @@ def create_app(
         res = store.claim(slug=body.slug, note=body.note, by=body.by, ttl_min=body.ttl_min)
         if not res.get("ok"):
             code = 404 if res.get("reason") == "not_found" else 409
-            return JSONResponse(status_code=code, content=res)
-        return res
+            return JSONResponse(status_code=code, content=operation_response(res, request.state.locale_context))
+        return operation_response(res, request.state.locale_context)
 
     @app.post("/api/v1/release")
     async def api_release(request: Request, body: ReleaseRequest):
         _api_guard(request, "write")
         res = store.release(slug=body.slug, by=body.by, force=body.force)
         if not res.get("ok"):
-            return JSONResponse(status_code=409, content=res)
-        return res
+            return JSONResponse(status_code=409, content=operation_response(res, request.state.locale_context))
+        return operation_response(res, request.state.locale_context)
 
     @app.post("/api/v1/progress")
     async def api_progress(request: Request, body: ProgressRequest):
@@ -585,11 +646,11 @@ def create_app(
         except StyleValidationError as exc:
             return JSONResponse(
                 status_code=422,
-                content={"ok": False, "reason": "validation_failed", "errors": exc.errors},
+                content=validation_response(exc.error_details, request.state.locale_context),
             )
         if not res.get("ok"):
-            return JSONResponse(status_code=404, content=res)
-        return res
+            return JSONResponse(status_code=404, content=operation_response(res, request.state.locale_context))
+        return operation_response(res, request.state.locale_context)
 
     @app.post("/api/v1/ideas")
     async def api_ideas(request: Request, body: IdeaRequest):
@@ -599,6 +660,7 @@ def create_app(
                 title=body.title,
                 type=body.type,
                 stage=body.stage,
+                stage_code=body.stage_code,
                 body=body.body,
                 project=body.project,
                 summary=body.summary,
@@ -607,7 +669,7 @@ def create_app(
         except StyleValidationError as exc:
             return JSONResponse(
                 status_code=422,
-                content={"ok": False, "reason": "validation_failed", "errors": exc.errors},
+                content=validation_response(exc.error_details, request.state.locale_context),
             )
 
     @app.post("/api/v1/decisions")
@@ -626,7 +688,7 @@ def create_app(
         except StyleValidationError as exc:
             return JSONResponse(
                 status_code=422,
-                content={"ok": False, "reason": "validation_failed", "errors": exc.errors},
+                content=validation_response(exc.error_details, request.state.locale_context),
             )
 
     @app.post("/api/v1/ingest/{plugin_id}")
@@ -652,7 +714,7 @@ def create_app(
     @app.get("/api/v1/connections")
     async def api_connections(request: Request):
         _api_guard(request, "read")
-        return store.get_connections()
+        return store.get_connections(locale=request.state.locale_context.locale)
 
     @app.get("/api/v1/plugins/{plugin_id}/reports")
     async def api_plugin_reports(request: Request, plugin_id: str, limit: int = Query(20, ge=1, le=100)):

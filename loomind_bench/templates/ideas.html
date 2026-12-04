@@ -1,46 +1,46 @@
 {% extends "base.html" %}
 {% block content %}
 <section class="page-head">
-  <h1>想法</h1>
-  <p class="lede">思维与文章储备库，正文、分类与阶段统一存储，支持网页与 MCP 协同写入。</p>
+  <h1>{{ _('Ideas') }}</h1>
+  <p class="lede">{{ _('Ideas and drafts with shared web and MCP editing.') }}</p>
 </section>
 <div class="library">
   <aside class="lib-idx">
-    <input class="search" id="q" type="search" aria-label="搜索想法" placeholder="搜索想法">
+    <input class="search" id="q" type="search" aria-label="{{ _('Search ideas') }}" placeholder="{{ _('Search ideas') }}">
     <div class="mini-filters">
-      <button class="mini-chip on" data-f="all">全部</button>
+      <button class="mini-chip on" data-f="all">{{ _('All') }}</button>
       {% for s in stages %}
-      <button class="mini-chip" data-f="{{ s }}">{{ s }}</button>
+      <button class="mini-chip" data-f="{{ stage_code(s) }}">{{ stage_label(s) }}</button>
       {% endfor %}
     </div>
     <div class="lib-list">
       {% for it in ideas %}
-      <a class="doc{% if loop.first %} on{% endif %}" href="#{{ it.slug }}" data-slug="{{ it.slug }}" data-stage="{{ it.stage }}" data-search="{{ it.title }} {{ it.type }} {{ it.stage }}">
+      <a class="doc{% if loop.first %} on{% endif %}" href="#{{ it.slug }}" data-slug="{{ it.slug }}" data-stage="{{ it.stage_code or it.stage }}" data-search="{{ it.title }} {{ it.type or _('Uncategorized') }} {{ stage_label(it.stage) }}">
         <span class="doc-t">{{ it.short_title }}</span>
-        <span class="doc-m">{{ it.type }} · {{ it.stage }}</span>
-        <span class="doc-d">{{ it.updated_at[:10] }}</span>
+        <span class="doc-m">{{ it.type or _('Uncategorized') }} · {{ stage_label(it.stage) }}</span>
+        <span class="doc-d">{{ format_date(it.updated_at) }}</span>
       </a>
       {% else %}
-      <p class="empty">还没有想法记录</p>
+      <p class="empty">{{ _('No ideas yet') }}</p>
       {% endfor %}
     </div>
     {% if can_write %}
     <details class="quick">
-      <summary>＋ 记录新想法</summary>
+      <summary>{{ _('＋ Add an idea') }}</summary>
       <form class="wb-form" data-loomind-api="/api/v1/ideas" style="border-top:none;padding-top:8px">
-        <input class="wb-input" type="text" name="title" aria-label="想法标题" placeholder="标题" required>
-        <input class="wb-input" type="text" name="type" value="产品构思" aria-label="想法类型" placeholder="类型（如 技术思考/产品构思/文章构思）">
-        <select class="wb-select" name="stage" aria-label="想法阶段">
-          <option value="想法">想法</option>
-          <option value="构思中">构思中</option>
-          <option value="方案">方案</option>
-          <option value="成稿">成稿</option>
-          <option value="待整理">待整理</option>
+        <input class="wb-input" type="text" name="title" aria-label="{{ _('Idea title') }}" placeholder="{{ _('Title') }}" required>
+        <input class="wb-input" type="text" name="type" value="" aria-label="{{ _('Idea category') }}" placeholder="{{ _('Category (optional)') }}">
+        <select class="wb-select" name="stage_code" aria-label="{{ _('Idea stage') }}">
+          <option value="idea">{{ stage_label('idea') }}</option>
+          <option value="developing">{{ stage_label('developing') }}</option>
+          <option value="proposal">{{ stage_label('proposal') }}</option>
+          <option value="drafted">{{ stage_label('drafted') }}</option>
+          <option value="untriaged">{{ stage_label('untriaged') }}</option>
         </select>
-        <input class="wb-input" type="text" name="project" aria-label="关联项目" placeholder="关联项目 slug（可选）">
-        <input class="wb-input" type="text" name="summary" aria-label="一句话摘要" placeholder="一句话摘要（≤150 字）">
-        <textarea class="wb-textarea" name="body" rows="4" aria-label="想法正文" placeholder="正文（支持 Markdown）"></textarea>
-        <button class="btn btn-primary btn-sm" type="submit">保存想法</button>
+        <input class="wb-input" type="text" name="project" aria-label="{{ _('Related project') }}" placeholder="{{ _('Project slug (optional)') }}">
+        <input class="wb-input" type="text" name="summary" aria-label="{{ _('Summary') }}" placeholder="{{ _('Summary (up to 150 characters)') }}">
+        <textarea class="wb-textarea" name="body" rows="4" aria-label="{{ _('Idea body') }}" placeholder="{{ _('Body (Markdown supported)') }}"></textarea>
+        <button class="btn btn-primary btn-sm" type="submit">{{ _('Save idea') }}</button>
         <div class="wb-err" role="alert" aria-live="assertive"></div>
       </form>
     </details>
@@ -50,15 +50,15 @@
     {% for it in ideas %}
     <article class="art{% if not loop.first %} hide{% endif %}" id="art-{{ it.slug }}" data-slug="{{ it.slug }}">
       <h1>{{ it.title }}</h1>
-      <div class="art-meta">{{ it.type }} · {{ it.stage }}{% if it.project_slug %} · 关联 {{ it.project_slug }}{% endif %} · 更新 {{ it.updated_at[:10] }}</div>
+      <div class="art-meta">{{ it.type or _('Uncategorized') }} · {{ stage_label(it.stage) }}{% if it.project_slug %} {{ _('· Related project') }} {{ it.project_slug }}{% endif %} · {{ tr('Updated %(date)s', date=format_date(it.updated_at)) }}</div>
       {% if it.summary %}
-      <div class="key"><div class="slabel">重点</div><p>{{ it.summary }}</p></div>
+      <div class="key"><div class="slabel">{{ _('Key point') }}</div><p>{{ it.summary }}</p></div>
       {% endif %}
       <div class="md">{{ it.body_html }}</div>
-      <div class="art-foot"><span>来源：{{ it.source }}</span>{% if it.notes %}<span>讨论 {{ it.notes | length }} 次</span>{% endif %}</div>
+      <div class="art-foot"><span>{{ tr('Source: %(source)s', source=it.source) }}</span>{% if it.notes %}<span>{{ ngettext('%(count)d discussion', '%(count)d discussions', it.notes | length) % {'count': it.notes | length} }}</span>{% endif %}</div>
       {% if it.notes %}
       <div class="art-notes">
-        <div class="slabel">讨论记录</div>
+        <div class="slabel">{{ _('Discussion') }}</div>
         {% for n in it.notes %}
         <div class="tl-item"><span class="tl-d">{{ n.date[5:] if n.date | length >= 5 else n.date }}</span><span class="tl-t">{{ n.text }}</span></div>
         {% endfor %}

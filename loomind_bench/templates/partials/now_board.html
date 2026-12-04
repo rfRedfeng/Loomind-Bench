@@ -1,48 +1,48 @@
 <div class="dash">
-  <section class="wb-kpis" aria-label="协作态势概览">
-    <div class="wb-kpi"><span class="wb-kpi-lbl">可领取</span><b class="wb-kpi-val">{{ status.available | length }}</b></div>
-    <div class="wb-kpi"><span class="wb-kpi-lbl">进行中</span><b class="wb-kpi-val">{{ status.claimed | length }}</b></div>
-    <div class="wb-kpi"><span class="wb-kpi-lbl">待拍板</span><b class="wb-kpi-val">{{ status.blocked | length }}</b></div>
-    <div class="wb-kpi"><span class="wb-kpi-lbl">最新事件</span><b class="wb-kpi-val">{{ status.recent | length }}</b></div>
+  <section class="wb-kpis" aria-label="{{ _('Collaboration overview') }}">
+    <div class="wb-kpi"><span class="wb-kpi-lbl">{{ _('Available') }}</span><b class="wb-kpi-val">{{ status.available | length }}</b></div>
+    <div class="wb-kpi"><span class="wb-kpi-lbl">{{ _('In progress') }}</span><b class="wb-kpi-val">{{ status.claimed | length }}</b></div>
+    <div class="wb-kpi"><span class="wb-kpi-lbl">{{ _('Open decisions') }}</span><b class="wb-kpi-val">{{ status.blocked | length }}</b></div>
+    <div class="wb-kpi"><span class="wb-kpi-lbl">{{ _('Recent events') }}</span><b class="wb-kpi-val">{{ status.recent | length }}</b></div>
   </section>
 
   <section class="ov-sec">
     <div class="sechead">
-      <h2>当前焦点</h2>
-      <span class="sec-sub">生成于 {{ status.generated_at[11:16] }}</span>
+      <h2>{{ _('Current focus') }}</h2>
+      <span class="sec-sub">{{ tr('Generated %(time)s', time=format_timestamp(status.generated_at)) }}</span>
     </div>
     {% if status.focus %}
     <div class="card hero-focus">
       <div class="hf-main">
         <div class="hf-badges">
-          <span class="badge-focus">主攻</span>
-          <span class="st hot">{{ status.focus.status }}</span>
+          <span class="badge-focus">{{ _('Primary focus') }}</span>
+          <span class="st hot">{{ project_label(status.focus.status) }}</span>
           <span class="meta-chip">{{ status.focus.slug }}</span>
         </div>
         <h3 class="hf-title"><a href="/projects/{{ status.focus.slug }}">{{ status.focus.name }}</a></h3>
         <dl class="hf-kv">
-          <div class="hf-row"><dt>现状</dt><dd>{{ status.focus.doing }}</dd></div>
-          <div class="hf-row"><dt>下一步</dt><dd class="accent">{{ status.focus.next }}</dd></div>
+          <div class="hf-row"><dt>{{ _('Current status') }}</dt><dd>{{ status.focus.doing }}</dd></div>
+          <div class="hf-row"><dt>{{ _('Next step') }}</dt><dd class="accent">{{ status.focus.next }}</dd></div>
         </dl>
       </div>
       <div class="hf-side">
         {% if status.focus.days_left is not none %}
-        <div class="hf-timer"><span class="hf-due-lbl">距离截止</span><b class="hf-days">{{ status.focus.days_left }}<small>天</small></b><span class="hf-date">{{ status.focus.deadline }}</span></div>
+        <div class="hf-timer"><span class="hf-due-lbl">{{ _('Time remaining') }}</span><b class="hf-days">{{ status.focus.days_left }}<small>{{ ngettext('day', 'days', status.focus.days_left) }}</small></b><span class="hf-date">{{ status.focus.deadline }}</span></div>
         {% else %}
-        <div class="hf-timer"><span class="hf-due-lbl">当前阶段</span><b class="hf-days hf-days--txt">{{ status.focus.status }}</b><span class="hf-date">无硬期限</span></div>
+        <div class="hf-timer"><span class="hf-due-lbl">{{ _('Current stage') }}</span><b class="hf-days hf-days--txt">{{ project_label(status.focus.status) }}</b><span class="hf-date">{{ _('No fixed deadline') }}</span></div>
         {% endif %}
-        <a class="hero-cta" href="/projects/{{ status.focus.slug }}">进入项目 →</a>
+        <a class="hero-cta" href="/projects/{{ status.focus.slug }}">{{ _('Open project →') }}</a>
       </div>
     </div>
     {% else %}
-    <p class="empty">暂无主攻项目</p>
+    <p class="empty">{{ _('No primary project selected') }}</p>
     {% endif %}
   </section>
 
   <section class="ov-sec">
     <div class="sechead">
-      <h2>进行中认领 <span class="h2n">{{ status.claimed | length }}</span></h2>
-      <span class="sec-sub">30 分钟未更新自动释放</span>
+      <h2>{{ _('Active claims') }} <span class="h2n">{{ status.claimed | length }}</span></h2>
+      <span class="sec-sub">{{ tr('Claims expire after %(minutes)s minutes without updates', minutes=config.claim_ttl_minutes) }}</span>
     </div>
     {% if status.claimed %}
     <div class="wb-grid">
@@ -50,22 +50,22 @@
       <article class="wb-card is-claimed">
         <div class="wb-card-top">
           <h3 class="wb-card-title"><a href="/projects/{{ c.slug }}">{{ c.name }}</a></h3>
-          <span class="claim-pill">{{ c.by }} · {{ c.since_min }}m / 剩 {{ c.expires_in_min }}m</span>
+          <span class="claim-pill">{{ tr('%(actor)s · %(elapsed)s min / %(remaining)s min left', actor=c.by, elapsed=c.since_min, remaining=c.expires_in_min) }}</span>
         </div>
-        <p class="wb-action-txt">动作：{{ c.action }}</p>
+        <p class="wb-action-txt">{{ tr('Action: %(text)s', text=c.action) }}</p>
         {% if c.note %}
-        <div class="wb-meta"><span>备注：{{ c.note }}</span></div>
+        <div class="wb-meta"><span>{{ tr('Note: %(text)s', text=c.note) }}</span></div>
         {% endif %}
         {% if can_write %}
         <form class="wb-form" data-loomind-api="/api/v1/progress">
           <input type="hidden" name="slug" value="{{ c.slug }}">
           <input type="hidden" name="by" value="{{ c.by }}">
-          <input class="wb-input" type="text" name="text" aria-label="{{ c.name }} 进展内容" placeholder="写客观进展（≤140 字，无 HH:MM 与人称词）" required>
-          <input class="wb-input" type="text" name="next" aria-label="{{ c.name }} 下一步动作" placeholder="可选：更新下一步动作（用 → 分隔）">
+          <input class="wb-input" type="text" name="text" aria-label="{{ tr('Progress for %(name)s', name=c.name) }}" placeholder="{{ _('Objective progress (up to 140 characters, no HH:MM timestamps)') }}" required>
+          <input class="wb-input" type="text" name="next" aria-label="{{ tr('Next steps for %(name)s', name=c.name) }}" placeholder="{{ _('Next steps (optional, separated by →)') }}">
           <div class="wb-row">
-            <label class="wb-check"><input type="checkbox" name="release" checked> 完成后归还锁定</label>
-            <button class="btn btn-primary btn-sm" type="submit">提交进展</button>
-            <button class="btn btn-warn btn-sm" type="button" data-loomind-release="{{ c.slug }}" data-force="1" data-confirm-label="确认强释？">强释</button>
+            <label class="wb-check"><input type="checkbox" name="release" checked> {{ _('Release claim when saved') }}</label>
+            <button class="btn btn-primary btn-sm" type="submit">{{ _('Save progress') }}</button>
+            <button class="btn btn-warn btn-sm" type="button" data-loomind-release="{{ c.slug }}" data-force="1" data-confirm-label="{{ _('Confirm force release?') }}">{{ _('Force release') }}</button>
           </div>
           <div class="wb-err" role="alert" aria-live="assertive"></div>
         </form>
@@ -74,14 +74,14 @@
       {% endfor %}
     </div>
     {% else %}
-    <p class="empty">当前没有正在认领的任务</p>
+    <p class="empty">{{ _('No active claims') }}</p>
     {% endif %}
   </section>
 
   <section class="ov-sec">
     <div class="sechead">
-      <h2>可领取任务 <span class="h2n">{{ status.available | length }}</span></h2>
-      <span class="sec-sub">未锁定 · 非暂停 · 无阻塞决策</span>
+      <h2>{{ _('Available work') }} <span class="h2n">{{ status.available | length }}</span></h2>
+      <span class="sec-sub">{{ _('Unclaimed · Active · Unblocked') }}</span>
     </div>
     {% if status.available %}
     <div class="wb-grid">
@@ -89,21 +89,21 @@
       <article class="wb-card" data-search="{{ a.slug }} {{ a.name }} {{ a.action }} {{ a.domain }}">
         <div class="wb-card-top">
           <h3 class="wb-card-title"><a href="/projects/{{ a.slug }}">{{ a.name }}</a></h3>
-          <span class="st {{ 'hot' if a.is_main else ('warn' if a.status == '限期' else 'doing') }}">{{ a.status }}</span>
+          <span class="st {{ 'hot' if a.is_main else ('warn' if a.status_code == 'deadline_driven' else 'doing') }}">{{ project_label(a.status) }}</span>
         </div>
         <p class="wb-action-txt">{{ a.action }}</p>
         <div class="wb-meta">
           <span class="meta-chip">{{ a.slug }}</span>
           {% if a.domain %}<span class="meta-chip">{{ a.domain }}</span>{% endif %}
-          {% if a.visibility == 'internal' %}<span class="badge-int">内部</span>{% endif %}
+          {% if a.visibility == 'internal' %}<span class="badge-int">{{ _('Internal') }}</span>{% endif %}
         </div>
         {% if can_write %}
         <form class="wb-form" data-loomind-api="/api/v1/claim">
           <input type="hidden" name="slug" value="{{ a.slug }}">
           <input type="hidden" name="by" value="web">
           <div class="wb-row">
-            <input class="wb-input" type="text" name="note" aria-label="{{ a.name }} 认领备注" placeholder="认领备注（可选）">
-            <button class="btn btn-primary btn-sm" type="submit">领取</button>
+            <input class="wb-input" type="text" name="note" aria-label="{{ tr('Claim note for %(name)s', name=a.name) }}" placeholder="{{ _('Claim note (optional)') }}">
+            <button class="btn btn-primary btn-sm" type="submit">{{ _('Claim') }}</button>
           </div>
           <div class="wb-err" role="alert" aria-live="assertive"></div>
         </form>
@@ -112,15 +112,15 @@
       {% endfor %}
     </div>
     {% else %}
-    <p class="empty">当前没有可领取项目</p>
+    <p class="empty">{{ _('No available projects') }}</p>
     {% endif %}
   </section>
 
   <div class="wb-split">
     <section class="ov-sec">
       <div class="sechead">
-        <h2>待拍板 / 阻塞项 <span class="h2n">{{ status.blocked | length }}</span></h2>
-        <span class="sec-sub">标红为阻塞项目不可领</span>
+        <h2>{{ _('Decisions and blockers') }} <span class="h2n">{{ status.blocked | length }}</span></h2>
+        <span class="sec-sub">{{ _('Blocking decisions prevent claims') }}</span>
       </div>
       <div class="panel feed-panel">
         <ul class="qlist">
@@ -128,27 +128,27 @@
           <li>
             <div>
               <span class="q">{{ b.question }}</span>
-              {% if b.blocking %}<span class="wb-block-badge">阻塞</span>{% else %}<span class="wb-note-badge">提醒</span>{% endif %}
+              {% if b.blocking %}<span class="wb-block-badge">{{ _('Blocking') }}</span>{% else %}<span class="wb-note-badge">{{ _('Notice') }}</span>{% endif %}
             </div>
             <span class="qp-pill">{{ b.slug or b.project }}</span>
           </li>
           {% else %}
-          <li class="empty">暂无待拍板事项</li>
+          <li class="empty">{{ _('No open decisions') }}</li>
           {% endfor %}
         </ul>
       </div>
       {% if can_write %}
       <details class="quick" style="margin-top:10px">
-        <summary>＋ 发起新待拍板</summary>
+        <summary>{{ _('＋ Add a decision') }}</summary>
         <form class="wb-form" data-loomind-api="/api/v1/decisions" style="border-top:none;padding-top:8px">
-          <input class="wb-input" type="text" name="project" aria-label="关联项目" placeholder="关联项目 slug 或名称" required>
-          <input class="wb-input" type="text" name="question" aria-label="待拍板问题" placeholder="需要拍板的问题（建议 ≤36 字）" required>
-          <textarea class="wb-textarea" name="options_raw" rows="3" aria-label="候选方案列表" placeholder="候选方案（每行一项）" required></textarea>
-          <input class="wb-input" type="text" name="evidence" aria-label="客观依据" placeholder="客观依据（可选）">
-          <input class="wb-input" type="text" name="impact" aria-label="影响范围" placeholder="影响范围（可选）">
+          <input class="wb-input" type="text" name="project" aria-label="{{ _('Related project') }}" placeholder="{{ _('Project slug or name') }}" required>
+          <input class="wb-input" type="text" name="question" aria-label="{{ _('Decision question') }}" placeholder="{{ _('Decision to make') }}" required>
+          <textarea class="wb-textarea" name="options_raw" rows="3" aria-label="{{ _('Options') }}" placeholder="{{ _('Options (one per line)') }}" required></textarea>
+          <input class="wb-input" type="text" name="evidence" aria-label="{{ _('Evidence') }}" placeholder="{{ _('Evidence (optional)') }}">
+          <input class="wb-input" type="text" name="impact" aria-label="{{ _('Impact') }}" placeholder="{{ _('Impact (optional)') }}">
           <div class="wb-row">
-            <label class="wb-check"><input type="checkbox" name="blocking"> 阻塞该项目不可被认领</label>
-            <button class="btn btn-primary btn-sm" type="submit">提交待拍板</button>
+            <label class="wb-check"><input type="checkbox" name="blocking"> {{ _('Block claims for this project') }}</label>
+            <button class="btn btn-primary btn-sm" type="submit">{{ _('Save decision') }}</button>
           </div>
           <div class="wb-err" role="alert" aria-live="assertive"></div>
         </form>
@@ -158,8 +158,8 @@
 
     <section class="ov-sec">
       <div class="sechead">
-        <h2>最新事件流 <span class="h2n">{{ status.recent | length }}</span></h2>
-        <a class="link" href="/activity">完整动态 →</a>
+        <h2>{{ _('Recent events') }} <span class="h2n">{{ status.recent | length }}</span></h2>
+        <a class="link" href="/activity">{{ _('All activity →') }}</a>
       </div>
       <div class="panel feed-panel">
         <ul class="plist">
@@ -170,7 +170,7 @@
             <span class="pt">[{{ r.actor }}] {{ r.what }}</span>
           </li>
           {% else %}
-          <li class="empty">暂无最近事件</li>
+          <li class="empty">{{ _('No recent events') }}</li>
           {% endfor %}
         </ul>
       </div>

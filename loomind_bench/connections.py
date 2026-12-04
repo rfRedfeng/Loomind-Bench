@@ -7,6 +7,8 @@ import time
 import uuid
 from datetime import datetime
 
+from .i18n import LocaleContext
+from .messages import HEALTH_MESSAGES
 from .schemas import IngestRequest, PluginRegistration
 
 
@@ -136,8 +138,9 @@ class ConnectionsMixin:
             reports.append(item)
         return {"schema_version": "1.0", "plugin_id": pid, "reports": reports}
 
-    def get_connections(self, now_ts: float | None = None) -> dict:
+    def get_connections(self, now_ts: float | None = None, locale: str | None = None) -> dict:
         ts = now_ts if now_ts is not None else time.time()
+        ctx = LocaleContext(locale or self.config.agent_locale)
         with self._connect() as conn:
             # Read all registry/runtime rows in one SQLite snapshot.
             conn.execute("BEGIN")
@@ -160,7 +163,7 @@ class ConnectionsMixin:
             stale = spec.get("stale_after_seconds", 86400)
             health, reason = self._connection_health(state, ts, timeout, stale, pid in snapshots)
             item = {"plugin_id": pid, "name": spec.get("name", pid), "registered": pid in registry,
-                    "health": health, "reason": reason, "heartbeat_timeout_seconds": timeout, "stale_after_seconds": stale,
+                    "health": health, "reason_code": reason, "reason_params": ({"timeout_seconds": timeout} if reason == "collector.report_timeout" else {"stale_after_seconds": stale} if reason == "collector.stale" else {}), "reason": ctx.t(HEALTH_MESSAGES[reason]), "heartbeat_timeout_seconds": timeout, "stale_after_seconds": stale,
                     "last_report_at": state.get("last_report_at"), "last_success_at": state.get("last_success_at"),
                     "data_at": state.get("data_at"), "snapshot_at": state.get("last_snapshot_at") or snapshots.get(pid, {}).get("updated_at"),
                     "report_status": state.get("report_status"), "error": state.get("error", ""),
@@ -178,17 +181,17 @@ class ConnectionsMixin:
             sr = source_runtime.get(source["id"])
             mode = source.get("mode", "planned")
             if mode in ("manual", "planned"):
-                health, reason = ("manual", "人工维护，没有自动采集") if mode == "manual" else ("planned", "已登记，尚未接入")
+                health, reason = ("manual", "source.manual") if mode == "manual" else ("planned", "source.planned")
             elif not plugin:
-                health, reason = "unbound", "尚未关联采集插件"
+                health, reason = "unbound", "source.unbound"
             elif plugin["health"] == "offline":
-                health, reason = "offline", plugin["reason"]
+                health, reason = "offline", plugin["reason_code"]
             elif sr:
                 state = {**sr, "collection_status": sr["status"]}
                 health, reason = self._connection_health(state, ts, plugin["heartbeat_timeout_seconds"], plugin["stale_after_seconds"], False)
             else:
-                health, reason = "empty", "插件尚未上报该来源的独立结果"
-            source.update(health=health, reason=reason, health_scope="source" if sr else "registration",
+                health, reason = "empty", "source.empty"
+            source.update(health=health, reason_code=reason, reason_params={}, reason=ctx.t(HEALTH_MESSAGES[reason]), health_scope="source" if sr else "registration",
                           last_report_at=sr.get("last_report_at") if sr else None,
                           last_success_at=sr.get("last_success_at") if sr else None,
                           data_at=sr.get("data_at") if sr else None, error=sr.get("error", "") if sr else "",
@@ -203,16 +206,16 @@ class ConnectionsMixin:
     @staticmethod
     def _connection_health(state: dict, ts: float, timeout: int, stale: int, imported: bool) -> tuple[str, str]:
         if not state:
-            return ("unverified", "仅有旧快照，尚未收到协议上报") if imported else ("empty", "尚未收到采集上报")
+            return ("unverified", "collector.imported") if imported else ("empty", "collector.empty")
         if ts - _timestamp(state.get("last_report_at")) > timeout:
-            return "offline", "超过上报超时阈值"
+            return "offline", "collector.report_timeout"
         status = state.get("collection_status", "empty")
         if status in ("failed", "partial"):
-            return status, state.get("error") or ("采集失败" if status == "failed" else "部分来源采集失败")
+            return status, ("collector.failed" if status == "failed" else "collector.partial")
         if not state.get("last_snapshot_at"):
-            return "empty", "已收到心跳，尚无可用采集快照"
+            return "empty", "collector.heartbeat_only"
         if not state.get("data_at"):
-            return "unverified", "上报未提供数据时间，无法确认新鲜度"
+            return "unverified", "collector.no_data_time"
         if ts - _timestamp(state["data_at"]) > stale:
-            return "stale", "数据时间超过新鲜度阈值"
-        return "ok", "采集成功且数据未过期"
+            return "stale", "collector.stale"
+        return "ok", "collector.ok"

@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% block content %}
 <section class="page-head">
-  <h1>动态</h1>
-  <p class="lede">按日期聚合的工作台事件（认领/进展/归还）与仓库提交时间线。</p>
+  <h1>{{ _('Activity') }}</h1>
+  <p class="lede">{{ _('Workbench events and repository commits grouped by date.') }}</p>
 </section>
 {% for grp in day_groups %}
 <section class="day">
@@ -22,6 +22,6 @@
   </div>
 </section>
 {% else %}
-<p class="empty">暂无动态</p>
+<p class="empty">{{ _('No activity yet') }}</p>
 {% endfor %}
 {% endblock %}

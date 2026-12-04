@@ -13,8 +13,11 @@ from mcp.server.transport_security import TransportSecuritySettings
 
 from . import __version__
 from .config import SiteConfig
+from .domain_codes import IdeaStageCode
 from .db import LoomindDB
 from .validator import StyleValidationError
+from .i18n import LocaleContext
+from .messages import operation_response, validation_response, present_result
 
 try:
     from mcp.server import MCPServer as _MCPServerCls
@@ -114,11 +117,12 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         init_kwargs["transport_security"] = security
 
     mcp = _MCPServerCls(**init_kwargs)
+    lc = LocaleContext(config.agent_locale, config.display_time_zone)
 
     @mcp.tool()
     def loomind_status() -> Dict[str, Any]:
         """Get current workspace focus, available projects, active claims, blocked decisions, and recent events."""
-        return db.get_status()
+        return present_result(db.get_status(), lc)
 
     @mcp.tool()
     def loomind_claim(
@@ -129,7 +133,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     ) -> Dict[str, Any]:
         """Claim a project slug atomically so concurrent agents do not collide."""
         _require_write()
-        return db.claim(slug=slug, note=note, by=_resolve_actor(by), ttl_min=ttl_min)
+        return operation_response(db.claim(slug=slug, note=note, by=_resolve_actor(by), ttl_min=ttl_min), lc)
 
     @mcp.tool()
     def loomind_release(
@@ -139,7 +143,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     ) -> Dict[str, Any]:
         """Release an active project claim."""
         _require_write()
-        return db.release(slug=slug, by=_resolve_actor(by), force=force)
+        return operation_response(db.release(slug=slug, by=_resolve_actor(by), force=force), lc)
 
     @mcp.tool()
     def loomind_progress(
@@ -152,53 +156,47 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         """Record validated project progress (updates projects.doing and appends an event)."""
         _require_write()
         try:
-            return db.record_progress(
+            return operation_response(db.record_progress(
                 slug=slug,
                 text=text,
                 next_step=next,
                 by=_resolve_actor(by),
                 release=release,
-            )
+            ), lc)
         except StyleValidationError as exc:
-            return {
-                "ok": False,
-                "reason": "validation_failed",
-                "errors": exc.errors,
-            }
+            return validation_response(exc.error_details, lc)
 
     @mcp.tool()
     def loomind_timeline(slug: str = "", days: int = 7) -> Dict[str, Any]:
         """Retrieve merged workspace events and git commits over the past N days."""
-        return db.get_timeline(slug=slug, days=days)
+        return present_result(db.get_timeline(slug=slug, days=days), lc)
 
     @mcp.tool()
     def loomind_idea(
         title: str,
-        type: str = "待整理",
-        stage: str = "想法",
+        type: str = "",
+        stage: Optional[str] = None,
         body: str = "",
         project: str = "",
         summary: str = "",
         by: str = "",
+        stage_code: Optional[IdeaStageCode] = None,
     ) -> Dict[str, Any]:
-        """Create or update an idea with classification, stage, summary, and full body in one step."""
+        """Create or update an idea. Prefer stage_code: idea, developing, proposal, drafted, untriaged. Legacy Chinese stage values remain accepted."""
         _require_write()
         try:
             return db.upsert_idea(
                 title=title,
                 type=type,
                 stage=stage,
+                stage_code=stage_code,
                 body=body,
                 project=project,
                 summary=summary,
                 by=_resolve_actor(by),
             )
         except StyleValidationError as exc:
-            return {
-                "ok": False,
-                "reason": "validation_failed",
-                "errors": exc.errors,
-            }
+            return validation_response(exc.error_details, lc)
 
     @mcp.tool()
     def loomind_decision(
@@ -223,11 +221,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
                 by=_resolve_actor(by),
             )
         except StyleValidationError as exc:
-            return {
-                "ok": False,
-                "reason": "validation_failed",
-                "errors": exc.errors,
-            }
+            return validation_response(exc.error_details, lc)
 
     @mcp.tool()
     def loomind_connections() -> Dict[str, Any]:
@@ -248,7 +242,8 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
             return db.append_schedule(date=date, title=title, time=time, note=note,
                                       by=_resolve_actor(by))
         except Exception as exc:
-            return {"ok": False, "reason": "schedule_failed", "error": str(exc)}
+            return {"ok": False, "reason": "schedule_failed",
+                    "message_code": "operation.schedule_failed", "error": str(exc)}
 
     @mcp.tool()
     def loomind_project_detail(
@@ -267,12 +262,13 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
                 next_step=next_step, by=_resolve_actor(by),
             )
         except Exception as exc:
-            return {"ok": False, "reason": "detail_failed", "error": str(exc)}
+            return {"ok": False, "reason": "detail_failed",
+                    "message_code": "operation.detail_failed", "error": str(exc)}
 
     @mcp.resource("loomind://now")
     def resource_now() -> str:
         """Live JSON snapshot of current focus, available, claimed, blocked, and recent events."""
-        return json.dumps(db.get_status(), ensure_ascii=False, indent=2)
+        return json.dumps(present_result(db.get_status(), lc), ensure_ascii=False, indent=2)
 
     @mcp.resource("loomind://connections")
     def resource_connections() -> str:

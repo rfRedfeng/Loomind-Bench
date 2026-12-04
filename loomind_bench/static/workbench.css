@@ -402,3 +402,22 @@ h1, h2, h3 {
     scroll-behavior: auto !important;
   }
 }
+
+/* Display preferences are edited in Settings. */
+.locale-preference-form { display:grid; gap:12px; }
+.locale-preference-form .btn { justify-self:start; }
+
+.char-count { font-size:.75rem; opacity:.75; white-space:nowrap; }
+.char-count.is-over-limit { color:var(--red, #b42318); opacity:1; }
+
+.collector-diagnostic { max-width:100%; white-space:pre-wrap; overflow-wrap:anywhere; }
+
+@media (max-width: 720px) {
+  .topbar { height:auto; }
+  .topbar-in { min-height:64px; height:auto; padding:10px 14px; flex-wrap:wrap; gap:8px; }
+  .tb-left { max-width:100%; flex:1 1 auto; }
+  .tb-right { flex:1 1 100%; min-width:0; justify-content:space-between; flex-wrap:wrap; }
+  .tb-search { flex:1 1 100px; min-width:0; max-width:100%; }
+  .mnav { max-width:100%; overflow-x:auto; }
+  .wb-grid { grid-template-columns:minmax(0,1fr); }
+}

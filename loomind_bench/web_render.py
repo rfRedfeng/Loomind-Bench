@@ -9,22 +9,24 @@ from typing import Any, Dict, List, Optional, Tuple
 from markupsafe import Markup, escape
 
 from .config import SiteConfig
+from .i18n import LocaleContext
+from .messages import N_
+from babel.dates import get_day_names
 
-WEEK_LABELS = ["一", "二", "三", "四", "五", "六", "日"]
 
 NAV_SPEC: List[Tuple[str, str, str]] = [
-    ("now", "协作", "/now"),
-    ("overview", "总览", "/"),
-    ("projects", "项目", "/projects"),
-    ("ideas", "想法", "/ideas"),
-    ("calendar", "日程", "/calendar"),
-    ("activity", "动态", "/activity"),
-    ("usage", "用量", "/usage"),
+    ("now", N_("Collaboration"), "/now"),
+    ("overview", N_("Overview"), "/"),
+    ("projects", N_("Projects"), "/projects"),
+    ("ideas", N_("Ideas"), "/ideas"),
+    ("calendar", N_("Calendar"), "/calendar"),
+    ("activity", N_("Activity"), "/activity"),
+    ("usage", N_("Usage"), "/usage"),
 ]
 
 NAV_LOW_SPEC: List[Tuple[str, str, str]] = [
-    ("connections", "数据连接", "/connections"),
-    ("settings", "设置", "/settings"),
+    ("connections", N_("Connections"), "/connections"),
+    ("settings", N_("Settings"), "/settings"),
 ]
 
 ICONS: Dict[str, str] = {
@@ -46,20 +48,8 @@ def shorten(s: Any, n: int) -> str:
     return txt if len(txt) <= n else txt[: max(1, n - 1)] + "…"
 
 
-def rel_day(date_str: str) -> str:
-    if not date_str:
-        return "—"
-    try:
-        y, m, d = [int(x) for x in str(date_str).split("-")[:3]]
-        dt = date(y, m, d)
-        diff = (date.today() - dt).days
-        if diff == 0:
-            return "今天"
-        if diff == 1:
-            return "昨天"
-        return "%d月%d日" % (dt.month, dt.day)
-    except Exception:
-        return str(date_str)
+def rel_day(date_str: str, ctx: LocaleContext | None = None) -> str:
+    return (ctx or LocaleContext("zh-CN")).relative_day(date_str)
 
 
 def fmt_ts(s: Any) -> str:
@@ -173,9 +163,10 @@ def md_to_html(md: str) -> Markup:
     return Markup("".join(out))
 
 
-def build_nav_context(config: SiteConfig, active: str, role: str, locale: str = "") -> Dict[str, Any]:
+def build_nav_context(config: SiteConfig, active: str, role: str, ctx: LocaleContext | None = None, locale: str = "") -> Dict[str, Any]:
+    ctx = ctx or LocaleContext(config.default_locale)
     nav_main = [
-        {"id": pid, "label": label, "href": href, "icon": ICONS.get(pid, ""), "active": pid == active}
+        {"id": pid, "label": ctx.t(label), "href": href, "icon": ICONS.get(pid, ""), "active": pid == active}
         for pid, label, href in NAV_SPEC
         if config.module_enabled(pid)
     ]
@@ -191,7 +182,7 @@ def build_nav_context(config: SiteConfig, active: str, role: str, locale: str = 
                 }
             )
     nav_low = [
-        {"id": pid, "label": label, "href": href, "icon": ICONS.get(pid, ""), "active": pid == active}
+        {"id": pid, "label": ctx.t(label), "href": href, "icon": ICONS.get(pid, ""), "active": pid == active}
         for pid, label, href in NAV_LOW_SPEC
         if config.module_enabled(pid)
     ]
@@ -210,11 +201,12 @@ def build_nav_context(config: SiteConfig, active: str, role: str, locale: str = 
     }
 
 
-def build_calendar_viewmodel(projects: List[Dict[str, Any]], schedule: Dict[str, Any]) -> Dict[str, Any]:
+def build_calendar_viewmodel(projects: List[Dict[str, Any]], schedule: Dict[str, Any], ctx: LocaleContext | None = None) -> Dict[str, Any]:
+    ctx = ctx or LocaleContext()
     marks: Dict[str, List[Tuple[str, str]]] = {}
     for p in projects:
         if p.get("deadline"):
-            marks.setdefault(p["deadline"], []).append(("deadline", "%s 交付" % p["name"].split(" · ")[0]))
+            marks.setdefault(p["deadline"], []).append(("deadline", ctx.t("%(name)s delivery", name=p["name"].split(" · ")[0])))
     for it in (schedule.get("items") or []):
         if it.get("date"):
             marks.setdefault(it["date"], []).append(("plan", it.get("title") or ""))
@@ -249,13 +241,13 @@ def build_calendar_viewmodel(projects: List[Dict[str, Any]], schedule: Dict[str,
                     "events": evs,
                 }
             )
-        months.append({"year": yy, "month": mm, "weeks": WEEK_LABELS, "cells": cells})
+        months.append({"year": yy, "month": mm, "weeks": [get_day_names("abbreviated", locale=ctx.babel_locale)[i] for i in range(7)], "label": ctx.date(date(yy, mm, 1), "LLLL yyyy"), "cells": cells})
 
     listing = [
         {
             "date": d,
-            "summary": "、".join(t for _, t in v),
-            "tag": "交付" if any(k == "deadline" for k, _ in v) else "安排",
+            "summary": " · ".join(t for _, t in v),
+            "tag": ctx.t("Delivery") if any(k == "deadline" for k, _ in v) else ctx.t("Scheduled"),
         }
         for d, v in sorted(marks.items())
     ]
@@ -266,7 +258,8 @@ def build_calendar_viewmodel(projects: List[Dict[str, Any]], schedule: Dict[str,
     }
 
 
-def build_usage_viewmodel(usage: Dict[str, Any]) -> Dict[str, Any]:
+def build_usage_viewmodel(usage: Dict[str, Any], ctx: LocaleContext | None = None) -> Dict[str, Any]:
+    ctx = ctx or LocaleContext()
     if not usage:
         return {"has_data": False}
     palette = ["#4c8dff", "#f0883e", "#3fb950", "#d2a8ff", "#f778ba", "#39c5cf", "#e3b341", "#ff7b72", "#8b949e", "#a5d6ff"]
@@ -281,21 +274,10 @@ def build_usage_viewmodel(usage: Dict[str, Any]) -> Dict[str, Any]:
     name_of = {s.get("key"): (s.get("name") or s.get("key")) for s in sources}
 
     def human(n: Any) -> str:
-        try:
-            v = int(n or 0)
-        except Exception:
-            v = 0
-        if v >= 100000000:
-            return "%.2f 亿" % (v / 100000000.0)
-        if v >= 10000:
-            return "%.2f 万" % (v / 10000.0)
-        return "{:,}".format(v)
+        return ctx.number(int(n or 0), compact=True)
 
     def money(x: Any) -> str:
-        try:
-            return "$%.2f" % float(x or 0)
-        except Exception:
-            return "$0.00"
+        return ctx.money(float(x or 0), usage.get("currency") or "USD")
 
     def day_tokens(k: str) -> int:
         return int(((days.get(k) or {}).get("total")) or 0)
@@ -313,17 +295,21 @@ def build_usage_viewmodel(usage: Dict[str, Any]) -> Dict[str, Any]:
     active = len([k for k in days if day_tokens(k) > 0]) or 1
 
     if y_tok <= 0:
-        dt_txt, dt_cls = ("新增", "up") if t_tok > 0 else ("—", "flat")
+        dt_txt, dt_cls = (ctx.t("New"), "up") if t_tok > 0 else ("—", "flat")
     else:
         ratio = 100.0 * (t_tok - y_tok) / y_tok
         dt_txt, dt_cls = ("↑ %.0f%%" % ratio, "up") if ratio >= 0 else ("↓ %.0f%%" % abs(ratio), "down")
 
     tiles = [
-        {"label": "今日", "value": human(t_tok), "delta": dt_txt, "delta_cls": dt_cls, "note": "%s · 对比昨日 %s" % (money(t_cost), human(y_tok))},
-        {"label": "昨日", "value": human(y_tok), "delta": "", "delta_cls": "", "note": money(y_cost)},
-        {"label": "近 7 天", "value": human(w7), "delta": "", "delta_cls": "", "note": "%s · %d 天有使用" % (money(w7c), active7)},
-        {"label": "累计", "value": human(tot.get("tokens")), "delta": "", "delta_cls": "", "note": "%s · %d 个活跃日" % (money(tot.get("cost")), active)},
-        {"label": "日均", "value": human(int(tot.get("tokens") or 0) / active if active else 0), "delta": "", "delta_cls": "", "note": "累计 ÷ 活跃天数"},
+        {"label": ctx.t("Today"), "value": human(t_tok), "delta": dt_txt, "delta_cls": dt_cls,
+         "note": ctx.t("%(cost)s · Yesterday: %(tokens)s", cost=money(t_cost), tokens=human(y_tok))},
+        {"label": ctx.t("Yesterday"), "value": human(y_tok), "delta": "", "delta_cls": "", "note": money(y_cost)},
+        {"label": ctx.t("Last 7 days"), "value": human(w7), "delta": "", "delta_cls": "",
+         "note": ctx.t("%(cost)s · Active days: %(days)s", cost=money(w7c), days=ctx.number(active7))},
+        {"label": ctx.t("All time"), "value": human(tot.get("tokens")), "delta": "", "delta_cls": "",
+         "note": ctx.t("%(cost)s · Active days: %(days)s", cost=money(tot.get("cost")), days=ctx.number(active))},
+        {"label": ctx.t("Daily average"), "value": human(int(tot.get("tokens") or 0) / active), "delta": "", "delta_cls": "",
+         "note": ctx.t("Total divided by active days")},
     ]
 
     avg7 = (w7 / 7.0) if w7 else 0
@@ -359,7 +345,7 @@ def build_usage_viewmodel(usage: Dict[str, Any]) -> Dict[str, Any]:
             parts = sorted(byd.items(), key=lambda x: -x[1])[:5]
             detail += " ｜ " + " · ".join("%s %s" % (name_of.get(k, k), human(n)) for k, n in parts)
         else:
-            detail += " ｜ 无记录"
+            detail += " | " + ctx.t("No records")
         heat_cells.append({"lv": lv(v), "day": s, "detail": detail})
         cur = cur + timedelta(days=1)
 

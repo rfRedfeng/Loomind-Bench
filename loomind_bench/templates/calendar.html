@@ -1,14 +1,14 @@
 {% extends "base.html" %}
 {% block content %}
 <section class="page-head">
-  <h1>日程</h1>
-  <p class="lede">已确认的刚性时间节点：交付期限与固定日程。</p>
+  <h1>{{ _('Calendar') }}</h1>
+  <p class="lede">{{ _('Confirmed delivery deadlines and scheduled events.') }}</p>
 </section>
-<div class="legend"><span class="ev deadline">交付期限</span><span class="ev plan">个人安排</span></div>
+<div class="legend"><span class="ev deadline">{{ _('Delivery deadline') }}</span><span class="ev plan">{{ _('Personal schedule') }}</span></div>
 <div class="calendars">
   {% for m in cal.months %}
   <div class="card mc">
-    <div class="card-head"><h3>{{ m.year }} 年 {{ m.month }} 月</h3></div>
+    <div class="card-head"><h3>{{ m.label }}</h3></div>
     <div class="wk">{% for w in m.weeks %}<span>{{ w }}</span>{% endfor %}</div>
     <div class="mg">
       {% for cell in m.cells %}
@@ -28,13 +28,13 @@
   {% endfor %}
 </div>
 
-<h2>时间点</h2>
+<h2>{{ _('Dates') }}</h2>
 <div class="list-card">
   <ul class="rows">
     {% for row in cal.listing %}
     <li class="row"><span class="row-main">{{ row.date }}</span><span class="row-sub">{{ row.summary }}</span><span class="row-meta">{{ row.tag }}</span></li>
     {% else %}
-    <li class="empty">暂无时间点</li>
+    <li class="empty">{{ _('No scheduled dates') }}</li>
     {% endfor %}
   </ul>
 </div>

@@ -162,7 +162,6 @@ def cmd_i18n(args: argparse.Namespace) -> int:
 
 
 def _site_path(args: argparse.Namespace) -> Path:
-    """Resolve the site.json path used by the `page` subcommands."""
     from loomind_bench.config import find_config_path
 
     found = find_config_path(getattr(args, "config", None))
@@ -174,124 +173,138 @@ def _site_path(args: argparse.Namespace) -> Path:
     return Path(found)
 
 
+def _seed_payload() -> dict:
+    """Starting shape for a new custom page. All five blocks empty."""
+    return {"note": "", "kpis": [], "table": {"columns": [], "rows": []}, "items": [], "body": ""}
+
+
 def cmd_page_new(args: argparse.Namespace) -> int:
-    from loomind_bench.pages import PageScaffoldError, scaffold_page
+    import json as _json
 
     site = _site_path(args)
-    try:
-        result = scaffold_page(
-            site, page_id=args.id, label=args.label, label_en=args.label_en or "",
-            route=args.route or "", page_type=args.type, kv_key=args.kv_key or "",
-            icon=args.icon or "", force=args.force,
-        )
-    except PageScaffoldError as exc:
-        print("error: %s" % exc, file=sys.stderr)
+    data = _json.loads(site.read_text(encoding="utf-8"))
+    pages = list(data.get("custom_pages") or [])
+
+    page_id = args.id
+    if not page_id or not page_id[0].islower() or not all(
+        c.islower() or c.isdigit() or c in "_-" for c in page_id
+    ):
+        print("error: id must be lowercase letters/digits/_/- (%r)" % page_id, file=sys.stderr)
         return 2
 
-    print("Created page %r" % result["id"])
-    print("  route      %s" % result["route"])
-    print("  template   %s" % result["template"])
-    print("  data key   site_kv[%r]%s" % (
-        result["kv_key"], " (seeded)" if result["db_seeded"] else " (already present)"))
-    if result["replaced"]:
-        print("  note       existing entry was replaced (--force)")
+    route = args.route or ("/" + page_id)
+    for existing in pages:
+        if existing.get("id") == page_id and not args.force:
+            print("error: page %r already exists (use --force)" % page_id, file=sys.stderr)
+            return 2
+        if existing.get("route") == route and existing.get("id") != page_id:
+            print("error: route %r already used by %r" % (route, existing.get("id")), file=sys.stderr)
+            return 2
+
+    label = {"zh-CN": args.label, "en-US": args.label_en} if args.label_en else args.label
+    entry = {
+        "id": page_id,
+        "label": label,
+        "route": route,
+        "template": page_id + ".html",
+        "kv_key": page_id,
+    }
+
+    replaced = False
+    for i, existing in enumerate(pages):
+        if existing.get("id") == page_id:
+            pages[i] = entry
+            replaced = True
+            break
+    if not replaced:
+        pages.append(entry)
+
+    data["custom_pages"] = pages
+    site.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+    seeded = False
+    db_path = site.parent / (data.get("db_path") or "loomind.db")
+    if db_path.exists():
+        import sqlite3
+
+        conn = sqlite3.connect(str(db_path))
+        row = conn.execute("SELECT 1 FROM site_kv WHERE key = ?", (page_id,)).fetchone()
+        if not row:
+            conn.execute(
+                "INSERT INTO site_kv (key, value_json, updated_at) VALUES (?, ?, datetime('now'))",
+                (page_id, json.dumps(_seed_payload(), ensure_ascii=False)),
+            )
+            conn.commit()
+            seeded = True
+        conn.close()
+
+    print("Created page %r" % page_id)
+    print("  route    %s" % route)
+    print("  data key site_kv[%r]%s" % (page_id, " (seeded)" if seeded else " (exists)"))
     print()
-    print("Restart the server to pick it up, then open http://<host>:<port>%s" % result["route"])
+    print("Add data with:")
+    print("  sqlite3 %s \\" % db_path.relative_to(site.parent))
+    print("    \"UPDATE site_kv SET value_json='{\\\"items\\\":[{\\\"title\\\":\\\"第一条\\\"}]}' WHERE key='%s'\"" % page_id)
+    print()
+    print("Or from Python: store.set_kv(%r, {...})" % page_id)
     return 0
 
 
 def cmd_page_list(args: argparse.Namespace) -> int:
-    from loomind_bench.pages import PageScaffoldError, list_pages
+    import json as _json
 
     site = _site_path(args)
-    try:
-        rows = list_pages(site)
-    except PageScaffoldError as exc:
-        print("error: %s" % exc, file=sys.stderr)
-        return 2
-
-    if not rows:
+    data = _json.loads(site.read_text(encoding="utf-8"))
+    pages = data.get("custom_pages") or []
+    if not pages:
         print("No custom pages defined.")
         return 0
-    print("%-16s %-16s %-20s %-8s %s" % ("ID", "ROUTE", "TEMPLATE", "OK", "KV KEY"))
-    for r in rows:
-        label = r.get("label")
+
+    db_path = site.parent / (data.get("db_path") or "loomind.db")
+    keys = {}
+    if db_path.exists():
+        import sqlite3
+
+        conn = sqlite3.connect(str(db_path))
+        keys = {r[0]: r[1] for r in conn.execute("SELECT key, length(value_json) FROM site_kv")}
+        conn.close()
+
+    print("%-16s %-18s %-10s %s" % ("ID", "ROUTE", "KV SIZE", "LABEL"))
+    for cp in pages:
+        label = cp.get("label")
         if isinstance(label, dict):
-            label = "/".join(str(v) for v in label.values() if v)
-        print("%-16s %-16s %-20s %-8s %s" % (
-            r["id"], r["route"], r["template"],
-            "yes" if r["template_exists"] else "MISSING", r["kv_key"] or "-"))
-        if label:
-            print("  label: %s" % label)
+            label = " / ".join(str(v) for v in label.values() if v)
+        size = keys.get(cp.get("kv_key") or cp.get("id") or "", 0)
+        print("%-16s %-18s %-10s %s" % (
+            cp.get("id"), cp.get("route"), ("%d B" % size) if size else "empty", label or "-"))
     return 0
 
 
 def cmd_page_remove(args: argparse.Namespace) -> int:
-    from loomind_bench.pages import PageScaffoldError, remove_page
+    import json as _json
 
     site = _site_path(args)
-    try:
-        result = remove_page(site, args.id, delete_template=args.delete_template)
-    except PageScaffoldError as exc:
-        print("error: %s" % exc, file=sys.stderr)
+    data = _json.loads(site.read_text(encoding="utf-8"))
+    pages = list(data.get("custom_pages") or [])
+    keep = [p for p in pages if p.get("id") != args.id]
+    if len(keep) == len(pages):
+        print("error: no page with id %r" % args.id, file=sys.stderr)
         return 2
-    print("Removed page %r from site.json" % result["id"])
-    if result["template_deleted"]:
-        print("  deleted template %s" % result["template_deleted"])
-    else:
-        print("  template kept on disk (pass --delete-template to remove it)")
+
+    data["custom_pages"] = keep
+    site.write_text(_json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print("Removed page %r from site.json" % args.id)
+
     if args.drop_kv:
-        import sqlite3
-        site_data = json.loads(site.read_text(encoding="utf-8"))
-        db_path = site.parent / (site_data.get("db_path") or "loomind.db")
+        db_path = site.parent / (data.get("db_path") or "loomind.db")
         if db_path.exists():
+            import sqlite3
+
             conn = sqlite3.connect(str(db_path))
             conn.execute("DELETE FROM site_kv WHERE key = ?", (args.id,))
             conn.commit()
             conn.close()
             print("  dropped site_kv[%r]" % args.id)
-    return 0
-
-
-def cmd_page_check(args: argparse.Namespace) -> int:
-    from loomind_bench.pages import PageScaffoldError, check_pages
-
-    site = _site_path(args)
-    try:
-        errors, warnings = check_pages(site)
-    except PageScaffoldError as exc:
-        print("error: %s" % exc, file=sys.stderr)
-        return 2
-
-    for w in warnings:
-        print("warning: %s" % w, file=sys.stderr)
-    for e in errors:
-        print("error: %s" % e, file=sys.stderr)
-
-    if errors:
-        print("\n%d error(s), %d warning(s)" % (len(errors), len(warnings)), file=sys.stderr)
-        return 1
-    if not warnings:
-        print("All custom pages look good.")
-    else:
-        print("%d warning(s), no errors." % len(warnings))
-    return 0
-
-
-def cmd_page_migrate_labels(args: argparse.Namespace) -> int:
-    from loomind_bench.pages import PageScaffoldError, migrate_labels
-
-    site = _site_path(args)
-    try:
-        result = migrate_labels(site)
-    except PageScaffoldError as exc:
-        print("error: %s" % exc, file=sys.stderr)
-        return 2
-    if result["changed"]:
-        print("Converted %d label(s) to locale mappings." % result["changed"])
-        print('Add an "en-US" key to each to translate the navigation entry.')
-    else:
-        print("Nothing to migrate.")
     return 0
 
 
@@ -336,36 +349,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_page = sub.add_parser("page", help="Manage instance-private custom pages")
     page_sub = p_page.add_subparsers(dest="page_cmd", required=True)
 
-    p_pnew = page_sub.add_parser("new", help="Create a custom page (template + config + kv row)")
+    p_pnew = page_sub.add_parser("new", help="Create a custom page (config + empty data row)")
     p_pnew.add_argument("id", help="Page id, lowercase (e.g. fitness)")
     p_pnew.add_argument("--label", required=True, help="Navigation label (zh-CN)")
     p_pnew.add_argument("--label-en", default="", help="English navigation label")
     p_pnew.add_argument("--route", default="", help="URL route (default: /<id>)")
-    p_pnew.add_argument("--type", default="list", choices=("list", "table", "kpi", "markdown"))
-    p_pnew.add_argument("--kv-key", default="", help="site_kv key (default: <id>)")
-    p_pnew.add_argument("--icon", default="", help="SVG path data for the nav icon")
-    p_pnew.add_argument("--config", default=None, help="Path to site.json")
-    p_pnew.add_argument("--force", action="store_true", help="Overwrite an existing page")
+    p_pnew.add_argument("--config", default=None)
+    p_pnew.add_argument("--force", action="store_true", help="Overwrite an existing entry")
     p_pnew.set_defaults(func=cmd_page_new)
 
-    p_plist = page_sub.add_parser("list", help="List custom pages and their templates")
+    p_plist = page_sub.add_parser("list", help="List custom pages")
     p_plist.add_argument("--config", default=None)
     p_plist.set_defaults(func=cmd_page_list)
 
     p_prm = page_sub.add_parser("remove", help="Remove a custom page from site.json")
     p_prm.add_argument("id")
-    p_prm.add_argument("--delete-template", action="store_true")
-    p_prm.add_argument("--drop-kv", action="store_true")
+    p_prm.add_argument("--drop-kv", action="store_true", help="Also delete its data row")
     p_prm.add_argument("--config", default=None)
     p_prm.set_defaults(func=cmd_page_remove)
-
-    p_pchk = page_sub.add_parser("check", help="Validate custom page templates")
-    p_pchk.add_argument("--config", default=None)
-    p_pchk.set_defaults(func=cmd_page_check)
-
-    p_pmig = page_sub.add_parser("migrate-labels", help="Convert plain labels to locale mappings")
-    p_pmig.add_argument("--config", default=None)
-    p_pmig.set_defaults(func=cmd_page_migrate_labels)
 
     return parser
 

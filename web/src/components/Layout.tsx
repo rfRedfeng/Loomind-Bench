@@ -1,6 +1,7 @@
 import { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import { NAV, NAV_LOW } from "../nav";
+import { useCustomPages } from "../hooks/useData";
 
 /** Desktop sidebar + mobile horizontal nav + content column. */
 export default function Layout({
@@ -14,7 +15,16 @@ export default function Layout({
   actions?: ReactNode;
   children: ReactNode;
 }) {
-  const all = [...NAV, ...NAV_LOW];
+  // Custom pages appear between the built-in pages and the low group,
+  // matching where they sit in the Jinja sidebar.
+  const custom = useCustomPages();
+  const customItems = (custom.data?.pages || []).map((p) => ({
+    id: p.id,
+    label: p.label,
+    to: p.route,
+  }));
+  const mainItems = [...NAV, ...customItems];
+  const all = [...mainItems, ...NAV_LOW];
 
   const link = (it: (typeof NAV)[number], mobile = false) =>
     mobile ? (
@@ -52,7 +62,7 @@ export default function Layout({
         <div className="mb-6 px-2 text-lg font-semibold tracking-tight">
           Loomind<span className="text-accent">.</span>
         </div>
-        <nav className="flex flex-col gap-0.5">{NAV.map((i) => link(i))}</nav>
+        <nav className="flex flex-col gap-0.5">{mainItems.map((i) => link(i))}</nav>
         <div className="my-4 h-px bg-line" />
         <nav className="flex flex-col gap-0.5">{NAV_LOW.map((i) => link(i))}</nav>
       </aside>

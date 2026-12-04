@@ -1,9 +1,6 @@
 import { api } from "../api";
 import { useApi, usePoll } from "./useApi";
 
-// One hook per resource. Pages import these, never `api` directly, so a
-// change to the wire format touches exactly one file.
-
 export const useStatus   = () => useApi(() => api.status(), []);
 export const useProjects = () => useApi(() => api.projects(), []);
 export const useProject  = (slug?: string) =>
@@ -14,5 +11,5 @@ export const useUsage    = () => useApi(() => api.usage(), []);
 export const useTimeline = (days = 14) => useApi(() => api.timeline(days), [days]);
 export const useCustomPage = (id?: string) =>
   useApi(() => (id ? api.customPage(id) : Promise.resolve(null)), [id]);
-
+export const useCustomPages = () => useApi(() => api.pages(), []);
 export const useConnections = () => usePoll(() => api.connections(), 60_000);

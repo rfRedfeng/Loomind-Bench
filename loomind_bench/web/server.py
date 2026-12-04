@@ -768,6 +768,19 @@ def create_app(
         row = store.get_plugin_data(cfg.usage_plugin_id)
         return row["payload"] if row else {}
 
+    @app.get("/api/v1/pages")
+    async def api_custom_pages(request: Request):
+        """List custom pages so the SPA can register routes at startup."""
+        _api_guard(request, "read")
+        locale = getattr(getattr(request.state, "locale_context", None), "locale", "")
+        out = []
+        for cp in cfg.custom_pages:
+            if not cfg.modules.get(cp.id, True):
+                continue
+            label = cp.label_for(locale) if hasattr(cp, "label_for") else str(cp.label)
+            out.append({"id": cp.id, "label": label, "route": cp.route})
+        return {"pages": out}
+
     @app.get("/api/v1/pages/{page_id}")
     async def api_custom_page(request: Request, page_id: str):
         _api_guard(request, "read")

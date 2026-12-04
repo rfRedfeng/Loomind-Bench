@@ -1,21 +1,18 @@
 import { useParams } from "react-router-dom";
 import Layout from "../components/Layout";
-import Card from "../components/Card";
-import { Async, Empty } from "../components/States";
+import CustomBlocks, { PageData } from "../components/CustomBlocks";
+import { Async } from "../components/States";
 import { useCustomPage } from "../hooks/useData";
 
-export default function CustomPage() {
-  const { id } = useParams();
+export default function CustomPage({ id: explicitId }: { id?: string }) {
+  const { id: routeId } = useParams();
+  const id = explicitId || routeId;
   const page = useCustomPage(id);
 
   return (
     <Layout title={page.data?.label || id || "页面"}>
-      <Async state={page} isEmpty={(d) => !d.data} empty={<Empty>这个页面还没有数据。</Empty>}>
-        {(d) => (
-          <Card>
-            <pre className="overflow-auto text-xs text-dim">{JSON.stringify(d.data, null, 2)}</pre>
-          </Card>
-        )}
+      <Async state={page}>
+        {(d) => <CustomBlocks data={(d.data || {}) as PageData} />}
       </Async>
     </Layout>
   );

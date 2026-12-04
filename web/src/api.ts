@@ -163,6 +163,7 @@ export const api = {
   ideas:         () => get<{ ideas: Idea[] }>("/api/v1/ideas"),
   calendar:      () => get<{ months: CalendarMonth[] }>("/api/v1/calendar"),
   usage:         () => get<UsagePayload>("/api/v1/usage"),
+  pages:         () => get<{ pages: { id: string; label: string; route: string }[] }>("/api/v1/pages"),
   customPage:    (id: string) => get<CustomPage>(`/api/v1/pages/${encodeURIComponent(id)}`),
 
   claim:    (slug: string, note = "", by = "web") =>

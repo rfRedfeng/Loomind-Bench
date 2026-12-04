@@ -4,8 +4,8 @@ from __future__ import annotations
 import re
 from typing import Iterable, List, Optional
 
-from .config import SiteConfig
-from .domain_codes import IDEA_STAGES as STAGE_CODES, PROJECT_STATUSES as STATUS_CODES, stage_code
+from loomind_bench.config import SiteConfig
+from loomind_bench.core.domain_codes import IDEA_STAGES as STAGE_CODES, PROJECT_STATUSES as STATUS_CODES, stage_code
 
 IDEA_STAGES = tuple(STAGE_CODES.values())
 PROJECT_STATUSES = tuple(STATUS_CODES.values())

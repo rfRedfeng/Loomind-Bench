@@ -8,9 +8,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from markupsafe import Markup, escape
 
-from .config import SiteConfig
-from .i18n import LocaleContext
-from .messages import N_
+from loomind_bench.config import SiteConfig
+from loomind_bench.i18n import LocaleContext
+from loomind_bench.i18n.messages import N_
 from babel.dates import get_day_names
 
 

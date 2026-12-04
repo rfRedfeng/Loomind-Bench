@@ -16,19 +16,19 @@ from fastapi.templating import Jinja2Templates
 from starlette.routing import Route
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from . import __version__
-from .auth import MCPAuthASGIApp, check_csrf, extract_role_from_request, resolve_token_role
-from .config import SiteConfig, load_config
-from .connections import ConnectionConflict
-from .db import LoomindDB
-from .events import EventBus
-from .i18n import LocaleContext, request_locale
-from .messages import operation_response, validation_response, present_result, N_
-from .domain_codes import project_code
-from .mcp_server import build_mcp_http_app, create_mcp_server, get_mcp_runtime_info
-from .schemas import ClaimRequest, DecisionRequest, IdeaRequest, IngestRequest, LocalePreferenceRequest, PluginRegistration, ProgressRequest, ReleaseRequest
-from .validator import IDEA_STAGES, StyleValidationError
-from .web_render import (
+from loomind_bench import __version__
+from loomind_bench.web.auth import MCPAuthASGIApp, check_csrf, extract_role_from_request, resolve_token_role
+from loomind_bench.config import SiteConfig, load_config
+from loomind_bench.core.connections import ConnectionConflict
+from loomind_bench.core.db import LoomindDB
+from loomind_bench.core.events import EventBus
+from loomind_bench.i18n import LocaleContext, request_locale
+from loomind_bench.i18n.messages import operation_response, validation_response, present_result, N_
+from loomind_bench.core.domain_codes import project_code
+from loomind_bench.agent.mcp import build_mcp_http_app, create_mcp_server, get_mcp_runtime_info
+from loomind_bench.core.schemas import ClaimRequest, DecisionRequest, IdeaRequest, IngestRequest, LocalePreferenceRequest, PluginRegistration, ProgressRequest, ReleaseRequest
+from loomind_bench.core.validator import IDEA_STAGES, StyleValidationError
+from loomind_bench.web.render import (
     build_calendar_viewmodel,
     build_nav_context,
     build_usage_viewmodel,
@@ -756,7 +756,7 @@ def create_app(
         schedules = store.get_kv("schedule", {})
         projects = store.list_projects()
         try:
-            from .web_render import build_calendar_viewmodel
+            from loomind_bench.web.render import build_calendar_viewmodel
             vm = build_calendar_viewmodel(projects, schedules)
             return {"months": vm.get("months") or []}
         except Exception:
@@ -786,7 +786,7 @@ def create_app(
 
     # ── React SPA (opt-in via site.json: "ui_mode": "react") ─────────────────
     if getattr(cfg, "ui_mode", "jinja") == "react":
-        webdist = BASE_DIR / "webdist"
+        webdist = BASE_DIR.parent / "webdist"  # 构建产物在包根下
         if (webdist / "index.html").exists():
             app.mount("/assets", StaticFiles(directory=str(webdist / "assets")), name="spa-assets")
 

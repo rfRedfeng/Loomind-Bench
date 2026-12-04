@@ -17,10 +17,10 @@ import pytest
 from fastapi.testclient import TestClient
 
 from loomind_bench.config import AuthConfig, CustomPageConfig, SiteConfig, load_config
-from loomind_bench.db import LoomindDB
-from loomind_bench.mcp_server import create_mcp_server
+from loomind_bench.core.db import LoomindDB
+from loomind_bench.agent.mcp import create_mcp_server
 from loomind_bench.seed import seed_from_json
-from loomind_bench.server import create_app
+from loomind_bench.web.server import create_app
 
 ROOT = Path(__file__).resolve().parents[1]
 

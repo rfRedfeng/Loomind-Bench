@@ -9,7 +9,7 @@ from babel.messages.extract import DEFAULT_KEYWORDS, extract_from_dir
 from babel.messages.mofile import write_mo
 from babel.messages.pofile import read_po, write_po
 
-from .i18n import LOCALES_DIR, SUPPORTED
+from loomind_bench.i18n import LOCALES_DIR, SUPPORTED
 
 KEYWORDS = {**DEFAULT_KEYWORDS, "N_": None, "t": None, "tr": None}
 

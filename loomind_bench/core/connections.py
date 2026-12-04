@@ -7,9 +7,9 @@ import time
 import uuid
 from datetime import datetime
 
-from .i18n import LocaleContext
-from .messages import HEALTH_MESSAGES
-from .schemas import IngestRequest, PluginRegistration
+from loomind_bench.i18n import LocaleContext
+from loomind_bench.i18n.messages import HEALTH_MESSAGES
+from loomind_bench.core.schemas import IngestRequest, PluginRegistration
 
 
 class ConnectionConflict(ValueError):

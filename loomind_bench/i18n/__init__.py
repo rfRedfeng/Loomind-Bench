@@ -12,10 +12,10 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 from babel.dates import format_date, format_datetime, format_timedelta
 from babel.numbers import format_compact_decimal, format_currency, format_decimal, format_percent
 
-from .domain_codes import project_code, stage_code
+from loomind_bench.core.domain_codes import project_code, stage_code
 
 SUPPORTED = {"zh-CN": "zh_CN", "en-US": "en_US"}
-LOCALES_DIR = Path(__file__).with_name("locales")
+LOCALES_DIR = Path(__file__).parent / "locales"
 log = logging.getLogger(__name__)
 
 
@@ -140,11 +140,11 @@ class LocaleContext:
             return str(value)
 
     def project_label(self, value):
-        from .messages import PROJECT_LABELS
+        from loomind_bench.i18n.messages import PROJECT_LABELS
         return self.t(PROJECT_LABELS[project_code(value)]) if project_code(value) else self.t("Unknown status: %(value)s", value=value or "—")
 
     def stage_label(self, value):
-        from .messages import STAGE_LABELS
+        from loomind_bench.i18n.messages import STAGE_LABELS
         return self.t(STAGE_LABELS[stage_code(value)]) if stage_code(value) else self.t("Unknown stage: %(value)s", value=value or "—")
 
     def instance_gettext(self, message: str) -> str:
@@ -153,7 +153,7 @@ class LocaleContext:
         return instance_translations(self.locale, self.extra_locales_dir).gettext(message)
 
     def template_context(self):
-        from .browser_messages import browser_messages
+        from loomind_bench.i18n.browser import browser_messages
         return {"locale": self.locale, "_": self.gettext, "gettext": self.gettext,
                 "ngettext": self.ngettext, "pgettext": self.pgettext, "npgettext": self.npgettext,
                 "tr": self.t, "format_number": self.number, "format_percent": self.percent,

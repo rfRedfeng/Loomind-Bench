@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Literal, Optional
 
-from .domain_codes import IdeaStageCode
+from loomind_bench.core.domain_codes import IdeaStageCode
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 

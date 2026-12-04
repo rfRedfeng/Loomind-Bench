@@ -11,14 +11,14 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
-from .config import SiteConfig
-from .messages import N_
-from .domain_codes import add_codes, legacy_stage, project_code, stage_code as normalize_stage_code
-from .validator import issue, StyleValidationError
-from .connections import ConnectionsMixin, validate_plugin_id
-from .schemas import IngestRequest
-from .events import EventBus
-from .validator import (
+from loomind_bench.config import SiteConfig
+from loomind_bench.i18n.messages import N_
+from loomind_bench.core.domain_codes import add_codes, legacy_stage, project_code, stage_code as normalize_stage_code
+from loomind_bench.core.validator import issue, StyleValidationError
+from loomind_bench.core.connections import ConnectionsMixin, validate_plugin_id
+from loomind_bench.core.schemas import IngestRequest
+from loomind_bench.core.events import EventBus
+from loomind_bench.core.validator import (
     redact_text,
     validate_decision_input,
     validate_idea_input,
@@ -1420,8 +1420,8 @@ class LoomindDB(ConnectionsMixin):
                 "blocks": len(cur_blocks), "issues": len(cur_issues), "resources": len(cur_res)}
 
     def render_llms_txt(self, locale: Optional[str] = None) -> str:
-        from .i18n import LocaleContext
-        from .messages import present_result
+        from loomind_bench.i18n import LocaleContext
+        from loomind_bench.i18n.messages import present_result
         ctx = LocaleContext(locale or self.config.agent_locale, self.config.display_time_zone)
         t = ctx.t
         st = present_result(self.get_status(), ctx)

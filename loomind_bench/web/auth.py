@@ -8,8 +8,8 @@ from urllib.parse import parse_qs, urlparse
 
 from fastapi import HTTPException, Request
 
-from .config import SiteConfig
-from .mcp_server import auth_actor_var, auth_role_var
+from loomind_bench.config import SiteConfig
+from loomind_bench.agent.mcp import auth_actor_var, auth_role_var
 
 
 def resolve_token_role(token: str, config: SiteConfig) -> Optional[str]:

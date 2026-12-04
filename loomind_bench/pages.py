@@ -360,7 +360,7 @@ def check_pages(site_path: Path) -> Tuple[List[str], List[str]]:
 
         tpl = tpl_dir / template
         if not tpl.exists():
-            core = Path(__file__).with_name("templates") / template
+            core = Path(__file__).parent / "web" / "templates" / template
             if core.exists():
                 warnings.append(
                     "page %r uses core template %r — add %s to make it instance-owned"

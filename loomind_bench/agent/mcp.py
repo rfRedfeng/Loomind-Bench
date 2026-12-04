@@ -11,13 +11,13 @@ from typing import Any, Dict, List, Optional, Tuple
 import mcp.types as mcp_types
 from mcp.server.transport_security import TransportSecuritySettings
 
-from . import __version__
-from .config import SiteConfig
-from .domain_codes import IdeaStageCode
-from .db import LoomindDB
-from .validator import StyleValidationError
-from .i18n import LocaleContext
-from .messages import operation_response, validation_response, present_result
+from loomind_bench import __version__
+from loomind_bench.config import SiteConfig
+from loomind_bench.core.domain_codes import IdeaStageCode
+from loomind_bench.core.db import LoomindDB
+from loomind_bench.core.validator import StyleValidationError
+from loomind_bench.i18n import LocaleContext
+from loomind_bench.i18n.messages import operation_response, validation_response, present_result
 
 try:
     from mcp.server import MCPServer as _MCPServerCls

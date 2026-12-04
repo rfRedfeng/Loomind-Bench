@@ -5,8 +5,8 @@ import json
 from pathlib import Path
 from typing import Any, Dict
 
-from .domain_codes import legacy_project, legacy_stage
-from .db import LoomindDB, _slugify, iso_from_ts, now_ts_val
+from loomind_bench.core.domain_codes import legacy_project, legacy_stage
+from loomind_bench.core.db import LoomindDB, _slugify, iso_from_ts, now_ts_val
 
 
 def _read_json(path: Path, default: Any = None) -> Any:

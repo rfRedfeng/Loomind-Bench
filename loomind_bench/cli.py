@@ -9,8 +9,8 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from .config import load_config
-from .db import LoomindDB
+from loomind_bench.config import load_config
+from loomind_bench.core.db import LoomindDB
 
 
 def _repo_root() -> Path:
@@ -32,7 +32,7 @@ def cmd_init(args: argparse.Namespace) -> int:
         print("Created config: %s" % cfg_dst)
 
     if args.demo:
-        from .seed import seed_from_json
+        from loomind_bench.seed import seed_from_json
 
         cfg = load_config(str(cfg_dst))
         db = LoomindDB(cfg.resolved_db_path(), cfg)
@@ -42,7 +42,7 @@ def cmd_init(args: argparse.Namespace) -> int:
 
 
 def cmd_seed(args: argparse.Namespace) -> int:
-    from .seed import seed_from_json
+    from loomind_bench.seed import seed_from_json
 
     cfg = load_config(args.config)
     db = LoomindDB(cfg.resolved_db_path(), cfg)
@@ -59,7 +59,7 @@ def cmd_seed(args: argparse.Namespace) -> int:
 
 def cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
-    from .server import create_app
+    from loomind_bench.web.server import create_app
 
     cfg = load_config(args.config)
     host = args.host or cfg.host
@@ -70,7 +70,7 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 
 def cmd_mcp(args: argparse.Namespace) -> int:
-    from .mcp_server import run_stdio
+    from loomind_bench.agent.mcp import run_stdio
 
     cfg = load_config(args.config)
     db = LoomindDB(cfg.resolved_db_path(), cfg)
@@ -156,14 +156,14 @@ def cmd_export_oss(args: argparse.Namespace) -> int:
 
 
 def cmd_i18n(args: argparse.Namespace) -> int:
-    from .i18n_catalog import run_catalog_command
+    from loomind_bench.i18n.catalog import run_catalog_command
     return run_catalog_command(args.action)
 
 
 
 def _site_path(args: argparse.Namespace) -> Path:
     """Resolve the site.json path used by the `page` subcommands."""
-    from .config import find_config_path
+    from loomind_bench.config import find_config_path
 
     found = find_config_path(getattr(args, "config", None))
     if not found:
@@ -175,7 +175,7 @@ def _site_path(args: argparse.Namespace) -> Path:
 
 
 def cmd_page_new(args: argparse.Namespace) -> int:
-    from .pages import PageScaffoldError, scaffold_page
+    from loomind_bench.pages import PageScaffoldError, scaffold_page
 
     site = _site_path(args)
     try:
@@ -201,7 +201,7 @@ def cmd_page_new(args: argparse.Namespace) -> int:
 
 
 def cmd_page_list(args: argparse.Namespace) -> int:
-    from .pages import PageScaffoldError, list_pages
+    from loomind_bench.pages import PageScaffoldError, list_pages
 
     site = _site_path(args)
     try:
@@ -227,7 +227,7 @@ def cmd_page_list(args: argparse.Namespace) -> int:
 
 
 def cmd_page_remove(args: argparse.Namespace) -> int:
-    from .pages import PageScaffoldError, remove_page
+    from loomind_bench.pages import PageScaffoldError, remove_page
 
     site = _site_path(args)
     try:
@@ -254,7 +254,7 @@ def cmd_page_remove(args: argparse.Namespace) -> int:
 
 
 def cmd_page_check(args: argparse.Namespace) -> int:
-    from .pages import PageScaffoldError, check_pages
+    from loomind_bench.pages import PageScaffoldError, check_pages
 
     site = _site_path(args)
     try:
@@ -279,7 +279,7 @@ def cmd_page_check(args: argparse.Namespace) -> int:
 
 
 def cmd_page_migrate_labels(args: argparse.Namespace) -> int:
-    from .pages import PageScaffoldError, migrate_labels
+    from loomind_bench.pages import PageScaffoldError, migrate_labels
 
     site = _site_path(args)
     try:

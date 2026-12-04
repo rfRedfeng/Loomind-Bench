@@ -5,7 +5,7 @@ description: Protocol for reading workspace status, claiming tasks safely, recor
 
 # Loomind Content Ops & Agent Claim Protocol
 
-All workspace mutations MUST go through Loomind MCP tools (`loomind_status`, `loomind_claim`, `loomind_release`, `loomind_progress`, `loomind_timeline`, `loomind_idea`, `loomind_decision`). Never hand-edit legacy JSON snapshots when the Loomind service is active.
+All workspace mutations MUST go through Loomind MCP tools (`loomind_status`, `loomind_claim`, `loomind_release`, `loomind_progress`, `loomind_timeline`, `loomind_idea`, `loomind_decision`, `loomind_connections`). Never hand-edit legacy JSON snapshots when the Loomind service is active.
 
 ## 1. Agent Claim Protocol (Before & After Doing Work)
 
@@ -37,6 +37,20 @@ When summarizing conversation logs or daily digests:
    - New concept or draft → `loomind_idea(title, type, stage, body, project?, summary?)`
    - Unresolved choice needing human sign-off → `loomind_decision(question, options, project, evidence, impact, blocking?)`
    - Inspecting recent history before writing → `loomind_timeline(slug, days=7)`
+   - Checking whether an external data source is fresh before quoting its numbers → `loomind_connections()`
+
+## 2.5 Collector Health (`loomind_connections`)
+
+External sources (`desktop-git`, `legacy-evidence`, `usage-tracker`, …) report through
+`POST /api/v1/ingest/{plugin_id}` per `plugins/PROTOCOL.md`.
+
+Before quoting any number that came from a collector, call `loomind_connections()`:
+
+- `status: ok` + fresh `data_at` → safe to quote.
+- `stale` / `failed` → say so explicitly; do not present the last snapshot as current.
+- `unregistered` source → it exists in the source registry but has never reported.
+
+Never fabricate a number for a source whose health is not `ok`.
 
 ## 3. Strict Objective Style Rules
 

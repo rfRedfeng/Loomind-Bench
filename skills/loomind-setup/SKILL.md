@@ -95,7 +95,9 @@ Expected: `{"ok": true, ..., "mcp": {"sdk_version": "2.x", "server_class": "MCPS
 
 ## 4. Register MCP Client
 
-Loomind exposes the exact same 7 tools over **Streamable HTTP** (`/mcp`, supporting both `2026-07-28` stateless modern requests and `2025-11-25` handshake-era clients) and **stdio** (`.venv/bin/python -m loomind_bench mcp`).
+Loomind exposes the exact same 8 tools over **Streamable HTTP** (`/mcp`, supporting both `2026-07-28` stateless modern requests and `2025-11-25` handshake-era clients) and **stdio** (`.venv/bin/python -m loomind_bench mcp`).
+
+The eight tools: `loomind_status`, `loomind_claim`, `loomind_release`, `loomind_progress`, `loomind_timeline`, `loomind_idea`, `loomind_decision`, `loomind_connections` (the last one reports collector health/freshness).
 
 ### Streamable HTTP (for remote MCP clients / agent runners)
 
@@ -168,6 +170,9 @@ Prompt   : Follow loomind-content-ops to review today's work logs and record ver
 ```
 
 ## 6. Optional: Enable External Plugins
+
+Collectors use the shared stdlib client `plugins/collector_sdk.py`; the wire format is defined in
+`plugins/PROTOCOL.md` (register → ingest, `report_id` dedupe, health thresholds).
 
 Copy example configs inside `plugins/git-tracker/` or `plugins/usage-tracker/` to a private path (e.g., `instance/git-tracker.json`), test with `--dry-run`, then schedule:
 

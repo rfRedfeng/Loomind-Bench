@@ -417,6 +417,84 @@ def cmd_page_data(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_layout_check(args: argparse.Namespace) -> int:
+    """Validate instance/pages/<id>/layout.json against the page's components."""
+    from loomind_bench.core import page_files
+    from loomind_bench.core.layout import check_layout, format_errors
+
+    site = _site_path(args)
+    page_dir = site.parent / "pages" / args.id
+    layout_path = page_dir / "layout.json"
+
+    if not layout_path.exists():
+        print("error: %s not found" % layout_path, file=sys.stderr)
+        return 2
+
+    page_json = page_dir / "page.json"
+    if not page_json.exists():
+        print("error: %s not found" % page_json, file=sys.stderr)
+        return 2
+    rec = page_files.load_page_file(page_json)
+
+    components = rec.get("components") or []
+    layout = json.loads(layout_path.read_text(encoding="utf-8"))
+
+    total = 0
+    for bp, boxes in layout.items():
+        if bp in ("revision", "version") or not isinstance(boxes, list):
+            continue
+        errors = check_layout(
+            components, boxes, bp,
+            enforce_width=(bp == "desktop"),
+        )
+        if errors:
+            total += len(errors)
+            print(format_errors(errors), file=sys.stderr)
+
+    if total:
+        return 1
+
+    print("layout OK (%s)" % args.id)
+    return 0
+
+
+def cmd_layout_auto(args: argparse.Namespace) -> int:
+    """Generate a non-overlapping layout from the declared components."""
+    from loomind_bench.core import page_files
+    from loomind_bench.core.layout import auto_place, check_layout, stack_layout
+
+    site = _site_path(args)
+    page_dir = site.parent / "pages" / args.id
+    page_json = page_dir / "page.json"
+    if not page_json.exists():
+        print("error: %s not found" % page_json, file=sys.stderr)
+        return 2
+    rec = page_files.load_page_file(page_json)
+
+    components = rec.get("components") or []
+    if not components:
+        print("error: page.json declares no components", file=sys.stderr)
+        return 2
+
+    desktop = auto_place(components, 12)
+    mobile = stack_layout(components, 12)  # narrow screens: one per row, full width
+
+    errors = check_layout(components, desktop, "desktop")
+    if errors:
+        print("error: auto layout failed validation (this is a bug)", file=sys.stderr)
+        return 3
+
+    layout = {"revision": "1", "desktop": desktop, "mobile": mobile}
+    out = page_dir / "layout.json"
+    if out.exists() and not args.force:
+        print("error: %s exists, pass --force to overwrite" % out, file=sys.stderr)
+        return 2
+
+    out.write_text(json.dumps(layout, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print("wrote %s (%d components, no overlaps)" % (out, len(desktop)))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="loomind", description="Loomind v2 CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -454,6 +532,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--out", required=True, help="Output directory")
     p_exp.add_argument("--force", action="store_true", help="Overwrite existing output directory")
     p_exp.set_defaults(func=cmd_export_oss)
+
+    p_lay = sub.add_parser("layout", help="Validate or generate page layouts")
+    lay_sub = p_lay.add_subparsers(dest="layout_cmd", required=True)
+
+    p_lc = lay_sub.add_parser("check", help="Validate layout.json")
+    p_lc.add_argument("id")
+    p_lc.add_argument("--config", default=None)
+    p_lc.set_defaults(func=cmd_layout_check)
+
+    p_la = lay_sub.add_parser("auto", help="Generate a non-overlapping layout")
+    p_la.add_argument("id")
+    p_la.add_argument("--force", action="store_true")
+    p_la.add_argument("--config", default=None)
+    p_la.set_defaults(func=cmd_layout_auto)
 
     p_page = sub.add_parser("page", help="Manage instance-private custom pages")
     page_sub = p_page.add_subparsers(dest="page_cmd", required=True)

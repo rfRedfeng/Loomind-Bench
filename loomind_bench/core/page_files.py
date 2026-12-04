@@ -25,7 +25,12 @@ from typing import Any, Dict, List, Optional
 
 log = logging.getLogger(__name__)
 
-RESERVED = {"label", "route", "order", "hidden"}
+# Keys the framework owns. Everything else is page data.
+RESERVED = {
+    "id", "route", "label", "order", "hidden",
+    "purpose", "when",          # 给 agent 看：这个页面干什么、什么时候写
+    "schema", "components",     # 数据契约 + 组件实例声明
+}
 ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 
 
@@ -75,12 +80,29 @@ def load_page_file(path: Path) -> Dict[str, Any]:
 
     data = {k: v for k, v in raw.items() if k not in RESERVED}
 
+    components = raw.get("components") or []
+    if not isinstance(components, list):
+        raise PageFileError("%s: components must be a list" % path.name)
+
+    # 每个组件实例都要有 id 和 type
+    for i, comp in enumerate(components):
+        if not isinstance(comp, dict):
+            raise PageFileError("%s: components[%d] must be an object" % (path.name, i))
+        if not comp.get("id"):
+            raise PageFileError("%s: components[%d] has no id" % (path.name, i))
+        if not comp.get("type"):
+            raise PageFileError("%s: components[%d] has no type" % (path.name, i))
+
     return {
         "id": page_id,
         "label": label or {"zh-CN": page_id},
         "route": route,
         "order": order,
         "hidden": bool(raw.get("hidden", False)),
+        "purpose": str(raw.get("purpose") or ""),
+        "when": str(raw.get("when") or ""),
+        "schema": raw.get("schema") or {},
+        "components": components,
         "data": data,
         "path": str(path),
     }

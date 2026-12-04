@@ -1,0 +1,145 @@
+"""Instance pages defined as plain JSON files.
+
+A file dropped into ``instance/pages/<id>.json`` becomes a page at ``/<id>``
+(or ``route`` when given). The file is the entire definition — label and data
+together — so an agent only has to write one file and the page exists.
+
+Reserved keys (never rendered as data):
+
+    label      str | {"zh-CN": ..., "en-US": ...}
+    route      "/custom-path"          (default: /<id>)
+    order      int                     (sidebar position, default 100)
+    hidden     bool                    (register but keep out of the nav)
+
+Everything else is passed through to the frontend as page data and rendered by
+the five-block renderer (note / kpis / table / items / body).
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import re
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+log = logging.getLogger(__name__)
+
+RESERVED = {"label", "route", "order", "hidden"}
+ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
+
+
+class PageFileError(Exception):
+    """Raised for a page file that cannot be used; message is user-facing."""
+
+
+def _resolve_label(raw: Any) -> Dict[str, str]:
+    if isinstance(raw, dict):
+        return {str(k): str(v) for k, v in raw.items() if v}
+    if isinstance(raw, str) and raw.strip():
+        return {"zh-CN": raw.strip()}
+    return {}
+
+
+def load_page_file(path: Path) -> Dict[str, Any]:
+    """Parse one page file into a normalized record."""
+    page_id = path.stem
+    if not ID_RE.match(page_id):
+        raise PageFileError(
+            "%s: filename must be lowercase letters/digits/_/- and start with a letter"
+            % path.name
+        )
+
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        raise PageFileError("%s: invalid JSON (%s)" % (path.name, exc))
+    except OSError as exc:
+        raise PageFileError("%s: cannot read (%s)" % (path.name, exc))
+
+    if not isinstance(raw, dict):
+        raise PageFileError("%s: top level must be a JSON object" % path.name)
+
+    label = _resolve_label(raw.get("label"))
+    route = str(raw.get("route") or ("/" + page_id))
+    if not re.fullmatch(r"/[a-z][a-z0-9_-]*", route):
+        raise PageFileError(
+            "%s: route must look like /my-page (got %r)" % (path.name, route)
+        )
+
+    order = raw.get("order", 100)
+    try:
+        order = int(order)
+    except (TypeError, ValueError):
+        order = 100
+
+    data = {k: v for k, v in raw.items() if k not in RESERVED}
+
+    return {
+        "id": page_id,
+        "label": label or {"zh-CN": page_id},
+        "route": route,
+        "order": order,
+        "hidden": bool(raw.get("hidden", False)),
+        "data": data,
+        "path": str(path),
+    }
+
+
+def scan_pages(directory: Path) -> List[Dict[str, Any]]:
+    """Load every ``*.json`` in the directory, sorted by order then id.
+
+    A broken file is skipped with a log line — one bad page must not take the
+    whole workspace down.
+    """
+    if not directory.exists():
+        return []
+
+    pages: List[Dict[str, Any]] = []
+    seen_routes: Dict[str, str] = {}
+
+    for path in sorted(directory.glob("*.json")):
+        try:
+            rec = load_page_file(path)
+        except PageFileError as exc:
+            log.warning("page file skipped: %s", exc)
+            continue
+
+        if rec["route"] in seen_routes:
+            log.warning(
+                "page file skipped: %s uses route %s already taken by %s",
+                path.name, rec["route"], seen_routes[rec["route"]],
+            )
+            continue
+
+        seen_routes[rec["route"]] = rec["id"]
+        pages.append(rec)
+
+    pages.sort(key=lambda p: (p["order"], p["id"]))
+    return pages
+
+
+def label_for(rec: Dict[str, Any], locale: str = "") -> str:
+    label = rec.get("label") or {}
+    if locale and locale in label:
+        return label[locale]
+    for key in ("zh-CN", "en-US"):
+        if key in label:
+            return label[key]
+    for v in label.values():
+        if v:
+            return str(v)
+    return rec["id"]
+
+
+def write_page_file(directory: Path, page_id: str, payload: Dict[str, Any]) -> Path:
+    """Create or replace a page file. Used by the CLI and by agents."""
+    if not ID_RE.match(page_id):
+        raise PageFileError("page id must be lowercase letters/digits/_/- and start with a letter")
+
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / ("%s.json" % page_id)
+    path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return path

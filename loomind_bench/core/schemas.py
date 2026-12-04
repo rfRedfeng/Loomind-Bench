@@ -13,6 +13,12 @@ class LocalePreferenceRequest(BaseModel):
     locale: Literal["zh-CN", "en-US"]
 
 
+class LoginRequest(BaseModel):
+    """Token exchange used by the SPA login form."""
+    token: str = ""
+    next: str = "/"
+
+
 class ClaimRequest(BaseModel):
     slug: str = Field(..., min_length=1)
     note: str = ""

@@ -308,6 +308,115 @@ def cmd_page_remove(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_page_build(args: argparse.Namespace) -> int:
+    """Compile instance/pages/<id>.jsx into <id>.js that the SPA can load.
+
+    The component uses the global `React` (the app already put it on window), so
+    there is no import resolution and no node_modules on the user's machine.
+    esbuild is looked up from PATH, then npx, so a machine with node works out of
+    the box.
+    """
+    import shutil as _shutil
+    import subprocess
+
+    site = _site_path(args)
+    page_dir = site.parent / "pages"
+    src = page_dir / (args.id + ".jsx")
+    out = page_dir / (args.id + ".js")
+
+    if not src.exists():
+        # Allow a plain .js source too — some agents write JS directly.
+        alt = page_dir / (args.id + ".js.src")
+        if alt.exists():
+            src = alt
+        else:
+            print("error: no %s.jsx in %s" % (args.id, page_dir), file=sys.stderr)
+            print("       write one first, then run this command again.", file=sys.stderr)
+            return 2
+
+    # Look for esbuild in PATH, then in the bundled web/ toolchain (vite ships
+    # one), then fall back to npx. A user machine with node installed will have
+    # at least one of these.
+    esbuild = _shutil.which("esbuild")
+    if not esbuild:
+        repo = Path(__file__).resolve().parents[1]
+        local = repo / "web" / "node_modules" / ".bin" / "esbuild"
+        if local.exists():
+            esbuild = str(local)
+    if not esbuild:
+        esbuild = _shutil.which("npx")
+    if not esbuild:
+        print(
+            "error: esbuild not found.\n"
+            "       Install node, then:  npm i -g esbuild\n"
+            "       Or skip building — write plain JS that assigns to\n"
+            "       window.__LOOMIND_PAGES__['%s'] and name the file %s.js"
+            % (args.id, args.id),
+            file=sys.stderr,
+        )
+        return 2
+
+    cmd = [esbuild]
+    if esbuild.endswith("npx"):
+        cmd += ["--yes", "esbuild"]
+
+    cmd += [
+        str(src),
+        "--bundle",
+        "--format=iife",
+        "--jsx=transform",
+        "--jsx-factory=React.createElement",
+        "--jsx-fragment=React.Fragment",
+        "--target=es2020",
+        "--outfile=" + str(out),
+        "--log-level=warning",
+    ]
+
+    print("building %s → %s" % (src.name, out.name))
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    if result.returncode != 0:
+        print("error: esbuild failed", file=sys.stderr)
+        print((result.stderr or "").strip()[:800], file=sys.stderr)
+        return result.returncode
+
+    size = out.stat().st_size
+    print("  ok  %s (%d bytes)" % (out.name, size))
+    print()
+    print("Reload the page to pick it up — the server serves it from /custom-pages/%s.js" % args.id)
+    return 0
+
+
+def cmd_page_data(args: argparse.Namespace) -> int:
+    """Replace the data half of a page file, keeping label/route intact."""
+    import json as _json
+
+    site = _site_path(args)
+    path = site.parent / "pages" / (args.id + ".json")
+    if not path.exists():
+        print("error: %s not found (run `loomind page new %s` first)" % (path, args.id),
+              file=sys.stderr)
+        return 2
+
+    try:
+        payload = _json.loads(args.json)
+    except _json.JSONDecodeError as exc:
+        print("error: --json is not valid JSON (%s)" % exc, file=sys.stderr)
+        return 2
+
+    if not isinstance(payload, dict):
+        print("error: --json must be an object", file=sys.stderr)
+        return 2
+
+    current = _json.loads(path.read_text(encoding="utf-8"))
+    for key in ("label", "route", "order", "hidden"):
+        if key in current:
+            payload.setdefault(key, current[key])
+
+    path.write_text(_json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print("Updated %s" % path)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="loomind", description="Loomind v2 CLI")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -357,6 +466,17 @@ def build_parser() -> argparse.ArgumentParser:
     p_pnew.add_argument("--config", default=None)
     p_pnew.add_argument("--force", action="store_true", help="Overwrite an existing entry")
     p_pnew.set_defaults(func=cmd_page_new)
+
+    p_pb = page_sub.add_parser("build", help="Compile <id>.jsx into a loadable <id>.js")
+    p_pb.add_argument("id")
+    p_pb.add_argument("--config", default=None)
+    p_pb.set_defaults(func=cmd_page_build)
+
+    p_pd = page_sub.add_parser("data", help="Replace a page's data from a JSON string")
+    p_pd.add_argument("id")
+    p_pd.add_argument("--json", required=True, help="JSON object, e.g. '{\"items\":[]}'")
+    p_pd.add_argument("--config", default=None)
+    p_pd.set_defaults(func=cmd_page_data)
 
     p_plist = page_sub.add_parser("list", help="List custom pages")
     p_plist.add_argument("--config", default=None)

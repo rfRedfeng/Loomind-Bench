@@ -1,46 +1,16 @@
-"""Rendering helpers, safe markdown conversion, and view-model builders for Jinja2 templates."""
+"""View-model builders shared by the REST API and the SPA.
+
+Nothing here renders HTML — that lives in the React client. These functions
+only reshape database rows into the JSON the frontend expects, with dates and
+numbers formatted for the active locale.
+"""
 from __future__ import annotations
 
-import calendar
-import re
-from datetime import date, datetime, timedelta
+import calendar as _calendar
+from datetime import date, datetime
 from typing import Any, Dict, List, Optional, Tuple
 
-from markupsafe import Markup, escape
-
-from loomind_bench.config import SiteConfig
 from loomind_bench.i18n import LocaleContext
-from loomind_bench.i18n.messages import N_
-from babel.dates import get_day_names
-
-
-NAV_SPEC: List[Tuple[str, str, str]] = [
-    ("now", N_("Collaboration"), "/now"),
-    ("overview", N_("Overview"), "/"),
-    ("projects", N_("Projects"), "/projects"),
-    ("ideas", N_("Ideas"), "/ideas"),
-    ("calendar", N_("Calendar"), "/calendar"),
-    ("activity", N_("Activity"), "/activity"),
-    ("usage", N_("Usage"), "/usage"),
-]
-
-NAV_LOW_SPEC: List[Tuple[str, str, str]] = [
-    ("connections", N_("Connections"), "/connections"),
-    ("settings", N_("Settings"), "/settings"),
-]
-
-ICONS: Dict[str, str] = {
-    "now": "M13 2L4 14h7l-1 8 9-12h-7l1-8z",
-    "overview": "M3 3h7v7H3zM14 3h7v4h-7zM14 10h7v11h-7zM3 13h7v8H3z",
-    "projects": "M3 6h6l2 2h10v11H3z",
-    "ideas": "M5 4h14v16H5zM8 8h8M8 12h8M8 16h5",
-    "calendar": "M4 5h16v15H4zM4 9h16M8 3v4M16 3v4",
-    "activity": "M3 12h4l2 5 4-11 2 6h6",
-    "usage": "M4 20V10M9 20V4M14 20v-7M19 20V7",
-    "custom": "M4 6h16M4 12h16M4 18h10",
-    "connections": "M9 15l6-6M7.5 12.5l-1.8 1.8a3.5 3.5 0 004.9 4.9l1.8-1.8M16.5 11.5l1.8-1.8a3.5 3.5 0 00-4.9-4.9l-1.8 1.8",
-    "settings": "M12 9a3 3 0 100 6 3 3 0 000-6zM4 12h2M18 12h2M12 4v2M12 18v2",
-}
 
 
 def shorten(s: Any, n: int) -> str:
@@ -57,148 +27,6 @@ def fmt_ts(s: Any) -> str:
     if len(txt) >= 16 and txt[4] == "-":
         return "%s %s" % (txt[5:10], txt[11:16])
     return txt or "—"
-
-
-def _safe_href(raw_url: str) -> str:
-    u = str(raw_url or "").strip()
-    if u.startswith(("http://", "https://", "/", "#")):
-        return str(escape(u))
-    return "#"
-
-
-def md_to_html(md: str) -> Markup:
-    """Safely render markdown subset to HTML (escaped before formatting)."""
-    out: List[str] = []
-    buf: List[str] = []
-    in_list = False
-    in_table = False
-
-    def inline(s: str) -> str:
-        txt = str(escape(s))
-        txt = re.sub(r"\*\*(.+?)\*\*", r"<b>\1</b>", txt)
-        txt = re.sub(r"`(.+?)`", r"<code>\1</code>", txt)
-        txt = re.sub(r"!\[\[(.+?)\]\]", r"", txt)
-
-        def _link(m: re.Match) -> str:
-            label = m.group(1)
-            href = _safe_href(m.group(2))
-            return '<a href="%s" rel="noopener">%s</a>' % (href, label)
-
-        txt = re.sub(r"\[(.+?)\]\((.+?)\)", _link, txt)
-        return txt
-
-    def flush() -> None:
-        if buf:
-            out.append("<p>%s</p>" % inline(" ".join(buf)))
-            buf.clear()
-
-    for raw in (md or "").splitlines():
-        line = raw.rstrip()
-        stripped = line.strip()
-
-        if stripped.startswith("|") and stripped.endswith("|") and len(stripped) > 2:
-            flush()
-            if in_list:
-                out.append("</ul>")
-                in_list = False
-            cells = [c.strip() for c in stripped.strip("|").split("|")]
-            if all(re.match(r"^:?-{2,}:?$", c) for c in cells if c):
-                continue
-            if not in_table:
-                out.append(
-                    '<table class="mdt"><thead><tr>%s</tr></thead><tbody>'
-                    % "".join("<th>%s</th>" % inline(c) for c in cells)
-                )
-                in_table = True
-            else:
-                out.append("<tr>%s</tr>" % "".join("<td>%s</td>" % inline(c) for c in cells))
-            continue
-
-        if in_table:
-            out.append("</tbody></table>")
-            in_table = False
-
-        if not stripped:
-            flush()
-            if in_list:
-                out.append("</ul>")
-                in_list = False
-            continue
-
-        m = re.match(r"^(#{1,4})\s+(.*)$", stripped)
-        if m:
-            flush()
-            if in_list:
-                out.append("</ul>")
-                in_list = False
-            lvl = min(len(m.group(1)) + 1, 4)
-            out.append("<h%d>%s</h%d>" % (lvl, inline(m.group(2)), lvl))
-            continue
-
-        if re.match(r"^\s*[-*]\s+", line):
-            flush()
-            if not in_list:
-                out.append("<ul>")
-                in_list = True
-            out.append("<li>%s</li>" % inline(re.sub(r"^\s*[-*]\s+", "", line)))
-            continue
-
-        if stripped.startswith(">"):
-            flush()
-            out.append("<blockquote>%s</blockquote>" % inline(stripped.lstrip("> ")))
-            continue
-
-        if re.match(r"^-{3,}$", stripped):
-            flush()
-            out.append("<hr>")
-            continue
-
-        buf.append(stripped)
-
-    flush()
-    if in_list:
-        out.append("</ul>")
-    if in_table:
-        out.append("</tbody></table>")
-    return Markup("".join(out))
-
-
-def build_nav_context(config: SiteConfig, active: str, role: str, ctx: LocaleContext | None = None, locale: str = "") -> Dict[str, Any]:
-    ctx = ctx or LocaleContext(config.default_locale)
-    nav_main = [
-        {"id": pid, "label": ctx.t(label), "href": href, "icon": ICONS.get(pid, ""), "active": pid == active}
-        for pid, label, href in NAV_SPEC
-        if config.module_enabled(pid)
-    ]
-    for cp in config.custom_pages:
-        if config.modules.get(cp.id, True):
-            nav_main.append(
-                {
-                    "id": cp.id,
-                    "label": cp.label_for(locale),
-                    "href": cp.route,
-                    "icon": cp.icon or ICONS["custom"],
-                    "active": cp.id == active,
-                }
-            )
-    nav_low = [
-        {"id": pid, "label": ctx.t(label), "href": href, "icon": ICONS.get(pid, ""), "active": pid == active}
-        for pid, label, href in NAV_LOW_SPEC
-        if config.module_enabled(pid)
-    ]
-    extra_static = config.resolved_extra_static_dir()
-    has_custom_css = bool(extra_static and (extra_static / "custom.css").exists())
-    return {
-        "nav_main": nav_main,
-        "nav_low": nav_low,
-        "has_custom_css": has_custom_css,
-        "today_mmdd": date.today().strftime("%m-%d"),
-        "can_write": role == "write",
-        "role": role,
-        "auth_enabled": config.auth.enabled,
-        "site_title": config.site_title,
-        "site_subtitle": config.site_subtitle,
-    }
 
 
 def build_calendar_viewmodel(projects: List[Dict[str, Any]], schedule: Dict[str, Any], ctx: LocaleContext | None = None) -> Dict[str, Any]:
@@ -431,3 +259,4 @@ def build_usage_viewmodel(usage: Dict[str, Any], ctx: LocaleContext | None = Non
         "model_rows": model_rows,
         "notes": usage.get("notes") or [],
     }
+

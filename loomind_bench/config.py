@@ -118,9 +118,6 @@ class SiteConfig(BaseModel):
     usage_plugin_id: str = "usage-tracker"
     activity_plugin_id: str = "desktop-git"
     evidence_plugin_id: str = "legacy-evidence"
-    # "jinja" = server-rendered templates (default, zero build step)
-    # "react" = prebuilt SPA from webdist/ (requires `cd web && npm run build`)
-    ui_mode: Literal["jinja", "react"] = "jinja"
     extra_templates_dir: str = ""
     extra_locales_dir: str = ""
     extra_static_dir: str = ""

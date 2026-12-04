@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-head">
+  <h1>数据连接</h1>
+  <p class="lede">外置采集插件上报健康度与注册来源清单。</p>
+</section>
+
+<h2>插件上报状态 <span class="h2n">{{ plugins | length }}</span></h2>
+<div class="conns">
+  {% for pid, pd in plugins.items() %}
+  <article class="conn">
+    <div class="conn-head"><h3>{{ pid }}</h3><span class="tag st-{{ 'done' if pd.status == 'ok' else 'fail' }}">{{ pd.status }}</span></div>
+    <p class="conn-scope">最近上报：{{ pd.updated_at }}</p>
+    {% if pd.error %}<p class="conn-alert">{{ pd.error }}</p>{% endif %}
+    <div class="conn-meta"><div class="cm"><span>接口</span><b>/api/v1/ingest/{{ pid }}</b></div></div>
+  </article>
+  {% else %}
+  <p class="empty">尚未收到任何插件上报数据</p>
+  {% endfor %}
+</div>
+
+{% if sources %}
+<h2>登记来源 <span class="h2n">{{ sources | length }}</span></h2>
+<div class="conns">
+  {% for s in sources %}
+  <article class="conn">
+    <div class="conn-head"><h3>{{ s.name }}</h3><span class="tag">{{ s.mode }}</span></div>
+    <p class="conn-scope">{{ s.scope }}</p>
+    <p class="note-m">{{ s.note }}</p>
+  </article>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

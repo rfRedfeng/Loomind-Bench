@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="auto">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark light">
+  <title>登录 · {{ site_title }}</title>
+  <script>try{var t=localStorage.getItem('theme');if(t&&t!=='auto')document.documentElement.setAttribute('data-theme',t)}catch(e){}</script>
+  <link rel="stylesheet" href="/static/style.css">
+  <link rel="stylesheet" href="/static/workbench.css">
+</head>
+<body>
+<main class="login-wrap">
+  <form class="login-box" method="post" action="/login">
+    <h1>{{ site_title }}<span class="dot">.</span></h1>
+    <p class="lede">{{ site_subtitle }} · 请输入访问口令</p>
+    {% if error %}
+    <div class="wb-err is-visible" role="alert" aria-live="assertive" style="margin-bottom:12px">{{ error }}</div>
+    {% endif %}
+    <input type="hidden" name="next" value="{{ next_url }}">
+    <div style="display:flex;flex-direction:column;gap:10px;margin-top:12px">
+      <label class="wb-label" for="login-token">访问口令</label>
+      <input class="wb-input" id="login-token" type="password" name="token" autocomplete="current-password" placeholder="只读或可写 Token" autofocus required>
+      <button class="btn btn-primary" type="submit">进入工作台</button>
+    </div>
+  </form>
+</main>
+</body>
+</html>

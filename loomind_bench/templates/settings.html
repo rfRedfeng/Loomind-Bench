@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-head">
+  <h1>设置与 MCP 接入</h1>
+  <p class="lede">当前运行配置、MCP 协议运行时与模块启用状态。</p>
+</section>
+<div class="wb-grid">
+  <section class="card">
+    <div class="card-head"><h3>站点实例</h3></div>
+    <div class="kv-block">
+      <div class="kv"><span>标题</span><b>{{ config.site_title }}</b></div>
+      <div class="kv"><span>所有者</span><b>{{ config.owner }}</b></div>
+      <div class="kv"><span>锁定 TTL</span><b>{{ config.claim_ttl_minutes }} 分钟</b></div>
+      <div class="kv"><span>鉴权模式</span><b>{{ "双角色 Token 启用" if config.auth.enabled else "开放模式（未启鉴权）" }}</b></div>
+      <div class="kv"><span>当前权限</span><b>{{ nav.role }}</b></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="card-head"><h3>MCP 接入与协议信息</h3></div>
+    <div class="kv-block" style="margin-bottom:10px">
+      <div class="kv"><span>SDK 版本</span><b>{{ mcp_info.sdk_version }} ({{ mcp_info.server_class }})</b></div>
+      <div class="kv"><span>最新协议版本</span><b>{{ mcp_info.latest_protocol_version }}</b></div>
+      <div class="kv"><span>兼容协议集合</span><b>{{ mcp_info.supported_protocol_versions | join(', ') }}</b></div>
+    </div>
+    <p class="note-m">Streamable HTTP 端点：<code>{{ config.base_url }}/mcp</code></p>
+    <p class="note-m">本地 stdio 命令：<code>python3 -m loomind mcp</code></p>
+    <p class="note-m">只读快照：<code><a href="/now.json">/now.json</a></code> · 全量导出：<code><a href="/llms.txt">/llms.txt</a></code> · 健康检查：<code><a href="/healthz">/healthz</a></code></p>
+  </section>
+</div>
+{% endblock %}

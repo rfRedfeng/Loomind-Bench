@@ -1,0 +1,1173 @@
+"""SQLite WAL storage and atomic claim/progress/timeline/idea/decision engine."""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import sqlite3
+import time
+from contextlib import contextmanager
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any, Dict, Iterator, List, Optional, Tuple
+
+from .config import SiteConfig
+from .events import EventBus
+from .validator import (
+    redact_text,
+    validate_decision_input,
+    validate_idea_input,
+    validate_progress_text,
+)
+
+
+def now_ts_val() -> float:
+    return time.time()
+
+
+def iso_from_ts(ts: Optional[float] = None) -> str:
+    dt = datetime.fromtimestamp(ts if ts is not None else time.time()).astimezone()
+    return dt.isoformat(timespec="seconds")
+
+
+def ts_from_iso(value: str) -> float:
+    if not value:
+        return 0.0
+    try:
+        return datetime.fromisoformat(value).timestamp()
+    except Exception:
+        return 0.0
+
+
+def hhmm_from_iso(value: str) -> str:
+    if not value:
+        return ""
+    if "T" in value and len(value) >= 16:
+        return value[11:16]
+    return value[:5]
+
+
+def date_from_iso(value: str) -> str:
+    if not value:
+        return ""
+    return value[:10]
+
+
+def days_until(date_str: str) -> Optional[int]:
+    if not date_str:
+        return None
+    try:
+        y, m, d = [int(x) for x in str(date_str).split("-")[:3]]
+        return (date(y, m, d) - date.today()).days
+    except Exception:
+        return None
+
+
+def _slugify(text: str, prefix: str = "item") -> str:
+    cleaned = re.sub(r"[^0-9a-zA-Z\u4e00-\u9fa5]+", "-", (text or "").strip()).strip("-")
+    if cleaned:
+        return cleaned[:60]
+    digest = hashlib.sha1((text or str(time.time())).encode("utf-8")).hexdigest()[:10]
+    return "%s-%s" % (prefix, digest)
+
+
+def _ascii_id(text: str, prefix: str = "dec") -> str:
+    cleaned = re.sub(r"[^a-z0-9]+", "-", (text or "").lower()).strip("-")
+    if len(cleaned) >= 4:
+        return cleaned[:48]
+    digest = hashlib.sha1((text or str(time.time())).encode("utf-8")).hexdigest()[:8]
+    return ("%s-%s-%s" % (prefix, cleaned, digest)).strip("-")
+
+
+def _first_action(next_text: str) -> str:
+    parts = [p.strip() for p in (next_text or "").split("→") if p.strip()]
+    return parts[0] if parts else (next_text or "").strip()
+
+
+class LoomindDB:
+    """Thread-safe and process-safe SQLite workspace store."""
+
+    def __init__(
+        self,
+        db_path: Path | str,
+        config: SiteConfig,
+        event_bus: Optional[EventBus] = None,
+    ) -> None:
+        self.db_path = Path(db_path)
+        self.config = config
+        self.event_bus = event_bus
+        self.init_schema()
+
+    @contextmanager
+    def _connect(self) -> Iterator[sqlite3.Connection]:
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(
+            str(self.db_path),
+            timeout=10.0,
+            isolation_level=None,
+            check_same_thread=False,
+        )
+        conn.row_factory = sqlite3.Row
+        try:
+            conn.execute("PRAGMA busy_timeout=5000;")
+            conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA foreign_keys=ON;")
+            yield conn
+        finally:
+            conn.close()
+
+    def init_schema(self) -> None:
+        with self._connect() as conn:
+            conn.execute("PRAGMA journal_mode=WAL;")
+            conn.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS projects (
+                    slug TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    kind TEXT DEFAULT 'code',
+                    path TEXT DEFAULT '',
+                    status TEXT DEFAULT '进行',
+                    domain TEXT DEFAULT '',
+                    visibility TEXT DEFAULT 'public',
+                    deadline TEXT DEFAULT '',
+                    what TEXT DEFAULT '',
+                    doing TEXT DEFAULT '',
+                    next TEXT DEFAULT '',
+                    note TEXT DEFAULT '',
+                    parent TEXT DEFAULT '',
+                    is_main INTEGER DEFAULT 0,
+                    agent_claimable INTEGER DEFAULT 1,
+                    detail_type TEXT DEFAULT 'engineering',
+                    goal TEXT DEFAULT '',
+                    brief TEXT DEFAULT '',
+                    brief_refs_json TEXT DEFAULT '[]',
+                    focus_json TEXT DEFAULT '{}',
+                    blocks_json TEXT DEFAULT '{}',
+                    issues_json TEXT DEFAULT '[]',
+                    resources_json TEXT DEFAULT '[]',
+                    progress_json TEXT DEFAULT '[]',
+                    extra_json TEXT DEFAULT '{}',
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS claims (
+                    slug TEXT PRIMARY KEY REFERENCES projects(slug) ON DELETE CASCADE,
+                    claimed_by TEXT NOT NULL,
+                    note TEXT DEFAULT '',
+                    claimed_at TEXT NOT NULL,
+                    expires_at REAL NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS events (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    slug TEXT DEFAULT '',
+                    kind TEXT NOT NULL,
+                    actor TEXT NOT NULL,
+                    summary TEXT NOT NULL,
+                    detail TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    created_ts REAL NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_events_slug_ts ON events(slug, created_ts DESC);
+                CREATE INDEX IF NOT EXISTS idx_events_ts ON events(created_ts DESC);
+
+                CREATE TABLE IF NOT EXISTS decisions (
+                    id TEXT PRIMARY KEY,
+                    project_slug TEXT DEFAULT '',
+                    project_label TEXT DEFAULT '',
+                    question TEXT NOT NULL,
+                    options_json TEXT NOT NULL,
+                    evidence TEXT DEFAULT '',
+                    impact TEXT DEFAULT '',
+                    blocking INTEGER DEFAULT 0,
+                    status TEXT DEFAULT 'open',
+                    resolution TEXT DEFAULT '',
+                    created_at TEXT NOT NULL,
+                    closed_at TEXT DEFAULT ''
+                );
+
+                CREATE TABLE IF NOT EXISTS ideas (
+                    slug TEXT PRIMARY KEY,
+                    title TEXT NOT NULL,
+                    type TEXT DEFAULT '待整理',
+                    stage TEXT DEFAULT '想法',
+                    project_slug TEXT DEFAULT '',
+                    summary TEXT DEFAULT '',
+                    body TEXT DEFAULT '',
+                    shelved INTEGER DEFAULT 0,
+                    source TEXT DEFAULT 'mcp',
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS idea_notes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    idea_slug TEXT NOT NULL REFERENCES ideas(slug) ON DELETE CASCADE,
+                    date TEXT NOT NULL,
+                    text TEXT NOT NULL,
+                    source TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS actions (
+                    id TEXT PRIMARY KEY,
+                    project_slug TEXT DEFAULT '',
+                    project_label TEXT DEFAULT '',
+                    title TEXT NOT NULL,
+                    why TEXT DEFAULT '',
+                    source TEXT DEFAULT '',
+                    status TEXT DEFAULT 'open',
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS plugin_data (
+                    plugin_id TEXT PRIMARY KEY,
+                    payload_json TEXT NOT NULL,
+                    status TEXT DEFAULT 'ok',
+                    error TEXT DEFAULT '',
+                    updated_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS site_kv (
+                    key TEXT PRIMARY KEY,
+                    value_json TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                """
+            )
+
+    def _publish(self, event_type: str, payload: Dict[str, Any]) -> None:
+        if self.event_bus is not None:
+            self.event_bus.publish(event_type, payload)
+
+    def resolve_project_slug(self, conn: sqlite3.Connection, ref: str) -> str:
+        raw = (ref or "").strip()
+        if not raw:
+            return ""
+        rows = conn.execute("SELECT slug, name, parent FROM projects").fetchall()
+        slugs = {r["slug"]: r for r in rows}
+
+        # 1. Explicit alias configured in SiteConfig
+        alias_target = self.config.project_aliases.get(raw)
+        if alias_target and alias_target in slugs:
+            return alias_target
+
+        # 2. Exact slug
+        if raw in slugs:
+            return raw
+
+        # 3. Case-insensitive slug
+        lower = raw.lower()
+        for s in slugs:
+            if s.lower() == lower:
+                return s
+
+        # 4. Exact name
+        for r in rows:
+            if (r["name"] or "").strip() == raw:
+                return r["slug"]
+
+        # 5. Prefix before " · "
+        ref_head = raw.split(" · ")[0].strip().lower()
+        for r in rows:
+            name_head = (r["name"] or "").split(" · ")[0].strip().lower()
+            if name_head and (name_head == lower or name_head == ref_head):
+                return r["slug"]
+
+        # 6. Substring match preferring top-level projects
+        top_first = sorted(rows, key=lambda r: (1 if r["parent"] else 0, -len(r["slug"])))
+        for r in top_first:
+            s_low = r["slug"].lower()
+            n_low = (r["name"] or "").lower()
+            if lower in n_low or (len(s_low) >= 3 and s_low in lower):
+                return r["slug"]
+
+        return ""
+
+    def health_check(self) -> bool:
+        with self._connect() as conn:
+            row = conn.execute("SELECT 1").fetchone()
+            return bool(row and row[0] == 1)
+
+    # ── Core Agent Loop Operations ────────────────────────────────────────────
+
+    def get_status(self, now_ts: Optional[float] = None) -> Dict[str, Any]:
+        ts = now_ts if now_ts is not None else now_ts_val()
+        with self._connect() as conn:
+            proj_rows = conn.execute(
+                "SELECT * FROM projects ORDER BY is_main DESC, CASE WHEN deadline = '' THEN 1 ELSE 0 END, deadline ASC, slug ASC"
+            ).fetchall()
+
+            claim_rows = conn.execute(
+                """
+                SELECT c.*, p.name AS project_name, p.next AS project_next, p.status AS project_status
+                FROM claims c
+                JOIN projects p ON p.slug = c.slug
+                WHERE c.expires_at > ?
+                ORDER BY c.claimed_at DESC
+                """,
+                (ts,),
+            ).fetchall()
+
+            open_decs = conn.execute(
+                "SELECT * FROM decisions WHERE status = 'open' ORDER BY blocking DESC, created_at DESC"
+            ).fetchall()
+
+            recent_rows = conn.execute(
+                "SELECT * FROM events ORDER BY created_ts DESC, id DESC LIMIT 15"
+            ).fetchall()
+
+        active_claim_slugs = {r["slug"] for r in claim_rows}
+        blocking_slugs = {r["project_slug"] for r in open_decs if r["blocking"] and r["project_slug"]}
+
+        focus = None
+        available: List[Dict[str, Any]] = []
+        for p in proj_rows:
+            if p["is_main"] and focus is None:
+                focus = {
+                    "slug": p["slug"],
+                    "name": p["name"],
+                    "status": p["status"],
+                    "deadline": p["deadline"] or None,
+                    "days_left": days_until(p["deadline"]),
+                    "doing": p["doing"],
+                    "next": p["next"],
+                }
+            if (
+                not p["parent"]
+                and p["status"] != "暂停"
+                and bool(p["agent_claimable"])
+                and bool((p["next"] or "").strip())
+                and p["slug"] not in active_claim_slugs
+                and p["slug"] not in blocking_slugs
+            ):
+                available.append(
+                    {
+                        "slug": p["slug"],
+                        "name": p["name"],
+                        "action": _first_action(p["next"]),
+                        "next": p["next"],
+                        "status": p["status"],
+                        "kind": p["kind"],
+                        "visibility": p["visibility"],
+                        "path": p["path"],
+                        "domain": p["domain"],
+                        "is_main": bool(p["is_main"]),
+                        "from": "projects.next",
+                    }
+                )
+
+        claimed: List[Dict[str, Any]] = []
+        for c in claim_rows:
+            c_ts = ts_from_iso(c["claimed_at"])
+            since_min = max(0, int((ts - c_ts) // 60)) if c_ts else 0
+            expires_in_min = max(0, int((float(c["expires_at"]) - ts + 59) // 60))
+            claimed.append(
+                {
+                    "slug": c["slug"],
+                    "name": c["project_name"],
+                    "action": _first_action(c["project_next"]),
+                    "by": c["claimed_by"],
+                    "note": c["note"],
+                    "claimed_at": c["claimed_at"],
+                    "since_min": since_min,
+                    "expires_in_min": expires_in_min,
+                }
+            )
+
+        blocked: List[Dict[str, Any]] = []
+        for d in open_decs:
+            blocked.append(
+                {
+                    "id": d["id"],
+                    "slug": d["project_slug"],
+                    "project": d["project_label"] or d["project_slug"],
+                    "question": d["question"],
+                    "options": json.loads(d["options_json"] or "[]"),
+                    "evidence": d["evidence"],
+                    "impact": d["impact"],
+                    "blocking": bool(d["blocking"]),
+                    "why": "待拍板",
+                }
+            )
+
+        recent: List[Dict[str, Any]] = []
+        for ev in recent_rows:
+            recent.append(
+                {
+                    "id": ev["id"],
+                    "at": hhmm_from_iso(ev["created_at"]),
+                    "date": date_from_iso(ev["created_at"]),
+                    "slug": ev["slug"],
+                    "kind": ev["kind"],
+                    "actor": ev["actor"],
+                    "what": ev["summary"],
+                }
+            )
+
+        return {
+            "generated_at": iso_from_ts(ts),
+            "focus": focus,
+            "available": available,
+            "claimed": claimed,
+            "blocked": blocked,
+            "recent": recent,
+        }
+
+    def claim(
+        self,
+        slug: str,
+        note: str = "",
+        by: str = "agent",
+        ttl_min: Optional[int] = None,
+        now_ts: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        ts = now_ts if now_ts is not None else now_ts_val()
+        ttl = int(ttl_min) if (ttl_min is not None and int(ttl_min) > 0) else self.config.claim_ttl_minutes
+        actor = (by or "").strip() or "agent"
+        clean_note = (note or "").strip()
+        now_iso = iso_from_ts(ts)
+        expires_at = ts + ttl * 60.0
+
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute("DELETE FROM claims WHERE expires_at <= ?", (ts,))
+                proj = conn.execute("SELECT * FROM projects WHERE slug = ?", (slug,)).fetchone()
+                if not proj:
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "reason": "not_found", "slug": slug, "message": "项目 '%s' 不存在" % slug}
+                if proj["parent"]:
+                    conn.execute("ROLLBACK")
+                    return {
+                        "ok": False,
+                        "reason": "subproject",
+                        "slug": slug,
+                        "parent": proj["parent"],
+                        "message": "子项目不能单独认领，请认领父项目 '%s'" % proj["parent"],
+                    }
+                if proj["status"] == "暂停":
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "reason": "paused", "slug": slug, "message": "项目 '%s' 处于暂停状态" % slug}
+                if not proj["agent_claimable"]:
+                    conn.execute("ROLLBACK")
+                    return {
+                        "ok": False,
+                        "reason": "not_claimable",
+                        "slug": slug,
+                        "message": "项目 '%s' 标记为不可由 Agent 认领" % slug,
+                    }
+
+                blk = conn.execute(
+                    "SELECT id, question FROM decisions WHERE project_slug = ? AND status = 'open' AND blocking = 1 LIMIT 1",
+                    (slug,),
+                ).fetchone()
+                if blk:
+                    conn.execute("ROLLBACK")
+                    return {
+                        "ok": False,
+                        "reason": "blocked",
+                        "slug": slug,
+                        "decision_id": blk["id"],
+                        "question": blk["question"],
+                        "message": "项目 '%s' 被待拍板阻塞：%s" % (slug, blk["question"]),
+                    }
+
+                existing = conn.execute("SELECT * FROM claims WHERE slug = ?", (slug,)).fetchone()
+                if existing:
+                    if existing["claimed_by"] == actor:
+                        new_note = clean_note or existing["note"]
+                        conn.execute(
+                            "UPDATE claims SET note = ?, expires_at = ?, updated_at = ? WHERE slug = ?",
+                            (new_note, expires_at, now_iso, slug),
+                        )
+                        conn.execute("COMMIT")
+                        res = {
+                            "ok": True,
+                            "renewed": True,
+                            "slug": slug,
+                            "by": actor,
+                            "note": new_note,
+                            "claimed_at": existing["claimed_at"],
+                            "expires_in_min": ttl,
+                        }
+                        self._publish("claim", res)
+                        return res
+
+                    c_ts = ts_from_iso(existing["claimed_at"])
+                    since_min = max(0, int((ts - c_ts) // 60)) if c_ts else 0
+                    exp_in = max(0, int((float(existing["expires_at"]) - ts + 59) // 60))
+                    conn.execute("ROLLBACK")
+                    return {
+                        "ok": False,
+                        "reason": "already_claimed",
+                        "slug": slug,
+                        "claimed_by": existing["claimed_by"],
+                        "note": existing["note"],
+                        "since_min": since_min,
+                        "expires_in_min": exp_in,
+                        "message": "项目 '%s' 已被 %s 认领（已持续 %d 分钟）" % (slug, existing["claimed_by"], since_min),
+                    }
+
+                conn.execute(
+                    "INSERT INTO claims (slug, claimed_by, note, claimed_at, expires_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+                    (slug, actor, clean_note, now_iso, expires_at, now_iso),
+                )
+                ev_summary = clean_note or ("认领：" + _first_action(proj["next"]))
+                conn.execute(
+                    "INSERT INTO events (slug, kind, actor, summary, detail, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (slug, "claim", actor, ev_summary, proj["next"], now_iso, ts),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+
+        res = {
+            "ok": True,
+            "renewed": False,
+            "slug": slug,
+            "by": actor,
+            "note": clean_note,
+            "claimed_at": now_iso,
+            "expires_in_min": ttl,
+        }
+        self._publish("claim", res)
+        return res
+
+    def release(
+        self,
+        slug: str,
+        by: str = "",
+        force: bool = False,
+        now_ts: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        ts = now_ts if now_ts is not None else now_ts_val()
+        now_iso = iso_from_ts(ts)
+        actor = (by or "").strip()
+
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute("DELETE FROM claims WHERE expires_at <= ?", (ts,))
+                existing = conn.execute("SELECT * FROM claims WHERE slug = ?", (slug,)).fetchone()
+                if not existing:
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "reason": "not_claimed", "slug": slug, "message": "项目 '%s' 当前未被认领" % slug}
+                if not force and actor and existing["claimed_by"] != actor:
+                    conn.execute("ROLLBACK")
+                    return {
+                        "ok": False,
+                        "reason": "held_by_other",
+                        "slug": slug,
+                        "claimed_by": existing["claimed_by"],
+                        "message": "项目 '%s' 由 %s 持有，不能由 %s 释放（可传 force=true）"
+                        % (slug, existing["claimed_by"], actor),
+                    }
+
+                conn.execute("DELETE FROM claims WHERE slug = ?", (slug,))
+                ev_actor = actor or existing["claimed_by"]
+                ev_summary = "管理员释放锁定" if force else "归还任务"
+                conn.execute(
+                    "INSERT INTO events (slug, kind, actor, summary, detail, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (slug, "release", ev_actor, ev_summary, existing["note"], now_iso, ts),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+
+        res = {"ok": True, "slug": slug, "released_from": existing["claimed_by"]}
+        self._publish("release", res)
+        return res
+
+    def record_progress(
+        self,
+        slug: str,
+        text: str,
+        next_step: Optional[str] = None,
+        by: str = "agent",
+        release: bool = False,
+        now_ts: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        validate_progress_text(text, self.config, next_step)
+        ts = now_ts if now_ts is not None else now_ts_val()
+        now_iso = iso_from_ts(ts)
+        actor = (by or "").strip() or "agent"
+        clean_text = text.strip()
+        clean_next = next_step.strip() if (next_step is not None and next_step.strip()) else None
+
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                proj = conn.execute("SELECT * FROM projects WHERE slug = ?", (slug,)).fetchone()
+                if not proj:
+                    conn.execute("ROLLBACK")
+                    return {"ok": False, "reason": "not_found", "slug": slug, "message": "项目 '%s' 不存在" % slug}
+
+                if clean_next is not None:
+                    conn.execute(
+                        "UPDATE projects SET doing = ?, next = ?, updated_at = ? WHERE slug = ?",
+                        (clean_text, clean_next, now_iso, slug),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE projects SET doing = ?, updated_at = ? WHERE slug = ?",
+                        (clean_text, now_iso, slug),
+                    )
+
+                conn.execute(
+                    "INSERT INTO events (slug, kind, actor, summary, detail, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (slug, "progress", actor, clean_text, clean_next or "", now_iso, ts),
+                )
+
+                released = False
+                if release:
+                    conn.execute("DELETE FROM claims WHERE expires_at <= ?", (ts,))
+                    existing = conn.execute("SELECT * FROM claims WHERE slug = ?", (slug,)).fetchone()
+                    if existing and (not actor or existing["claimed_by"] == actor or actor == "web"):
+                        conn.execute("DELETE FROM claims WHERE slug = ?", (slug,))
+                        conn.execute(
+                            "INSERT INTO events (slug, kind, actor, summary, detail, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                            (slug, "release", actor, "完成并归还", clean_text, now_iso, ts),
+                        )
+                        released = True
+
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+
+        res = {
+            "ok": True,
+            "slug": slug,
+            "doing": clean_text,
+            "next": clean_next if clean_next is not None else proj["next"],
+            "released": released,
+        }
+        self._publish("progress", res)
+        return res
+
+    def get_timeline(self, slug: str = "", days: int = 7, now_ts: Optional[float] = None) -> Dict[str, Any]:
+        ts = now_ts if now_ts is not None else now_ts_val()
+        days_int = max(1, min(365, int(days or 7)))
+        cutoff_ts = ts - days_int * 86400.0
+        cutoff_date = datetime.fromtimestamp(cutoff_ts).astimezone().strftime("%Y-%m-%d")
+        target_slug = (slug or "").strip()
+
+        with self._connect() as conn:
+            proj_rows = conn.execute("SELECT slug, name, visibility FROM projects").fetchall()
+            proj_map = {r["slug"]: dict(r) for r in proj_rows}
+
+            if target_slug:
+                ev_rows = conn.execute(
+                    "SELECT * FROM events WHERE slug = ? AND created_ts >= ? ORDER BY created_ts DESC, id DESC",
+                    (target_slug, cutoff_ts),
+                ).fetchall()
+            else:
+                ev_rows = conn.execute(
+                    "SELECT * FROM events WHERE created_ts >= ? ORDER BY created_ts DESC, id DESC",
+                    (cutoff_ts,),
+                ).fetchall()
+
+            git_row = conn.execute("SELECT payload_json FROM plugin_data WHERE plugin_id = 'git-tracker'").fetchone()
+            if not git_row:
+                git_row = conn.execute("SELECT payload_json FROM plugin_data WHERE plugin_id = 'legacy-evidence'").fetchone()
+
+        items: List[Dict[str, Any]] = []
+        for ev in ev_rows:
+            pinfo = proj_map.get(ev["slug"]) or {}
+            items.append(
+                {
+                    "source": "event",
+                    "slug": ev["slug"],
+                    "project_name": pinfo.get("name") or ev["slug"],
+                    "kind": ev["kind"],
+                    "actor": ev["actor"],
+                    "summary": ev["summary"],
+                    "detail": ev["detail"],
+                    "hash": "",
+                    "date": date_from_iso(ev["created_at"]),
+                    "at": hhmm_from_iso(ev["created_at"]),
+                    "created_at": ev["created_at"],
+                    "internal": pinfo.get("visibility") == "internal",
+                    "_sort": float(ev["created_ts"]),
+                }
+            )
+
+        if git_row:
+            try:
+                gdata = json.loads(git_row["payload_json"] or "{}")
+            except Exception:
+                gdata = {}
+            projs = gdata.get("projects") or {}
+            for pslug, pblk in projs.items():
+                if target_slug and pslug != target_slug:
+                    continue
+                if not isinstance(pblk, dict):
+                    continue
+                pinfo = proj_map.get(pslug) or {}
+                internal = (pblk.get("visibility") == "internal") or (pinfo.get("visibility") == "internal")
+                for c in pblk.get("commits") or []:
+                    d = str(c.get("d") or "")
+                    if not d or d < cutoff_date:
+                        continue
+                    c_ts = c.get("ts")
+                    if c_ts is None:
+                        try:
+                            c_ts = datetime.strptime(d, "%Y-%m-%d").timestamp()
+                        except Exception:
+                            c_ts = 0.0
+                    items.append(
+                        {
+                            "source": "git",
+                            "slug": pslug,
+                            "project_name": pinfo.get("name") or pslug,
+                            "kind": "commit",
+                            "actor": "git",
+                            "summary": "内部项目提交（细节不公开）" if internal else str(c.get("s") or ""),
+                            "detail": "",
+                            "hash": "" if internal else str(c.get("h") or ""),
+                            "date": d,
+                            "at": str(c.get("at") or ""),
+                            "created_at": d,
+                            "internal": internal,
+                            "_sort": float(c_ts),
+                        }
+                    )
+
+        items.sort(key=lambda x: (x["date"], x["_sort"], x["at"]), reverse=True)
+        for it in items:
+            it.pop("_sort", None)
+
+        return {
+            "slug": target_slug,
+            "days": days_int,
+            "count": len(items),
+            "items": items,
+        }
+
+    def upsert_idea(
+        self,
+        title: str,
+        type: str = "待整理",
+        stage: str = "想法",
+        body: str = "",
+        project: str = "",
+        summary: str = "",
+        by: str = "agent",
+        now_ts: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        clean_title = (title or "").strip()
+        clean_type = (type or "").strip() or "待整理"
+        clean_stage = (stage or "").strip() or "想法"
+        clean_body = (body or "").strip()
+        clean_summary = (summary or "").strip()
+        if not clean_summary and clean_body:
+            plain = re.sub(r"[#>*`\-\[\]\(\)!|]", " ", clean_body)
+            plain = re.sub(r"\s+", " ", plain).strip()
+            clean_summary = plain[:140]
+        validate_idea_input(clean_title, clean_stage, clean_body, clean_summary, self.config)
+
+        ts = now_ts if now_ts is not None else now_ts_val()
+        now_iso = iso_from_ts(ts)
+        actor = (by or "").strip() or "agent"
+        slug = _slugify(clean_title, "idea")
+
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                proj_slug = self.resolve_project_slug(conn, project) if (project or "").strip() else ""
+                existing = conn.execute("SELECT created_at FROM ideas WHERE slug = ?", (slug,)).fetchone()
+                created_at = existing["created_at"] if existing else now_iso
+                conn.execute(
+                    """
+                    INSERT INTO ideas (slug, title, type, stage, project_slug, summary, body, shelved, source, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'mcp', ?, ?)
+                    ON CONFLICT(slug) DO UPDATE SET
+                        title = excluded.title,
+                        type = excluded.type,
+                        stage = excluded.stage,
+                        project_slug = excluded.project_slug,
+                        summary = CASE WHEN excluded.summary != '' THEN excluded.summary ELSE ideas.summary END,
+                        body = CASE WHEN excluded.body != '' THEN excluded.body ELSE ideas.body END,
+                        updated_at = excluded.updated_at
+                    """,
+                    (slug, clean_title, clean_type, clean_stage, proj_slug, clean_summary, clean_body, created_at, now_iso),
+                )
+                conn.execute(
+                    "INSERT INTO events (slug, kind, actor, summary, detail, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (proj_slug, "idea", actor, "记录想法：%s（%s/%s）" % (clean_title, clean_type, clean_stage), slug, now_iso, ts),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+
+        res = {
+            "ok": True,
+            "slug": slug,
+            "title": clean_title,
+            "type": clean_type,
+            "stage": clean_stage,
+            "project_slug": proj_slug,
+            "updated_at": now_iso,
+        }
+        self._publish("idea", res)
+        return res
+
+    def create_decision(
+        self,
+        question: str,
+        options: List[str],
+        project: str,
+        evidence: str = "",
+        impact: str = "",
+        blocking: bool = False,
+        by: str = "agent",
+        now_ts: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        clean_q = (question or "").strip()
+        clean_opts = [str(o).strip() for o in (options or []) if str(o).strip()]
+        clean_ev = (evidence or "").strip()
+        clean_imp = (impact or "").strip()
+        validate_decision_input(clean_q, clean_opts, clean_ev, clean_imp, self.config)
+
+        ts = now_ts if now_ts is not None else now_ts_val()
+        now_iso = iso_from_ts(ts)
+        actor = (by or "").strip() or "agent"
+
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                proj_slug = self.resolve_project_slug(conn, project)
+                base_id = _ascii_id((proj_slug or "dec") + "-" + clean_q[:24], "dec")
+                did = base_id
+                suffix = 2
+                while conn.execute("SELECT 1 FROM decisions WHERE id = ?", (did,)).fetchone():
+                    did = "%s-%d" % (base_id, suffix)
+                    suffix += 1
+
+                conn.execute(
+                    """
+                    INSERT INTO decisions (id, project_slug, project_label, question, options_json, evidence, impact, blocking, status, resolution, created_at, closed_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'open', '', ?, '')
+                    """,
+                    (
+                        did,
+                        proj_slug,
+                        (project or "").strip() or proj_slug,
+                        clean_q,
+                        json.dumps(clean_opts, ensure_ascii=False),
+                        clean_ev,
+                        clean_imp,
+                        1 if blocking else 0,
+                        now_iso,
+                    ),
+                )
+                conn.execute(
+                    "INSERT INTO events (slug, kind, actor, summary, detail, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (proj_slug, "decision", actor, "新增待拍板：%s" % clean_q, did, now_iso, ts),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+
+        res = {
+            "ok": True,
+            "id": did,
+            "project_slug": proj_slug,
+            "question": clean_q,
+            "blocking": bool(blocking),
+        }
+        self._publish("decision", res)
+        return res
+
+    def ingest_plugin(
+        self,
+        plugin_id: str,
+        payload: Dict[str, Any],
+        status: str = "ok",
+        error: str = "",
+        now_ts: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        ts = now_ts if now_ts is not None else now_ts_val()
+        now_iso = iso_from_ts(ts)
+        pid = (plugin_id or "").strip()
+        if not pid:
+            raise ValueError("plugin_id must not be empty")
+
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO plugin_data (plugin_id, payload_json, status, error, updated_at)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(plugin_id) DO UPDATE SET
+                        payload_json = excluded.payload_json,
+                        status = excluded.status,
+                        error = excluded.error,
+                        updated_at = excluded.updated_at
+                    """,
+                    (pid, json.dumps(payload or {}, ensure_ascii=False), status, error, now_iso),
+                )
+
+                # If a plugin pushes idea documents (kind == 'ideas' + items list), merge safely into ideas table
+                if isinstance(payload, dict) and payload.get("kind") == "ideas" and isinstance(payload.get("items"), list):
+                    for it in payload["items"]:
+                        if not isinstance(it, dict) or not it.get("title"):
+                            continue
+                        islug = it.get("slug") or _slugify(it["title"], "idea")
+                        proj_slug = self.resolve_project_slug(conn, it.get("project") or "") if it.get("project") else ""
+                        conn.execute(
+                            """
+                            INSERT INTO ideas (slug, title, type, stage, project_slug, summary, body, shelved, source, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ON CONFLICT(slug) DO UPDATE SET
+                                title = excluded.title,
+                                body = CASE WHEN excluded.body != '' THEN excluded.body ELSE ideas.body END,
+                                summary = CASE WHEN ideas.summary = '' THEN excluded.summary ELSE ideas.summary END,
+                                updated_at = excluded.updated_at
+                            """,
+                            (
+                                islug,
+                                it["title"],
+                                it.get("type") or "待整理",
+                                it.get("stage") or "待整理",
+                                proj_slug,
+                                it.get("summary") or it.get("excerpt") or "",
+                                it.get("body") or "",
+                                1 if it.get("shelved") else 0,
+                                pid,
+                                it.get("date") or now_iso,
+                                it.get("date") or now_iso,
+                            ),
+                        )
+
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+
+        res = {"ok": True, "plugin_id": pid, "status": status, "updated_at": now_iso}
+        self._publish("ingest", res)
+        return res
+
+    # ── Read Helpers for Web UI & Exports ─────────────────────────────────────
+
+    def list_projects(self, include_children: bool = True) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            sql = "SELECT * FROM projects"
+            if not include_children:
+                sql += " WHERE parent = '' OR parent IS NULL"
+            sql += " ORDER BY is_main DESC, CASE WHEN deadline = '' THEN 1 ELSE 0 END, deadline ASC, slug ASC"
+            rows = conn.execute(sql).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["brief_refs"] = json.loads(d.pop("brief_refs_json") or "[]")
+            d["focus"] = json.loads(d.pop("focus_json") or "{}")
+            d["blocks"] = json.loads(d.pop("blocks_json") or "{}")
+            d["issues"] = json.loads(d.pop("issues_json") or "[]")
+            d["resources"] = json.loads(d.pop("resources_json") or "[]")
+            d["progress"] = json.loads(d.pop("progress_json") or "[]")
+            d["extra"] = json.loads(d.pop("extra_json") or "{}")
+            d["days_left"] = days_until(d.get("deadline") or "")
+            out.append(d)
+        return out
+
+    def get_project(self, slug: str) -> Optional[Dict[str, Any]]:
+        for p in self.list_projects(include_children=True):
+            if p["slug"] == slug:
+                return p
+        return None
+
+    def list_decisions(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            if status:
+                rows = conn.execute(
+                    "SELECT * FROM decisions WHERE status = ? ORDER BY blocking DESC, created_at DESC",
+                    (status,),
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM decisions ORDER BY status ASC, blocking DESC, created_at DESC").fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["options"] = json.loads(d.pop("options_json") or "[]")
+            d["blocking"] = bool(d["blocking"])
+            out.append(d)
+        return out
+
+    def list_ideas(self) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM ideas ORDER BY updated_at DESC, slug ASC").fetchall()
+            notes = conn.execute("SELECT * FROM idea_notes ORDER BY date ASC, id ASC").fetchall()
+        notes_map: Dict[str, List[Dict[str, Any]]] = {}
+        for n in notes:
+            notes_map.setdefault(n["idea_slug"], []).append(dict(n))
+        out = []
+        for r in rows:
+            d = dict(r)
+            d["notes"] = notes_map.get(d["slug"], [])
+            out.append(d)
+        return out
+
+    def list_actions(self, project_slug: Optional[str] = None) -> List[Dict[str, Any]]:
+        with self._connect() as conn:
+            if project_slug:
+                rows = conn.execute(
+                    "SELECT * FROM actions WHERE project_slug = ? ORDER BY created_at DESC",
+                    (project_slug,),
+                ).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM actions ORDER BY created_at DESC").fetchall()
+        return [dict(r) for r in rows]
+
+    def list_plugin_data(self) -> Dict[str, Dict[str, Any]]:
+        with self._connect() as conn:
+            rows = conn.execute("SELECT * FROM plugin_data ORDER BY plugin_id ASC").fetchall()
+        out: Dict[str, Dict[str, Any]] = {}
+        for r in rows:
+            try:
+                payload = json.loads(r["payload_json"] or "{}")
+            except Exception:
+                payload = {}
+            out[r["plugin_id"]] = {
+                "plugin_id": r["plugin_id"],
+                "status": r["status"],
+                "error": r["error"],
+                "updated_at": r["updated_at"],
+                "payload": payload,
+            }
+        return out
+
+    def get_plugin_data(self, plugin_id: str) -> Optional[Dict[str, Any]]:
+        return self.list_plugin_data().get(plugin_id)
+
+    def get_kv(self, key: str, default: Any = None) -> Any:
+        with self._connect() as conn:
+            row = conn.execute("SELECT value_json FROM site_kv WHERE key = ?", (key,)).fetchone()
+        if not row:
+            return default
+        try:
+            return json.loads(row["value_json"])
+        except Exception:
+            return default
+
+    def set_kv(self, key: str, value: Any, now_ts: Optional[float] = None) -> None:
+        now_iso = iso_from_ts(now_ts)
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute(
+                    """
+                    INSERT INTO site_kv (key, value_json, updated_at)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+                    """,
+                    (key, json.dumps(value, ensure_ascii=False), now_iso),
+                )
+                conn.execute("COMMIT")
+            except Exception:
+                try:
+                    conn.execute("ROLLBACK")
+                except Exception:
+                    pass
+                raise
+
+    def render_llms_txt(self) -> str:
+        st = self.get_status()
+        projects = self.list_projects(include_children=True)
+        decs = self.list_decisions(status="open")
+        ideas = self.list_ideas()
+        actions = self.list_actions()
+        lines: List[str] = [
+            "# %s · 全量视图（llms.txt）" % self.config.site_title,
+            "",
+            "> 生成时间：%s ｜ 主站：%s" % (st["generated_at"], self.config.base_url),
+            "> 实时协作入口：`/now`（人类工作台）、`/now.json`（只读快照）、`/mcp`（Streamable HTTP MCP）",
+            "",
+            "## 0. 当前协作态势（Now）",
+            "",
+        ]
+        if st.get("focus"):
+            f = st["focus"]
+            lines.append("- **焦点项目**：%s (`%s`)，%s" % (
+                f["name"],
+                f["slug"],
+                ("距截止 %d 天" % f["days_left"]) if f.get("days_left") is not None else f.get("status", ""),
+            ))
+            lines.append("  - 下一步：%s" % f.get("next", ""))
+        lines.append("- **可领取项目（%d）**：" % len(st["available"]))
+        for a in st["available"]:
+            lines.append("  - `%s`：%s（%s）" % (a["slug"], a["action"], a["name"]))
+        lines.append("- **进行中认领（%d）**：" % len(st["claimed"]))
+        for c in st["claimed"]:
+            lines.append("  - `%s` 由 `%s` 认领 %d 分钟（剩余 %d 分钟）：%s" % (
+                c["slug"], c["by"], c["since_min"], c["expires_in_min"], c.get("note") or c["action"]))
+        lines.append("- **最近动态（%d）**：" % len(st["recent"]))
+        for r in st["recent"][:10]:
+            lines.append("  - %s %s `%s` [%s] %s" % (r["date"], r["at"], r["slug"] or "-", r["actor"], r["what"]))
+
+        lines.extend(["", "## 1. 项目清单（%d）" % len(projects), ""])
+        for p in projects:
+            internal = p.get("visibility") == "internal"
+            name_txt = redact_text(p["name"], self.config) if internal else p["name"]
+            what_txt = redact_text(p.get("what") or "", self.config) if internal else (p.get("what") or "")
+            doing_txt = redact_text(p.get("doing") or "", self.config) if internal else (p.get("doing") or "")
+            next_txt = redact_text(p.get("next") or "", self.config) if internal else (p.get("next") or "")
+            lines.append("### %s (`%s`, %s)" % (name_txt, p["slug"], p.get("status") or ""))
+            if what_txt:
+                lines.append("- 定位：%s" % what_txt)
+            if doing_txt:
+                lines.append("- 现状：%s" % doing_txt)
+            if next_txt:
+                lines.append("- 下一步：%s" % next_txt)
+            if p.get("deadline"):
+                lines.append("- 期限：%s" % p["deadline"])
+            if not internal and p.get("path"):
+                lines.append("- 路径：%s" % redact_text(p["path"], self.config))
+            lines.append("")
+
+        lines.extend(["## 2. 待拍板（%d）" % len(decs), ""])
+        for d in decs:
+            q_txt = redact_text(d["question"], self.config)
+            lines.append("- [%s] **%s** (`%s`%s)" % (
+                d["id"], q_txt, d["project_slug"] or d["project_label"],
+                " · 阻塞项目" if d["blocking"] else ""))
+            for opt in d["options"]:
+                lines.append("  - %s" % redact_text(opt, self.config))
+
+        lines.extend(["", "## 3. 想法储备（%d）" % len(ideas), ""])
+        for it in ideas[:80]:
+            lines.append("- **%s**（%s / %s）%s" % (
+                it["title"], it["type"], it["stage"],
+                (" — " + it["summary"]) if it.get("summary") else ""))
+
+        if actions:
+            lines.extend(["", "## 4. 行动项（%d）" % len(actions), ""])
+            for act in actions[:80]:
+                lines.append("- %s（%s）" % (redact_text(act["title"], self.config), act["project_slug"] or act["project_label"]))
+
+        return "\n".join(lines) + "\n"

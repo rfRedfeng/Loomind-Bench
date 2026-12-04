@@ -1,0 +1,19 @@
+{
+  "server_url": "http://127.0.0.1:8130",
+  "plugin_id": "usage-tracker",
+  "token_env": "LOOMIND_WRITE_TOKEN",
+  "command_template": "",
+  "sources": [
+    {
+      "key": "agent-alpha",
+      "name": "Agent Alpha",
+      "json_file": "/path/to/usage/agent-alpha.json"
+    },
+    {
+      "key": "agent-beta",
+      "name": "Agent Beta",
+      "json_file": "/path/to/usage/agent-beta.json"
+    }
+  ],
+  "remote_ssh_hosts": []
+}

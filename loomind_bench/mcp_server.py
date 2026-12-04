@@ -1,0 +1,270 @@
+"""Official MCP server (v2 MCPServer primary, v1 FastMCP fallback) exposing 7 tools and 2 resources."""
+from __future__ import annotations
+
+import importlib.metadata as importlib_metadata
+import inspect
+import json
+import os
+from contextvars import ContextVar
+from typing import Any, Dict, List, Optional, Tuple
+
+import mcp.types as mcp_types
+from mcp.server.transport_security import TransportSecuritySettings
+
+from . import __version__
+from .config import SiteConfig
+from .db import LoomindDB
+from .validator import StyleValidationError
+
+try:
+    from mcp.server import MCPServer as _MCPServerCls
+
+    _USING_V2 = True
+except ImportError:  # pragma: no cover - fallback for mcp 1.x environments
+    from mcp.server.fastmcp import FastMCP as _MCPServerCls  # type: ignore[assignment]
+
+    _USING_V2 = False
+
+auth_role_var: ContextVar[str] = ContextVar("loomind_role", default="write")
+auth_actor_var: ContextVar[str] = ContextVar("loomind_actor", default="")
+
+
+def _require_write() -> None:
+    if auth_role_var.get() != "write":
+        raise PermissionError("Write token required for mutating Loomind tools.")
+
+
+def _resolve_actor(by: str = "") -> str:
+    return (by or "").strip() or auth_actor_var.get() or os.environ.get("LOOMIND_ACTOR") or "agent"
+
+
+def _build_security_settings(config: SiteConfig) -> TransportSecuritySettings:
+    return TransportSecuritySettings(
+        enable_dns_rebinding_protection=bool(config.allowed_hosts),
+        allowed_hosts=list(config.allowed_hosts),
+    )
+
+
+def get_mcp_runtime_info() -> Dict[str, Any]:
+    """Return active MCP SDK version, server class, and supported protocol versions."""
+    try:
+        sdk_version = importlib_metadata.version("mcp")
+    except Exception:
+        sdk_version = "unknown"
+
+    major_str = sdk_version.split(".")[0] if sdk_version else ""
+    sdk_major = int(major_str) if major_str.isdigit() else (2 if _USING_V2 else 1)
+    latest_proto = str(getattr(mcp_types, "LATEST_PROTOCOL_VERSION", "2025-11-25"))
+
+    supported: List[str] = []
+    try:
+        from mcp.shared.version import SUPPORTED_PROTOCOL_VERSIONS  # type: ignore
+
+        supported = [str(v) for v in SUPPORTED_PROTOCOL_VERSIONS]
+    except ImportError:
+        try:
+            from mcp.server.streamable_http_manager import HANDSHAKE_PROTOCOL_VERSIONS
+
+            supported.extend(str(v) for v in HANDSHAKE_PROTOCOL_VERSIONS)
+        except Exception:
+            pass
+        try:
+            from mcp.server.lowlevel.server import MODERN_PROTOCOL_VERSIONS
+
+            for v in MODERN_PROTOCOL_VERSIONS:
+                sv = str(v)
+                if sv not in supported:
+                    supported.append(sv)
+        except Exception:
+            pass
+
+    if latest_proto and latest_proto not in supported:
+        supported.append(latest_proto)
+
+    return {
+        "sdk_version": sdk_version,
+        "sdk_major": sdk_major,
+        "server_class": _MCPServerCls.__name__,
+        "latest_protocol_version": latest_proto,
+        "supported_protocol_versions": supported,
+    }
+
+
+def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
+    """Build an MCPServer (v2) or FastMCP (v1 fallback) bound to LoomindDB and SiteConfig."""
+    instructions = (
+        "Loomind collaborative workspace MCP server. "
+        "Call loomind_status before picking up work, loomind_claim to lock a project "
+        "(30-minute lease by default), loomind_progress to record validated status updates, "
+        "and loomind_release when finished."
+    )
+    security = _build_security_settings(config)
+
+    sig_params = inspect.signature(_MCPServerCls.__init__).parameters
+    init_kwargs: Dict[str, Any] = {"name": "loomind", "instructions": instructions}
+    if "version" in sig_params:
+        init_kwargs["version"] = __version__
+    if "streamable_http_path" in sig_params:
+        init_kwargs["streamable_http_path"] = "/mcp"
+    if "stateless_http" in sig_params:
+        init_kwargs["stateless_http"] = True
+    if "json_response" in sig_params:
+        init_kwargs["json_response"] = True
+    if "transport_security" in sig_params:
+        init_kwargs["transport_security"] = security
+
+    mcp = _MCPServerCls(**init_kwargs)
+
+    @mcp.tool()
+    def loomind_status() -> Dict[str, Any]:
+        """Get current workspace focus, available projects, active claims, blocked decisions, and recent events."""
+        return db.get_status()
+
+    @mcp.tool()
+    def loomind_claim(
+        slug: str,
+        note: str = "",
+        by: str = "",
+        ttl_min: int = 30,
+    ) -> Dict[str, Any]:
+        """Claim a project slug atomically so concurrent agents do not collide."""
+        _require_write()
+        return db.claim(slug=slug, note=note, by=_resolve_actor(by), ttl_min=ttl_min)
+
+    @mcp.tool()
+    def loomind_release(
+        slug: str,
+        by: str = "",
+        force: bool = False,
+    ) -> Dict[str, Any]:
+        """Release an active project claim."""
+        _require_write()
+        return db.release(slug=slug, by=_resolve_actor(by), force=force)
+
+    @mcp.tool()
+    def loomind_progress(
+        slug: str,
+        text: str,
+        next: Optional[str] = None,
+        by: str = "",
+        release: bool = False,
+    ) -> Dict[str, Any]:
+        """Record validated project progress (updates projects.doing and appends an event)."""
+        _require_write()
+        try:
+            return db.record_progress(
+                slug=slug,
+                text=text,
+                next_step=next,
+                by=_resolve_actor(by),
+                release=release,
+            )
+        except StyleValidationError as exc:
+            return {
+                "ok": False,
+                "reason": "validation_failed",
+                "errors": exc.errors,
+            }
+
+    @mcp.tool()
+    def loomind_timeline(slug: str = "", days: int = 7) -> Dict[str, Any]:
+        """Retrieve merged workspace events and git commits over the past N days."""
+        return db.get_timeline(slug=slug, days=days)
+
+    @mcp.tool()
+    def loomind_idea(
+        title: str,
+        type: str = "待整理",
+        stage: str = "想法",
+        body: str = "",
+        project: str = "",
+        summary: str = "",
+        by: str = "",
+    ) -> Dict[str, Any]:
+        """Create or update an idea with classification, stage, summary, and full body in one step."""
+        _require_write()
+        try:
+            return db.upsert_idea(
+                title=title,
+                type=type,
+                stage=stage,
+                body=body,
+                project=project,
+                summary=summary,
+                by=_resolve_actor(by),
+            )
+        except StyleValidationError as exc:
+            return {
+                "ok": False,
+                "reason": "validation_failed",
+                "errors": exc.errors,
+            }
+
+    @mcp.tool()
+    def loomind_decision(
+        question: str,
+        options: List[str],
+        project: str,
+        evidence: str = "",
+        impact: str = "",
+        blocking: bool = False,
+        by: str = "",
+    ) -> Dict[str, Any]:
+        """Register an open decision with explicit options, evidence, and optional project blocking."""
+        _require_write()
+        try:
+            return db.create_decision(
+                question=question,
+                options=options,
+                project=project,
+                evidence=evidence,
+                impact=impact,
+                blocking=blocking,
+                by=_resolve_actor(by),
+            )
+        except StyleValidationError as exc:
+            return {
+                "ok": False,
+                "reason": "validation_failed",
+                "errors": exc.errors,
+            }
+
+    @mcp.resource("loomind://now")
+    def resource_now() -> str:
+        """Live JSON snapshot of current focus, available, claimed, blocked, and recent events."""
+        return json.dumps(db.get_status(), ensure_ascii=False, indent=2)
+
+    @mcp.resource("loomind://llms.txt")
+    def resource_llms() -> str:
+        """Full plain-text export of workspace knowledge and live state."""
+        return db.render_llms_txt()
+
+    return mcp
+
+
+def build_mcp_http_app(mcp_server: Any, config: SiteConfig) -> Tuple[Any, Any]:
+    """Create the public Streamable HTTP Starlette sub-app and return (asgi_app, session_manager)."""
+    security = _build_security_settings(config)
+    sig_params = inspect.signature(mcp_server.streamable_http_app).parameters
+    http_kwargs: Dict[str, Any] = {}
+    if "streamable_http_path" in sig_params:
+        http_kwargs["streamable_http_path"] = "/mcp"
+    if "json_response" in sig_params:
+        http_kwargs["json_response"] = True
+    if "stateless_http" in sig_params:
+        http_kwargs["stateless_http"] = True
+    if "transport_security" in sig_params:
+        http_kwargs["transport_security"] = security
+    if "host" in sig_params:
+        http_kwargs["host"] = config.host
+
+    sub_app = mcp_server.streamable_http_app(**http_kwargs)
+    return sub_app, mcp_server.session_manager
+
+
+def run_stdio(db: LoomindDB, config: SiteConfig) -> None:
+    """Run the Loomind MCP server over stdio."""
+    auth_role_var.set("write")
+    auth_actor_var.set(os.environ.get("LOOMIND_ACTOR", "mcp-stdio"))
+    mcp = create_mcp_server(db, config)
+    mcp.run(transport="stdio")

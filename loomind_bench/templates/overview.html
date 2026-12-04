@@ -1,0 +1,118 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="ov-head">
+  <div class="ov-head-main">
+    <h1>总览</h1>
+    <p class="lede">{{ brief }}</p>
+  </div>
+  <div class="stat-strip">
+    {% for href, label, val in stats %}
+    <a class="stat-seg" href="{{ href }}"><span class="ss-k">{{ label }}</span><b class="ss-v">{{ val }}</b></a>
+    {% endfor %}
+  </div>
+</section>
+
+<div class="dash">
+  <section class="ov-sec">
+    <div class="sechead"><h2>当前重点</h2><span class="sec-sub">唯一主攻 · 优先交付</span></div>
+    {% if main_proj %}
+    <a class="card hero-focus" href="/projects/{{ main_proj.slug }}">
+      <div class="hf-main">
+        <div class="hf-badges">
+          <span class="badge-focus">唯一主攻</span>
+          <span class="st hot">{{ main_proj.status }}</span>
+          <span class="meta-chip">{{ main_proj.domain or main_proj.kind }}</span>
+          {% if claims_map.get(main_proj.slug) %}
+          <span class="claim-pill">认领中 · {{ claims_map[main_proj.slug].by }}</span>
+          {% endif %}
+        </div>
+        <h3 class="hf-title">{{ main_proj.name }}</h3>
+        <p class="hf-what">{{ main_proj.what or main_proj.doing }}</p>
+        <dl class="hf-kv">
+          <div class="hf-row"><dt>现状</dt><dd>{{ main_proj.doing }}</dd></div>
+          <div class="hf-row"><dt>下一步</dt><dd class="accent">{{ main_proj.next }}</dd></div>
+        </dl>
+      </div>
+      <div class="hf-side">
+        {% if main_proj.days_left is not none %}
+        <div class="hf-timer"><span class="hf-due-lbl">距离截止</span><b class="hf-days">{{ main_proj.days_left }}<small>天</small></b><span class="hf-date">{{ main_proj.deadline }} 截止</span></div>
+        {% else %}
+        <div class="hf-timer"><span class="hf-due-lbl">当前阶段</span><b class="hf-days hf-days--txt">{{ main_proj.status }}</b><span class="hf-date">无硬期限</span></div>
+        {% endif %}
+        <span class="hero-cta">进入工作空间 →</span>
+      </div>
+    </a>
+    {% else %}
+    <p class="empty">当前未指定主攻项目</p>
+    {% endif %}
+  </section>
+
+  <section class="ov-sec">
+    <div class="sechead"><h2>正在推进 <span class="h2n">{{ active_projects | length }}</span></h2><a class="link" href="/projects">查看全部项目 →</a></div>
+    <div class="proj-grid">
+      {% for p in active_projects[:6] %}
+      <a class="card proj-card" href="/projects/{{ p.slug }}">
+        <div class="card-head">
+          <h3>{{ p.name }}</h3>
+          <span class="st {{ 'warn' if p.status == '限期' else 'doing' }}">{{ p.status }}</span>
+        </div>
+        <div class="pc-meta">
+          {{ p.domain or p.kind }}
+          {% if p.days_left is not none %} · {{ p.deadline[5:] }} 截止 · {{ p.days_left }} 天{% endif %}
+          {% if p.visibility == 'internal' %} · <span class="badge-int">内部</span>{% endif %}
+          {% if p.child_count %} · <span class="badge-sub">含 {{ p.child_count }} 个子项目</span>{% endif %}
+          {% if claims_map.get(p.slug) %} · <span class="claim-pill">{{ claims_map[p.slug].by }}</span>{% endif %}
+        </div>
+        <p class="card-body">{{ p.short_body }}</p>
+        <div class="card-foot"><span class="nx">下一步 · {{ p.short_next }}</span><span class="card-go">工作空间 →</span></div>
+      </a>
+      {% else %}
+      <div class="empty">暂无推进中项目</div>
+      {% endfor %}
+    </div>
+  </section>
+
+  <div class="ov-split">
+    <section class="ov-sec" id="ov-decs">
+      <div class="sechead"><h2>待确认 <span class="h2n">{{ open_decisions | length }}</span></h2><a class="link" href="/now">去工作台处理 →</a></div>
+      <div class="panel feed-panel">
+        <ul class="qlist">
+          {% for d in open_decisions[:4] %}
+          <li><span class="q">{{ d.question }}</span><span class="qp-pill">{{ d.project_slug or d.project_label or '—' }}</span></li>
+          {% else %}
+          <li class="empty">无待确认事项</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </section>
+
+    <section class="ov-sec">
+      <div class="sechead"><h2>最近进展</h2><a class="link" href="/activity">全部动态 →</a></div>
+      <div class="panel feed-panel">
+        <ul class="plist">
+          {% for a in recent_feed[:6] %}
+          <li><span class="pd">{{ a.day }}</span><span class="pp">{{ a.project }}</span><span class="pt">{{ a.text }}</span></li>
+          {% else %}
+          <li class="empty">暂无动态</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </section>
+  </div>
+
+  <section class="ov-sec">
+    <div class="sechead"><h2>最近想法</h2><a class="link" href="/ideas">全部 {{ ideas | length }} 篇想法 →</a></div>
+    <div class="ideas-strip">
+      {% for it in ideas[:4] %}
+      <a class="card idea-card" href="/ideas#{{ it.slug }}">
+        <div class="ic-top"><span class="meta-chip">{{ it.type }}</span><span class="ic-st">{{ it.stage }}</span></div>
+        <h3 class="ic-title">{{ it.title }}</h3>
+        <span class="ic-date">更新 {{ it.updated_at[:10] }}</span>
+      </a>
+      {% else %}
+      <div class="empty">暂无想法</div>
+      {% endfor %}
+    </div>
+  </section>
+</div>
+{% endblock %}

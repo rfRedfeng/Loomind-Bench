@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-head">
+  <h1>用量</h1>
+  <p class="lede">各 AI 工具与模型的 Token 消耗及成本统计（由独立插件 <code>{{ config.usage_plugin_id }}</code> 上报）。</p>
+  {% if usage_vm.has_data %}
+  <div class="detail-meta">生成 {{ usage_vm.generated or '—' }} · 状态 {{ usage_vm.pc_status }}</div>
+  {% endif %}
+</section>
+
+{% if not usage_vm.has_data %}
+<div class="card">
+  <p class="empty">尚未收到用量插件数据。可通过 <code>plugins/usage-tracker/collector.py</code> 向 <code>/api/v1/ingest/{{ config.usage_plugin_id }}</code> 推送。</p>
+</div>
+{% else %}
+<div class="kpi-grid kpi-grid--5">
+  {% for t in usage_vm.tiles %}
+  <div class="kpi-card">
+    <div class="kpi-k">{{ t.label }}</div>
+    <div class="kpi-v">{{ t.value }}{% if t.delta %}<span class="delta {{ t.delta_cls }}">{{ t.delta }}</span>{% endif %}</div>
+    <div class="kpi-n">{{ t.note }}</div>
+  </div>
+  {% endfor %}
+</div>
+
+<div class="panel usage-pace">
+  <div class="pace-head"><span>今天已用 <b>{{ usage_vm.today_human }}</b> tokens</span><span>近 7 天日均 {{ usage_vm.avg7_human }}</span></div>
+  <div class="mbar mbar--lg"><div class="mbar-fill" data-tone="{{ usage_vm.bar_tone }}" style="width:{{ usage_vm.pct_today }}%"></div></div>
+  <div class="pace-foot">相当于日均的 {{ usage_vm.pct_today }}%</div>
+</div>
+
+<div class="panel viz-card">
+  <div class="viz-head"><strong>每日用量 · 近 26 周</strong><span class="note-m">点格子看当天明细</span></div>
+  <div class="heat-wrap">
+    <div id="heat" class="heat">
+      {% for c in usage_vm.heat_cells %}<i data-lv="{{ c.lv }}" data-day="{{ c.day }}" data-detail="{{ c.detail }}" title="{{ c.detail }}"></i>{% endfor %}
+    </div>
+  </div>
+  <div id="day-detail" class="heat-detail">&nbsp;</div>
+</div>
+
+<div class="panel viz-card">
+  <div class="viz-head"><strong>最近 14 天 · 按工具叠加</strong></div>
+  <div class="bar-chart-wrap">
+    <div class="bar-cols">
+      {% for col in usage_vm.bar_cols %}
+      <div class="bar-col">{% for seg in col.segs %}<i title="{{ seg.title }}" style="height:{{ seg.height }}%;background:{{ seg.color }}"></i>{% endfor %}</div>
+      {% endfor %}
+    </div>
+    <div class="bar-axis">{% for col in usage_vm.bar_cols %}<span>{{ col.label }}</span>{% endfor %}</div>
+    <div class="bar-totals">{% for col in usage_vm.bar_cols %}<span>{{ col.total }}</span>{% endfor %}</div>
+  </div>
+  <div class="bar-keys">{% for ls in usage_vm.legend_sources %}<span class="bar-key"><i style="background:{{ ls.color }}"></i>{{ ls.name }}</span>{% endfor %}</div>
+</div>
+
+<details class="acc" open>
+  <summary>各工具今日 / 近 7 天</summary>
+  <div class="acc-body">
+    <div class="table-wrap">
+      <table class="dt">
+        <thead><tr><th>工具</th><th class="num">今日</th><th class="num">近 7 天</th><th class="num">输入</th><th class="num">输出</th><th class="num">缓存读</th><th class="num">成本</th><th>占比</th></tr></thead>
+        <tbody>
+          {% for r in usage_vm.agent_rows %}
+          <tr>
+            <td class="nowrap"><i class="dot-sq" style="background:{{ r.color }}"></i>{{ r.name }}</td>
+            <td class="num">{{ r.today }}</td>
+            <td class="num">{{ r.w7 }}</td>
+            <td class="num dim">{{ r.input }}</td>
+            <td class="num dim">{{ r.output }}</td>
+            <td class="num dim">{{ r.cache }} <span class="pct-sub">{{ r.cache_pct }}%</span></td>
+            <td class="num">{{ r.cost }}</td>
+            <td class="bar-cell"><div class="mbar mbar--sm"><div class="mbar-fill" style="width:{{ r.share_pct }}%;background:{{ r.color }}"></div></div></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</details>
+
+{% if usage_vm.model_rows %}
+<details class="acc" open>
+  <summary>模型消耗明细</summary>
+  <div class="acc-body">
+    <div class="table-wrap">
+      <table class="dt">
+        <thead><tr><th>工具</th><th>模型</th><th class="num">Token</th><th class="num">成本</th></tr></thead>
+        <tbody>
+          {% for m in usage_vm.model_rows %}
+          <tr>
+            <td class="nowrap">{% if m.color %}<i class="dot-sq" style="background:{{ m.color }}"></i>{% endif %}{{ m.agent }}</td>
+            <td>{{ m.model }}{% if m.unpriced %} <span class="tag st-unknown">未定价</span>{% endif %}</td>
+            <td class="num">{{ m.tokens }}</td>
+            <td class="num">{{ m.cost }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</details>
+{% endif %}
+{% endif %}
+{% endblock %}

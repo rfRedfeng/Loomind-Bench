@@ -1,0 +1,33 @@
+{
+  "site_title": "Loomind Demo",
+  "site_subtitle": "Open-Source Agent & Human Workspace",
+  "owner": "Demo User",
+  "base_url": "http://127.0.0.1:8130",
+  "host": "127.0.0.1",
+  "port": 8130,
+  "db_path": "demo.db",
+  "claim_ttl_minutes": 30,
+  "modules": {
+    "now": true,
+    "overview": true,
+    "projects": true,
+    "ideas": true,
+    "calendar": true,
+    "activity": true,
+    "usage": false,
+    "connections": true,
+    "settings": true
+  },
+  "auth": {
+    "enabled": false,
+    "read_token": "",
+    "write_token": "",
+    "cookie_name": "loomind_k"
+  },
+  "allowed_hosts": [],
+  "project_aliases": {
+    "Atlas": "atlas-core",
+    "Docs": "docs-portal"
+  },
+  "redact_rules": []
+}

@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="page-head">
+  <h1>日程</h1>
+  <p class="lede">已确认的刚性时间节点：交付期限与固定日程。</p>
+</section>
+<div class="legend"><span class="ev deadline">交付期限</span><span class="ev plan">个人安排</span></div>
+<div class="calendars">
+  {% for m in cal.months %}
+  <div class="card mc">
+    <div class="card-head"><h3>{{ m.year }} 年 {{ m.month }} 月</h3></div>
+    <div class="wk">{% for w in m.weeks %}<span>{{ w }}</span>{% endfor %}</div>
+    <div class="mg">
+      {% for cell in m.cells %}
+      {% if cell.out %}
+      <div class="cell out"></div>
+      {% else %}
+      <div class="cell{% if cell.today %} today{% elif cell.past %} past{% endif %}">
+        <span class="dn">{{ cell.day }}</span>
+        {% for ev in cell.events %}
+        <span class="ev {{ ev.kind }}">{{ ev.label }}</span>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% endfor %}
+    </div>
+  </div>
+  {% endfor %}
+</div>
+
+<h2>时间点</h2>
+<div class="list-card">
+  <ul class="rows">
+    {% for row in cal.listing %}
+    <li class="row"><span class="row-main">{{ row.date }}</span><span class="row-sub">{{ row.summary }}</span><span class="row-meta">{{ row.tag }}</span></li>
+    {% else %}
+    <li class="empty">暂无时间点</li>
+    {% endfor %}
+  </ul>
+</div>
+{% endblock %}

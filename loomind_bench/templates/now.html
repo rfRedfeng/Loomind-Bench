@@ -1,0 +1,16 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="wb-head">
+  <div>
+    <h1>协作工作台</h1>
+    <p class="lede">实时任务认领、进展写回与事件时间线（与 MCP 工具共享同一状态库）。</p>
+  </div>
+  <div style="display:flex;gap:8px;align-items:center">
+    <span class="sse-pill" id="sse-status" role="status" aria-live="polite"><span class="sse-dot" aria-hidden="true"></span><span>连接中</span></span>
+    <a class="btn btn-sm" href="/now.json" target="_blank" rel="noopener">now.json</a>
+  </div>
+</section>
+<div id="now-board" data-sse="1">
+  {% include "partials/now_board.html" %}
+</div>
+{% endblock %}

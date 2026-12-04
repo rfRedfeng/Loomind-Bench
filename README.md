@@ -88,6 +88,28 @@
 
 ## 快速开始
 
+### 让人装
+
+```bash
+./install.sh --demo     # 建 venv、装包、初始化、跑体检
+.venv/bin/python -m loomind_bench serve --port 8130
+```
+
+完整步骤见 [SETUP.md](SETUP.md)：认证、systemd 服务、采集器、故障排查。
+
+### 让 AI 装
+
+把 [install.md](install.md) 整份内容丢给任意 AI（Claude Code / Codex / Cursor /
+WorkBuddy 都行），说一句「按这个装」。
+
+它会自己 clone、建环境、初始化、启动，然后**逐项验证**（healthz 200 / 10 个 MCP
+工具 / 页面能开），最后把 MCP 配置合并进对应客户端的配置文件。
+
+里面写死了成功判据、失败对照表和边界（不覆盖已有数据、不用 sudo、不绑 0.0.0.0），
+所以不会装到一半就说完成。
+
+### 手动装
+
 ```bash
 uv venv .venv
 uv pip install --python .venv/bin/python -e ".[dev]"

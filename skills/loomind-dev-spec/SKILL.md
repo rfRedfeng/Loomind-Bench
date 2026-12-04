@@ -29,7 +29,7 @@ Verify open-source cleanliness anytime with:
 | `loomind_bench/events.py` | Thread-safe asyncio `EventBus` feeding `/api/v1/stream` SSE clients |
 | `loomind_bench/db.py` | SQLite WAL store, `BEGIN IMMEDIATE` transactions, claim TTL, merged timeline |
 | `loomind_bench/seed.py` | JSON seed importer (`seed_from_json`) for demos and custom workspaces |
-| `loomind_bench/mcp_server.py` | MCP SDK v2 `MCPServer` (with v1 `FastMCP` fallback), `get_mcp_runtime_info()`, `build_mcp_http_app()`, 8 tools + 2 resources |
+| `loomind_bench/mcp_server.py` | MCP SDK v2 `MCPServer` (with v1 `FastMCP` fallback), `get_mcp_runtime_info()`, `build_mcp_http_app()`, 10 tools + 2 resources |
 | `loomind_bench/auth.py` | Dual-role token resolution (`read` / `write`), CSRF checks, `MCPAuthASGIApp` |
 | `loomind_bench/web_render.py` | Safe Markdown filter (`md_to_html`), nav context, calendar & usage view models |
 | `loomind_bench/server.py` | FastAPI app factory mounting `/static`, `/mcp`, SSE, CORS & security headers, REST API, and HTML pages |
@@ -46,6 +46,16 @@ Verify open-source cleanliness anytime with:
 - `plugin_registry` / `plugin_runtime` / `plugin_reports`: Registration (name, heartbeat, staleness), live health counters, and append-only report history keyed by `report_id`.
 - `source_runtime`: Per-source freshness and failure streaks, bound to a plugin by `plugins/PROTOCOL.md` registration.
 - `site_kv`: Extension/KV payloads (`schedule`, `sources`, `project_types`, plus arbitrary keys backing `custom_pages`).
+
+### Activity feed composition
+
+`/activity` merges three layers inside `get_timeline()`:
+
+1. `events` rows — claim / progress / idea / decision / schedule writes (carry `HH:MM`).
+2. Collector `activities[]` — git commits; each item needs `date` **and** `at` (`HH:MM`) or the UI falls back to the bare date.
+3. `plugin_reports` — aggregated **per day per plugin** (`采集上报 N 次`, failures surfaced inline). Never emit one row per ingest or the feed floods.
+
+Collectors that emit time series MUST sort before slicing: JSON object key order is insertion order, not chronological. `dict(list(days.items())[-21:])` silently yields the *oldest* 21 entries.
 
 ## 3.5 Collector Protocol
 

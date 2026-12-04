@@ -95,9 +95,9 @@ Expected: `{"ok": true, ..., "mcp": {"sdk_version": "2.x", "server_class": "MCPS
 
 ## 4. Register MCP Client
 
-Loomind exposes the exact same 8 tools over **Streamable HTTP** (`/mcp`, supporting both `2026-07-28` stateless modern requests and `2025-11-25` handshake-era clients) and **stdio** (`.venv/bin/python -m loomind_bench mcp`).
+Loomind exposes the exact same 10 tools over **Streamable HTTP** (`/mcp`, supporting both `2026-07-28` stateless modern requests and `2025-11-25` handshake-era clients) and **stdio** (`.venv/bin/python -m loomind_bench mcp`).
 
-The eight tools: `loomind_status`, `loomind_claim`, `loomind_release`, `loomind_progress`, `loomind_timeline`, `loomind_idea`, `loomind_decision`, `loomind_connections` (the last one reports collector health/freshness).
+The eight tools: `loomind_status`, `loomind_claim`, `loomind_release`, `loomind_progress`, `loomind_timeline`, `loomind_idea`, `loomind_decision`, `loomind_connections` (collector health), `loomind_schedule` (dated commitments), `loomind_project_detail` (module/issue/resource blocks).
 
 ### Streamable HTTP (for remote MCP clients / agent runners)
 

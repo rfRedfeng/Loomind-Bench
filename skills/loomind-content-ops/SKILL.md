@@ -5,7 +5,7 @@ description: Protocol for reading workspace status, claiming tasks safely, recor
 
 # Loomind Content Ops & Agent Claim Protocol
 
-All workspace mutations MUST go through Loomind MCP tools (`loomind_status`, `loomind_claim`, `loomind_release`, `loomind_progress`, `loomind_timeline`, `loomind_idea`, `loomind_decision`, `loomind_connections`). Never hand-edit legacy JSON snapshots when the Loomind service is active.
+All workspace mutations MUST go through Loomind MCP tools (`loomind_status`, `loomind_claim`, `loomind_release`, `loomind_progress`, `loomind_timeline`, `loomind_idea`, `loomind_decision`, `loomind_connections`, `loomind_schedule`, `loomind_project_detail`). Never hand-edit legacy JSON snapshots when the Loomind service is active.
 
 ## 1. Agent Claim Protocol (Before & After Doing Work)
 
@@ -38,6 +38,8 @@ When summarizing conversation logs or daily digests:
    - Unresolved choice needing human sign-off → `loomind_decision(question, options, project, evidence, impact, blocking?)`
    - Inspecting recent history before writing → `loomind_timeline(slug, days=7)`
    - Checking whether an external data source is fresh before quoting its numbers → `loomind_connections()`
+   - A confirmed date/time commitment → `loomind_schedule(date, title, time?, note?)`
+   - Module lists, known issues, reference material, or a rewritten next step → `loomind_project_detail(slug, blocks?, issues?, resources?, next_step?)`
 
 ## 2.5 Collector Health (`loomind_connections`)
 
@@ -51,6 +53,23 @@ Before quoting any number that came from a collector, call `loomind_connections(
 - `unregistered` source → it exists in the source registry but has never reported.
 
 Never fabricate a number for a source whose health is not `ok`.
+
+## 2.6 Structured Writes (schedule / project detail)
+
+Two surfaces used to be seed-only. Both now accept agent writes:
+
+**`loomind_schedule(date, title, time?, note?, by?)`**
+
+- `date` = `YYYY-MM-DD`, `title` short and concrete, `time` = `HH:MM` when known.
+- Same `date` + `title` overwrites instead of duplicating — safe to re-call.
+- Only write commitments the user actually stated. Never invent dates from context.
+
+**`loomind_project_detail(slug, blocks?, issues?, resources?, next_step?, by?)`**
+
+- `blocks` is a dict of `{block_name: {kind, body|items}}`; entries merge by key, other blocks are preserved.
+- `issues` / `resources` are lists; new entries are prepended.
+- `next_step` rewrites the project's next-step string (same 3-step `→` format as `loomind_progress`).
+- Use it for module inventories, blocker lists and doc links — not for routine progress (that is `loomind_progress`).
 
 ## 3. Strict Objective Style Rules
 

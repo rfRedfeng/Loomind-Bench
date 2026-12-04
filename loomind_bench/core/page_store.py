@@ -1,0 +1,353 @@
+"""The one place page data and layouts are read or written.
+
+Every entry point — MCP tools, HTTP API, CLI, external SDK — goes through this
+module. Nothing else may touch ``site_kv['page:<id>']`` or a page's
+``layout.json``. That is what makes validation and version checks enforceable
+instead of decorative.
+
+Two kinds of objects, stored differently on purpose:
+
+    data     business content      SQLite  site_kv, key = page:<id>
+    layout   where things sit      file    instance/pages/<id>/layout.json
+
+Data changes constantly and needs transactional version checks; layout changes
+rarely and benefits from being diffable in git. Keeping them apart is what stops
+an agent's data write from clobbering a user's arrangement.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+try:
+    import jsonschema
+except ImportError:  # pragma: no cover - surfaced as a clear error below
+    jsonschema = None
+
+from loomind_bench.core import page_files
+from loomind_bench.core.db import iso_from_ts
+from loomind_bench.core.layout import LayoutError, check_layout
+
+
+class PageError(Exception):
+    """Rejection with a machine-readable reason plus a human-readable message."""
+
+    def __init__(self, reason: str, message: str, errors: Optional[List[Dict[str, Any]]] = None):
+        self.reason = reason
+        self.message = message
+        self.errors = errors or []
+        super().__init__(message)
+
+    def as_dict(self) -> Dict[str, Any]:
+        out: Dict[str, Any] = {"ok": False, "reason": self.reason, "message": self.message}
+        if self.errors:
+            out["errors"] = self.errors
+        return out
+
+
+def _shape(value: Any, depth: int = 0) -> str:
+    """Compact description: ``sessions[12] {date, name, sets}``.
+
+    Lets an agent see how much is in a page without reading all of it.
+    """
+    if isinstance(value, list):
+        if not value:
+            return "[]"
+        head = value[0]
+        if isinstance(head, dict) and depth == 0:
+            keys = ", ".join(list(head.keys())[:8])
+            more = "…" if len(head) > 8 else ""
+            return "[%d] {%s%s}" % (len(value), keys, more)
+        return "[%d]" % len(value)
+    if isinstance(value, dict):
+        if depth >= 2:
+            return "{…}"
+        parts = []
+        for k, v in list(value.items())[:8]:
+            parts.append("%s:%s" % (k, _shape(v, depth + 1)))
+        return "{%s}" % ", ".join(parts)
+    if value is None:
+        return "null"
+    return type(value).__name__
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    """Write via a temp file in the same directory, then replace.
+
+    A crash mid-write leaves the previous file intact instead of a truncated one.
+    """
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+class PageStore:
+    def __init__(self, db: Any, pages_dir: Path):
+        self.db = db
+        self.pages_dir = Path(pages_dir)
+
+    # ── discovery ────────────────────────────────────────────────────────────
+
+    def page_dirs(self) -> List[Path]:
+        """Every ``instance/pages/<id>/`` that has a page.json."""
+        if not self.pages_dir.exists():
+            return []
+        return sorted(
+            p for p in self.pages_dir.iterdir()
+            if p.is_dir() and (p / "page.json").exists()
+        )
+
+    def defs(self) -> List[Dict[str, Any]]:
+        out = []
+        for d in self.page_dirs():
+            try:
+                out.append(page_files.load_page_file(d / "page.json"))
+            except page_files.PageFileError:
+                continue
+        out.sort(key=lambda r: (r["order"], r["id"]))
+        return out
+
+    def get_def(self, page_id: str) -> Dict[str, Any]:
+        for rec in self.defs():
+            if rec["id"] == page_id:
+                return rec
+        raise PageError("not_found", "页面 %r 不存在" % page_id)
+
+    # ── data ─────────────────────────────────────────────────────────────────
+
+    def _data_key(self, page_id: str) -> str:
+        return "page:%s" % page_id
+
+    def read_data(self, page_id: str) -> Dict[str, Any]:
+        rec = self.get_def(page_id)
+        key = self._data_key(page_id)
+        row = self._kv_row(key)
+        if row is None:
+            return {"data": {}, "revision": 0, "shape": "empty"}
+        return {
+            "data": row["value"],
+            "revision": row["revision"],
+            "shape": _shape(row["value"]),
+            "updated": row["updated_at"],
+            "schema": rec["schema"],
+        }
+
+    def _kv_row(self, key: str) -> Optional[Dict[str, Any]]:
+        with self.db._connect() as conn:
+            row = conn.execute(
+                "SELECT value_json, updated_at, revision FROM site_kv WHERE key = ?",
+                (key,),
+            ).fetchone()
+        if row is None:
+            return None
+        try:
+            value = json.loads(row["value_json"])
+        except (TypeError, json.JSONDecodeError):
+            value = {}
+        return {"value": value, "updated_at": row["updated_at"], "revision": row["revision"]}
+
+    def write_data(
+        self,
+        page_id: str,
+        data: Any,
+        revision: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Validate against the page schema, then write with a version check.
+
+        ``revision=None`` means "I did not read this first, take whatever is
+        there" — allowed for first writes and for single-owner scripts. Any
+        number means "I based this on revision N"; if the stored revision moved
+        on, the write is rejected instead of silently overwriting.
+        """
+        rec = self.get_def(page_id)
+        schema = rec.get("schema") or {}
+
+        if schema:
+            if jsonschema is None:
+                raise PageError(
+                    "missing_dependency",
+                    "写入需要 jsonschema，请先安装（pip install jsonschema）",
+                )
+            try:
+                jsonschema.validate(instance=data, schema=schema)
+            except jsonschema.ValidationError as exc:
+                path = "/".join(str(p) for p in exc.absolute_path) or "(root)"
+                raise PageError(
+                    "schema_violation",
+                    "数据不符合 page.json 的 schema：%s — %s" % (path, exc.message),
+                    errors=[{
+                        "path": path,
+                        "expected": str(exc.validator),
+                        "actual": repr(exc.instance)[:120],
+                    }],
+                )
+
+        key = self._data_key(page_id)
+        now = iso_from_ts(None)
+
+        with self.db._connect() as conn:
+            with conn:
+                current = conn.execute(
+                    "SELECT revision FROM site_kv WHERE key = ?", (key,)
+                ).fetchone()
+
+                if current is None:
+                    if revision not in (None, 0):
+                        raise PageError(
+                            "conflict",
+                            "页面 %r 还没有数据，无法基于 revision %s 写入" % (page_id, revision),
+                        )
+                    conn.execute(
+                        "INSERT INTO site_kv (key, value_json, updated_at, revision) "
+                        "VALUES (?, ?, ?, 1)",
+                        (key, json.dumps(data, ensure_ascii=False), now),
+                    )
+                    new_rev = 1
+                else:
+                    stored = current["revision"]
+                    if revision is not None and revision != stored:
+                        raise PageError(
+                            "conflict",
+                            "版本不一致：你基于 revision %s，当前是 %s。请重新读取后再写。"
+                            % (revision, stored),
+                        )
+                    new_rev = stored + 1
+                    conn.execute(
+                        "UPDATE site_kv SET value_json = ?, updated_at = ?, revision = ? "
+                        "WHERE key = ?",
+                        (json.dumps(data, ensure_ascii=False), now, new_rev, key),
+                    )
+
+        return {
+            "ok": True,
+            "page": page_id,
+            "revision": new_rev,
+            "shape": _shape(data),
+            "updated": now,
+        }
+
+    # ── layout ───────────────────────────────────────────────────────────────
+
+    def _layout_path(self, page_id: str) -> Path:
+        return self.pages_dir / page_id / "layout.json"
+
+    def read_layout(self, page_id: str) -> Dict[str, Any]:
+        self.get_def(page_id)
+        path = self._layout_path(page_id)
+        if not path.exists():
+            return {"layout": {}, "revision": 0}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            raise PageError("bad_layout", "layout.json 不是合法 JSON：%s" % exc)
+        return {"layout": raw, "revision": int(raw.get("revision") or 0)}
+
+    def write_layout(
+        self,
+        page_id: str,
+        layout: Dict[str, Any],
+        revision: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Validate every breakpoint, then replace the file atomically.
+
+        A layout the grid engine would refuse to render is refused here — the
+        user should never see two cards stacked on top of each other because an
+        agent miscounted columns.
+        """
+        rec = self.get_def(page_id)
+        components = rec.get("components") or []
+
+        if not isinstance(layout, dict):
+            raise PageError("bad_layout", "layout 必须是一个对象")
+
+        problems: List[Dict[str, Any]] = []
+        checked = False
+        for bp, boxes in layout.items():
+            if bp in ("revision", "version"):
+                continue
+            if not isinstance(boxes, list):
+                problems.append({
+                    "rule": "bad-breakpoint",
+                    "message": "%r 必须是数组" % bp,
+                    "fix": "使用 {\"desktop\": [...], \"mobile\": [...]}",
+                })
+                continue
+            checked = True
+            problems.extend(
+                check_layout(
+                    components, boxes, bp,
+                    enforce_width=(bp == "desktop"),
+                )
+            )
+
+        if not checked:
+            problems.append({
+                "rule": "empty-layout",
+                "message": "layout 里没有任何断点",
+                "fix": "至少要有 \"desktop\"",
+            })
+
+        if problems:
+            raise LayoutError(problems)
+
+        path = self._layout_path(page_id)
+        current_rev = 0
+        if path.exists():
+            try:
+                current_rev = int(json.loads(path.read_text(encoding="utf-8")).get("revision") or 0)
+            except (json.JSONDecodeError, OSError):
+                current_rev = 0
+
+        if revision is not None and revision != current_rev:
+            raise PageError(
+                "conflict",
+                "布局版本不一致：你基于 %s，当前是 %s。请重新读取后再写。"
+                % (revision, current_rev),
+            )
+
+        new_rev = current_rev + 1
+        payload = dict(layout)
+        payload["revision"] = str(new_rev)
+        _atomic_write(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+
+        return {"ok": True, "page": page_id, "revision": new_rev, "path": str(path)}
+
+    # ── convenience ──────────────────────────────────────────────────────────
+
+    def summary(self) -> List[Dict[str, Any]]:
+        """What ``loomind_pages()`` shows: purpose, shape, freshness."""
+        out = []
+        for rec in self.defs():
+            try:
+                data = self.read_data(rec["id"])
+                shape = data["shape"]
+                updated = data.get("updated") or ""
+            except PageError:
+                shape = "error"
+                updated = ""
+            out.append({
+                "id": rec["id"],
+                "label": rec["label"].get("zh-CN") or next(iter(rec["label"].values()), rec["id"]),
+                "route": rec["route"],
+                "purpose": rec.get("purpose", ""),
+                "when": rec.get("when", ""),
+                "components": len(rec.get("components") or []),
+                "shape": shape,
+                "updated": updated,
+            })
+        return out

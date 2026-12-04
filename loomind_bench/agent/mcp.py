@@ -119,6 +119,131 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     mcp = _MCPServerCls(**init_kwargs)
     lc = LocaleContext(config.agent_locale, config.display_time_zone)
 
+    # ── pages ────────────────────────────────────────────────────────────────
+    # Every one of these goes through PageStore. Schema validation and version
+    # checks live there, so an agent cannot bypass them by calling a different
+    # tool.
+
+    def _page_store():
+        from loomind_bench.core.page_store import PageStore
+        from pathlib import Path
+
+        cfg_path = getattr(config, "config_file", None)
+        base = Path(cfg_path).parent if cfg_path else Path("instance")
+        return PageStore(db, base / "pages")
+
+    @mcp.tool()
+    def loomind_pages() -> Dict[str, Any]:
+        """List every page: what it is for, when to update it, and how much data it holds.
+
+        Call this first. `purpose` and `when` tell you which page an event belongs
+        to without the user naming one. `shape` shows how much is already there
+        (e.g. "sessions[12] {date, name, sets}") so you do not have to read it all.
+        """
+        store = _page_store()
+        return {"pages": store.summary()}
+
+    @mcp.tool()
+    def loomind_page(page_id: str) -> Dict[str, Any]:
+        """Read one page: definition, data schema, current data and revision.
+
+        Use the revision you get back when writing, so a concurrent change is
+        rejected instead of silently overwritten.
+        """
+        store = _page_store()
+        from loomind_bench.core.page_store import PageError
+
+        try:
+            rec = store.get_def(page_id)
+            data = store.read_data(page_id)
+            layout = store.read_layout(page_id)
+        except PageError as exc:
+            return exc.as_dict()
+
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "reason": "read_failed", "message": str(exc)}
+
+        return {
+            "id": rec["id"],
+            "label": rec["label"],
+            "route": rec["route"],
+            "purpose": rec.get("purpose", ""),
+            "when": rec.get("when", ""),
+            "schema": rec.get("schema") or {},
+            "components": rec.get("components") or [],
+            "data": data["data"],
+            "revision": data["revision"],
+            "shape": data["shape"],
+            "updated": data.get("updated", ""),
+            "layout": layout.get("layout"),
+            "layout_revision": layout.get("revision"),
+        }
+
+    @mcp.tool()
+    def loomind_page_write(
+        page_id: str,
+        data: Dict[str, Any],
+        revision: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Replace a page's data after validating it against the page schema.
+
+        Pass the `revision` you read. If the stored revision has moved on, the
+        write is rejected as a conflict — re-read, merge, and try again. Omit
+        revision only for the first write of a brand new page.
+
+        Returns the new revision and `shape`, so you can confirm what landed
+        without another read.
+        """
+        _require_write()
+        store = _page_store()
+        from loomind_bench.core.page_store import PageError
+
+        try:
+            return store.write_data(page_id, data, revision=revision)
+        except PageError as exc:
+            return exc.as_dict()
+
+    @mcp.tool()
+    def loomind_page_layout(
+        page_id: str,
+        layout: Optional[Dict[str, Any]] = None,
+        revision: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Read or write a page's grid layout.
+
+        Omit `layout` to read it. To write, pass boxes on a 12-column grid:
+        `{"desktop": [{"id": "count", "x": 0, "y": 0, "w": 3, "h": 2}], "mobile": [...]}`.
+
+        Overlaps, out-of-bounds boxes and sizes that break a component's min/max
+        are rejected with a fix suggestion — a layout that would render two cards
+        on top of each other never reaches the user.
+
+        Layout is separate from data on purpose: writing data never moves a card
+        the user has arranged.
+        """
+        store = _page_store()
+        from loomind_bench.core.page_store import PageError
+        from loomind_bench.core.layout import LayoutError
+
+        if layout is None:
+            try:
+                return {"ok": True, "page": page_id, **store.read_layout(page_id)}
+            except PageError as exc:
+                return exc.as_dict()
+
+        _require_write()
+        try:
+            return store.write_layout(page_id, layout, revision=revision)
+        except PageError as exc:
+            return exc.as_dict()
+        except LayoutError as exc:
+            return {
+                "ok": False,
+                "reason": "invalid_layout",
+                "message": str(exc),
+                "errors": exc.errors,
+            }
+
     @mcp.tool()
     def loomind_status() -> Dict[str, Any]:
         """Get current workspace focus, available projects, active claims, blocked decisions, and recent events."""

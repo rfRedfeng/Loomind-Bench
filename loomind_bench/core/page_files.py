@@ -47,8 +47,14 @@ def _resolve_label(raw: Any) -> Dict[str, str]:
 
 
 def load_page_file(path: Path) -> Dict[str, Any]:
-    """Parse one page file into a normalized record."""
-    page_id = path.stem
+    """Parse one page file into a normalized record.
+
+    Two layouts are accepted:
+
+        instance/pages/fitness/page.json     id = directory name  (preferred)
+        instance/pages/fitness.json          id = file stem        (legacy)
+    """
+    page_id = path.parent.name if path.name == "page.json" else path.stem
     if not ID_RE.match(page_id):
         raise PageFileError(
             "%s: filename must be lowercase letters/digits/_/- and start with a letter"

@@ -281,13 +281,17 @@ class LoomindDB(ConnectionsMixin):
                 CREATE TABLE IF NOT EXISTS site_kv (
                     key TEXT PRIMARY KEY,
                     value_json TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    revision INTEGER NOT NULL DEFAULT 1
                 );
                 """
             )
 
             conn.execute("BEGIN IMMEDIATE")
             try:
+                kv_cols = {r["name"] for r in conn.execute("PRAGMA table_info(site_kv)")}
+                if "revision" not in kv_cols:
+                    conn.execute("ALTER TABLE site_kv ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
                 columns = {r["name"] for r in conn.execute("PRAGMA table_info(events)")}
                 for name in ("message_code", "message_params_json"):
                     if name not in columns:

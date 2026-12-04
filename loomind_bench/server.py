@@ -662,4 +662,87 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+
+    # ── Read APIs the React client needs ─────────────────────────────────────
+
+    @app.get("/api/v1/projects")
+    async def api_projects(request: Request):
+        _api_guard(request, "read")
+        return {"projects": store.list_projects()}
+
+    @app.get("/api/v1/projects/{slug}")
+    async def api_project_detail(request: Request, slug: str):
+        _api_guard(request, "read")
+        proj = store.get_project(slug)
+        if not proj:
+            raise HTTPException(status_code=404, detail="project not found")
+        return {
+            "project": proj,
+            "timeline": store.get_timeline(slug=slug, days=30),
+            "actions": store.list_actions(slug),
+            "decisions": store.list_decisions(slug),
+        }
+
+    @app.get("/api/v1/ideas")
+    async def api_ideas(request: Request):
+        _api_guard(request, "read")
+        return {"ideas": store.list_ideas()}
+
+    @app.get("/api/v1/calendar")
+    async def api_calendar(request: Request):
+        _api_guard(request, "read")
+        schedules = store.get_kv("schedule", {})
+        projects = store.list_projects()
+        try:
+            from .web_render import build_calendar_viewmodel
+            vm = build_calendar_viewmodel(projects, schedules)
+            return {"months": vm.get("months") or []}
+        except Exception:
+            return {"months": []}
+
+    @app.get("/api/v1/usage")
+    async def api_usage(request: Request):
+        _api_guard(request, "read")
+        row = store.get_plugin_data(cfg.usage_plugin_id)
+        return row["payload"] if row else {}
+
+    @app.get("/api/v1/pages/{page_id}")
+    async def api_custom_page(request: Request, page_id: str):
+        _api_guard(request, "read")
+        page_cfg = next((cp for cp in cfg.custom_pages if cp.id == page_id), None)
+        if not page_cfg:
+            raise HTTPException(status_code=404, detail="page not found")
+        locale = getattr(getattr(request.state, "locale_context", None), "locale", "")
+        label = page_cfg.label_for(locale) if hasattr(page_cfg, "label_for") else str(page_cfg.label)
+        return {
+            "id": page_cfg.id,
+            "label": label,
+            "route": page_cfg.route,
+            "data": store.get_kv(page_cfg.kv_key, {}) if page_cfg.kv_key else {},
+        }
+
+
+    # ── React SPA (opt-in via site.json: "ui_mode": "react") ─────────────────
+    if getattr(cfg, "ui_mode", "jinja") == "react":
+        webdist = BASE_DIR / "webdist"
+        if (webdist / "index.html").exists():
+            app.mount("/assets", StaticFiles(directory=str(webdist / "assets")), name="spa-assets")
+
+            @app.middleware("http")
+            async def spa_shell(request: Request, call_next):
+                path = request.url.path
+                # Machine and asset routes keep their own handling.
+                if (
+                    path.startswith(("/api/", "/mcp", "/static/", "/custom-static/", "/assets/"))
+                    or path in ("/healthz", "/now.json", "/llms.txt")
+                ):
+                    return await call_next(request)
+                return HTMLResponse((webdist / "index.html").read_text(encoding="utf-8"))
+        else:
+            import logging
+            logging.getLogger(__name__).warning(
+                "ui_mode is 'react' but loomind_bench/webdist/index.html is missing. "
+                "Run `cd web && npm ci && npm run build`, or set ui_mode back to 'jinja'."
+            )
+
     return app

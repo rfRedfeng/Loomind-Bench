@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Dict, List, Optional, Union
+from typing import Dict, List, Literal, Optional, Union
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -113,6 +113,9 @@ class SiteConfig(BaseModel):
     redact_rules: List[RedactRule] = Field(default_factory=list)
     project_aliases: Dict[str, str] = Field(default_factory=dict)
     usage_plugin_id: str = "usage-tracker"
+    # "jinja" = server-rendered templates (default, zero build step)
+    # "react" = prebuilt SPA from webdist/ (requires `cd web && npm run build`)
+    ui_mode: Literal["jinja", "react"] = "jinja"
     activity_plugin_id: str = "desktop-git"
     evidence_plugin_id: str = "legacy-evidence"
     extra_templates_dir: str = ""

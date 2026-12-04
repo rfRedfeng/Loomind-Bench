@@ -8,3 +8,7 @@ __pycache__/
 *.pyc
 *.egg-info/
 .env
+
+# Frontend
+web/node_modules/
+web/dist/

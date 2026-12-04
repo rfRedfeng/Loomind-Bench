@@ -99,7 +99,7 @@
 
 ### 让 AI 装
 
-把 [install.md](install.md) 整份内容丢给任意 AI（Claude Code / Codex / Cursor /
+把 [agent_install.md](agent_install.md) 整份内容丢给任意 AI（Claude Code / Codex / Cursor /
 WorkBuddy 都行），说一句「按这个装」。
 
 它会自己 clone、建环境、初始化、启动，然后**逐项验证**（healthz 200 / 10 个 MCP

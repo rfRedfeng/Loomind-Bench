@@ -1,4 +1,4 @@
-"""Official MCP server (v2 MCPServer primary, v1 FastMCP fallback) exposing 7 tools and 2 resources."""
+"""Official MCP server (v2 MCPServer primary, v1 FastMCP fallback)."""
 from __future__ import annotations
 
 import importlib.metadata as importlib_metadata
@@ -229,10 +229,20 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
                 "errors": exc.errors,
             }
 
+    @mcp.tool()
+    def loomind_connections() -> Dict[str, Any]:
+        """Read collector health, freshness, source bindings and diagnostics before using collected data."""
+        return db.get_connections()
+
     @mcp.resource("loomind://now")
     def resource_now() -> str:
         """Live JSON snapshot of current focus, available, claimed, blocked, and recent events."""
         return json.dumps(db.get_status(), ensure_ascii=False, indent=2)
+
+    @mcp.resource("loomind://connections")
+    def resource_connections() -> str:
+        """Collector and registered-source health as JSON."""
+        return json.dumps(db.get_connections(), ensure_ascii=False, indent=2)
 
     @mcp.resource("loomind://llms.txt")
     def resource_llms() -> str:

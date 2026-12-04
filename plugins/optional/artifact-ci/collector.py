@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import urllib.request
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, List, Optional
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from collector_sdk import build_report, deliver
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -19,38 +22,41 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
     artifacts = []
+    errors = []
+    valid = 0
     for name, fpath in (cfg.get("version_files") or {}).items():
         p = Path(str(fpath)).expanduser()
-        ver = p.read_text(encoding="utf-8", errors="replace").strip() if p.exists() else None
+        try:
+            ver = p.read_text(encoding="utf-8").strip()
+            if not ver:
+                raise ValueError("empty version file")
+            valid += 1
+        except Exception as exc:
+            ver = None
+            errors.append("%s: %s" % (name, exc))
         artifacts.append({"name": name, "version": ver})
 
     ci_data: Any = None
+    data_at = None
     ci_path = str(cfg.get("ci_report_path") or "").strip()
-    if ci_path and Path(ci_path).expanduser().exists():
-        ci_data = json.loads(Path(ci_path).expanduser().read_text(encoding="utf-8"))
+    if ci_path:
+        try:
+            ci_data = json.loads(Path(ci_path).expanduser().read_text(encoding="utf-8"))
+            valid += 1
+            data_at = datetime.fromtimestamp(Path(ci_path).expanduser().stat().st_mtime).astimezone().isoformat(timespec="seconds")
+        except Exception as exc:
+            errors.append("CI report: %s" % exc)
 
     payload = {
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "artifacts": artifacts,
         "ci": ci_data,
     }
-    if args.dry_run:
-        print(json.dumps({"status": "ok", "error": "", "payload": payload}, ensure_ascii=False, indent=2))
-        return 0
+    if not artifacts and not ci_path:
+        errors.append("No artifact or CI inputs configured")
+    status = "failed" if not valid else ("partial" if errors else "ok")
+    return deliver(cfg, "artifact-ci", build_report(payload, status, "; ".join(errors), data_at=data_at), args.dry_run, count=valid)
 
-    token = os.environ.get(cfg.get("token_env") or "LOOMIND_WRITE_TOKEN", "")
-    plugin_id = str(cfg.get("plugin_id") or "artifact-ci").strip() or "artifact-ci"
-    url = "%s/api/v1/ingest/%s" % ((cfg.get("server_url") or "http://127.0.0.1:8130").rstrip("/"), plugin_id)
-    req = urllib.request.Request(
-        url,
-        data=json.dumps({"status": "ok", "error": "", "payload": payload}, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json", **({"Authorization": "Bearer " + token} if token else {})},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=20):
-        pass
-    print("Ingested artifact-ci snapshot (%d artifacts)." % len(artifacts))
-    return 0
 
 
 if __name__ == "__main__":

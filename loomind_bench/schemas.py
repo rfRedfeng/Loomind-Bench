@@ -1,9 +1,9 @@
 """Single-source Pydantic schemas for REST API, MCP responses, and plugin ingest."""
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Literal, Optional
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 
 class ClaimRequest(BaseModel):
@@ -47,7 +47,59 @@ class DecisionRequest(BaseModel):
     by: str = "web"
 
 
+class SourceResult(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source_id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
+    status: Literal["ok", "partial", "failed"]
+    data_at: Optional[AwareDatetime] = None
+    count: Optional[int] = Field(default=None, ge=0)
+    error: str = ""
+
+
 class IngestRequest(BaseModel):
-    status: str = "ok"
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["1.0"] = "1.0"
+    report_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    collected_at: Optional[AwareDatetime] = None
+    data_at: Optional[AwareDatetime] = None
+    status: Literal["ok", "partial", "failed", "heartbeat"] = "ok"
     error: str = ""
     payload: Dict[str, Any] = Field(default_factory=dict)
+    source_results: List[SourceResult] = Field(default_factory=list, max_length=1000)
+
+    @model_validator(mode="after")
+    def validate_report(self):
+        if self.status == "heartbeat" and (self.payload or self.source_results or self.data_at or self.error):
+            raise ValueError("heartbeat must not contain a snapshot or source results")
+        ids = [s.source_id for s in self.source_results]
+        if len(ids) != len(set(ids)):
+            raise ValueError("source_results contains duplicate source_id")
+        if self.status == "failed" and any(s.status != "failed" for s in self.source_results):
+            raise ValueError("failed report cannot contain usable source results; use partial")
+        if self.status == "ok" and any(s.status != "ok" for s in self.source_results):
+            raise ValueError("ok report cannot contain unsuccessful source results")
+        return self
+
+
+class SourceDefinition(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(pattern=r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$")
+    name: str = Field(min_length=1, max_length=200)
+    scope: str = ""
+    note: str = ""
+
+
+class PluginRegistration(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    schema_version: Literal["1.0"] = "1.0"
+    name: str = Field(min_length=1, max_length=200)
+    heartbeat_timeout_seconds: int = Field(default=3600, ge=30, le=2592000)
+    stale_after_seconds: int = Field(default=86400, ge=30, le=31536000)
+    sources: List[SourceDefinition] = Field(default_factory=list, max_length=1000)
+
+    @model_validator(mode="after")
+    def unique_sources(self):
+        ids = [s.id for s in self.sources]
+        if len(ids) != len(set(ids)):
+            raise ValueError("sources contains duplicate id")
+        return self

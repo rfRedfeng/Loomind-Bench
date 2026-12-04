@@ -31,7 +31,7 @@
 
 ## 四块能力
 
-### 一、七个 MCP 工具
+### 一、八个 MCP 工具
 
 | 工具 | 作用 |
 |---|---|
@@ -42,12 +42,25 @@
 | `loomind_timeline` | 某个项目最近 N 天发生了什么 |
 | `loomind_idea` | 记想法，正文 / 类型 / 阶段一次写完 |
 | `loomind_decision` | 挂待拍板事项，带选项与依据 |
+| `loomind_connections` | 查采集来源的健康状态：最近成功、连续失败、数据新鲜度 |
 
 另有 2 个 MCP resource：`loomind://now`、`loomind://llms.txt`。
 
 传输支持 **Streamable HTTP**（`/mcp`）和 **stdio**（`python -m loomind_bench mcp`）。
 
-### 二、Web 工作台
+### 二、采集协议（collector protocol）
+
+外部数据源通过统一协议接入，不写死进核心：
+
+- **注册**：来源在 `plugins/*/config.json` 声明范围与服务对象
+- **上报**：`POST /api/v1/ingest/{plugin_id}`，带 `status` / `error` / `payload`
+- **健康判定**：连续失败计数、最近成功时间、数据新鲜度；异常在「数据连接」页可见
+- **查询**：页面、`/api/v1/status`、MCP `loomind_connections` 三处同一份状态
+- **重试**：失败按退避重试，不静默吞错
+
+完整字段、错误码与迁移说明见 [`plugins/PROTOCOL.md`](plugins/PROTOCOL.md)。
+
+### 三、Web 工作台
 
 12 个服务端渲染页面，**零构建**——没有打包步骤，没有 `node_modules`。
 
@@ -56,7 +69,7 @@
 - 键盘导航、跳至主内容、非阻塞提示
 - 读写双 token + cookie 会话
 
-### 三、HTTP API
+### 四、HTTP API
 
 ```
 读：  GET  /api/v1/status   /api/v1/timeline   /api/v1/stream
@@ -65,7 +78,7 @@
 插件上报：  POST /api/v1/ingest/{plugin_id}
 ```
 
-### 四、WebMCP（实验）
+### 五、WebMCP（实验）
 
 页面内用 `modelContext.registerTool` 把同样的动作暴露给**浏览器 agent**。命令行 agent 走 `/mcp`，浏览器 agent 走页面，后端是同一套 `/api/v1`。
 
@@ -131,6 +144,8 @@ loomind_bench/            13 个模块，约 3500 行
     static/          3 个文件
 
 plugins/             独立采集器，不依赖核心
+├── PROTOCOL.md         采集接入规范（注册 / 上报 / 健康 / 重试）
+├── collector_sdk.py    采集器 SDK，统一上报与错误处理
 ├── git-tracker         仓库状态与提交
 ├── usage-tracker       ccusage 用量统计
 └── optional/

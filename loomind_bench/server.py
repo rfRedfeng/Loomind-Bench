@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
-from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi import FastAPI, Form, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -17,10 +17,11 @@ from starlette.routing import Route
 from . import __version__
 from .auth import MCPAuthASGIApp, check_csrf, extract_role_from_request, resolve_token_role
 from .config import SiteConfig, load_config
+from .connections import ConnectionConflict
 from .db import LoomindDB
 from .events import EventBus
 from .mcp_server import build_mcp_http_app, create_mcp_server, get_mcp_runtime_info
-from .schemas import ClaimRequest, DecisionRequest, IdeaRequest, IngestRequest, ProgressRequest, ReleaseRequest
+from .schemas import ClaimRequest, DecisionRequest, IdeaRequest, IngestRequest, PluginRegistration, ProgressRequest, ReleaseRequest
 from .validator import IDEA_STAGES, StyleValidationError
 from .web_render import (
     build_calendar_viewmodel,
@@ -488,8 +489,7 @@ def create_app(
         role, redir, q_tok = _html_guard(request)
         if redir:
             return redir
-        plugins = store.list_plugin_data()
-        sources = (store.get_kv("sources", {"sources": []}) or {}).get("sources") or []
+        connections = store.get_connections()
         return _render(
             request,
             "connections.html",
@@ -497,7 +497,7 @@ def create_app(
             "系统 / 数据连接",
             role or "write",
             q_tok,
-            {"plugins": plugins, "sources": sources},
+            connections,
         )
 
     @app.get("/settings", response_class=HTMLResponse)
@@ -632,11 +632,34 @@ def create_app(
     @app.post("/api/v1/ingest/{plugin_id}")
     async def api_ingest(request: Request, plugin_id: str, body: IngestRequest):
         _api_guard(request, "write")
-        return store.ingest_plugin(
-            plugin_id=plugin_id,
-            payload=body.payload,
-            status=body.status,
-            error=body.error,
-        )
+        try:
+            return store.ingest_plugin(plugin_id=plugin_id, **body.model_dump(mode="json"))
+        except ConnectionConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.post("/api/v1/plugins/{plugin_id}/register")
+    async def api_register_plugin(request: Request, plugin_id: str, body: PluginRegistration):
+        _api_guard(request, "write")
+        try:
+            return store.register_plugin(plugin_id, body.model_dump(mode="json"))
+        except ConnectionConflict as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get("/api/v1/connections")
+    async def api_connections(request: Request):
+        _api_guard(request, "read")
+        return store.get_connections()
+
+    @app.get("/api/v1/plugins/{plugin_id}/reports")
+    async def api_plugin_reports(request: Request, plugin_id: str, limit: int = Query(20, ge=1, le=100)):
+        _api_guard(request, "read")
+        try:
+            return store.plugin_report_history(plugin_id, limit)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     return app

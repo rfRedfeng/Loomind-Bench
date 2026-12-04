@@ -2,33 +2,56 @@
 {% block content %}
 <section class="page-head">
   <h1>数据连接</h1>
-  <p class="lede">外置采集插件上报健康度与注册来源清单。</p>
+  <p class="lede">查看插件连通性、数据新鲜度与来源绑定。失败时保留上次可用快照。</p>
+  <p class="note-m">每分钟刷新健康状态 · <a href="/api/v1/connections">JSON 接口</a> · Agent 可调用 loomind_connections</p>
 </section>
-
-<h2>插件上报状态 <span class="h2n">{{ plugins | length }}</span></h2>
+<div id="connections-board" aria-live="polite">
+{% set labels = {'ok': '正常', 'partial': '部分失败', 'failed': '采集失败', 'offline': '上报超时', 'stale': '数据过期', 'unverified': '待验证', 'empty': '尚未采集', 'unbound': '未关联插件', 'manual': '人工维护', 'planned': '尚未接入'} %}
+{% set styles = {'ok': 'done', 'partial': 'wait', 'failed': 'fail', 'offline': 'fail', 'stale': 'wait', 'unverified': 'unknown', 'empty': 'unknown', 'unbound': 'unknown', 'manual': 'manual', 'planned': 'unknown'} %}
+<p class="note-m">状态计算时间：{{ generated_at }}</p>
+<h2>插件健康状态 <span class="h2n">{{ plugins | length }}</span></h2>
 <div class="conns">
-  {% for pid, pd in plugins.items() %}
+  {% for pd in plugins %}
   <article class="conn">
-    <div class="conn-head"><h3>{{ pid }}</h3><span class="tag st-{{ 'done' if pd.status == 'ok' else 'fail' }}">{{ pd.status }}</span></div>
-    <p class="conn-scope">最近上报：{{ pd.updated_at }}</p>
-    {% if pd.error %}<p class="conn-alert">{{ pd.error }}</p>{% endif %}
-    <div class="conn-meta"><div class="cm"><span>接口</span><b>/api/v1/ingest/{{ pid }}</b></div></div>
+    <div class="conn-head"><h3>{{ pd.name }}</h3><span class="tag st-{{ styles.get(pd.health, 'unknown') }}">{{ labels.get(pd.health, pd.health) }}</span></div>
+    <p class="conn-scope">{{ pd.reason }}</p>
+    {% if not pd.registered %}<p class="note-m">未注册：使用默认超时与新鲜度阈值。</p>{% endif %}
+    <div class="conn-meta">
+      <div class="cm"><span>插件 ID</span><b>{{ pd.plugin_id }}</b></div>
+      <div class="cm"><span>最近上报</span><b>{{ pd.last_report_at or '未收到协议上报' }}</b></div>
+      <div class="cm"><span>最近完整成功</span><b>{{ pd.last_success_at or '无' }}</b></div>
+      <div class="cm"><span>数据时间</span><b>{{ pd.data_at or '未知' }}</b></div>
+      <div class="cm"><span>近期完整成功率</span><b>{{ ('%.0f%%' | format(pd.recent_success_rate * 100)) if pd.recent_success_rate is not none else '未知' }}（{{ pd.recent_collection_count }} 次采集）</b></div>
+      <div class="cm"><span>连续非完整成功</span><b>{{ pd.consecutive_failures }}</b></div>
+      <div class="cm"><span>上报超时 / 数据过期</span><b>{{ pd.heartbeat_timeout_seconds }}s / {{ pd.stale_after_seconds }}s</b></div>
+      <div class="cm"><span>绑定来源</span><b>{{ pd.source_ids | join('、') or '无' }}</b></div>
+    </div>
+    {% if pd.retained_snapshot %}<p class="conn-alert">正在保留旧快照（{{ pd.snapshot_at }}），请勿作为本次成功结果。</p>{% endif %}
+    <p class="note-m"><a href="/api/v1/plugins/{{ pd.plugin_id | urlencode }}/reports">最近上报历史</a></p>
   </article>
   {% else %}
-  <p class="empty">尚未收到任何插件上报数据</p>
+  <p class="empty">尚未注册插件或收到采集快照。请按采集协议完成注册并上报。</p>
   {% endfor %}
 </div>
 
-{% if sources %}
 <h2>登记来源 <span class="h2n">{{ sources | length }}</span></h2>
 <div class="conns">
   {% for s in sources %}
   <article class="conn">
-    <div class="conn-head"><h3>{{ s.name }}</h3><span class="tag">{{ s.mode }}</span></div>
+    <div class="conn-head"><h3>{{ s.name }}</h3><span class="tag st-{{ styles.get(s.health, 'unknown') }}">{{ labels.get(s.health, s.health) }}</span></div>
     <p class="conn-scope">{{ s.scope }}</p>
     <p class="note-m">{{ s.note }}</p>
+    <p>{{ s.reason }}</p>
+    <div class="conn-meta">
+      <div class="cm"><span>来源 ID / 模式</span><b>{{ s.id }} / {{ s.mode }}</b></div>
+      <div class="cm"><span>采集插件</span><b>{{ s.plugin_id or '未关联' }}</b></div>
+      <div class="cm"><span>数据时间 / 条目数</span><b>{{ s.data_at or '未知' }} / {{ s.count if s.count is not none else '未知' }}</b></div>
+      <div class="cm"><span>最近完整成功</span><b>{{ s.last_success_at or '无' }}</b></div>
+    </div>
   </article>
+  {% else %}
+  <p class="empty">尚未登记来源。</p>
   {% endfor %}
 </div>
-{% endif %}
+</div>
 {% endblock %}

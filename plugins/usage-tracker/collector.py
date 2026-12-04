@@ -4,13 +4,23 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shlex
 import subprocess
-import urllib.request
+import sys
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from collector_sdk import build_report, deliver
+
+
+def _valid_usage(data: Any) -> bool:
+    if not isinstance(data, dict) or not isinstance(data.get("totals"), dict):
+        return False
+    total = data["totals"].get("totalTokens")
+    return isinstance(total, (int, float)) and total >= 0
 
 
 def _run_json_command(command: str, ssh_host: Optional[Dict[str, Any]] = None) -> Optional[Dict[str, Any]]:
@@ -27,13 +37,13 @@ def _run_json_command(command: str, ssh_host: Optional[Dict[str, Any]] = None) -
     except Exception:
         return None
     out = (res.stdout or "").strip()
-    if "{" not in out:
+    if res.returncode != 0 or "{" not in out:
         return None
     try:
         data = json.loads(out[out.index("{") :])
     except Exception:
         return None
-    if not (data.get("totals") or {}).get("totalTokens"):
+    if not _valid_usage(data):
         return None
     return data
 
@@ -46,7 +56,10 @@ def _fetch_source(src_cfg: Dict[str, Any], ssh_host: Optional[Dict[str, Any]] = 
         if p.exists():
             try:
                 data = json.loads(p.read_text(encoding="utf-8"))
-                return data if (data.get("totals") or {}).get("totalTokens") else None
+                if not _valid_usage(data):
+                    return None
+                data["_collector_file_at"] = datetime.fromtimestamp(p.stat().st_mtime).astimezone().isoformat(timespec="seconds")
+                return data
             except Exception:
                 return None
     if json_file and ssh_host and not cmd:
@@ -61,6 +74,7 @@ def aggregate_usage(cfg: Dict[str, Any], raw_samples: Optional[List[Tuple[str, s
     ssh_hosts = cfg.get("remote_ssh_hosts") or []
     cmd_template = str(cfg.get("command_template") or "").strip()
 
+    errors: List[str] = []
     samples: List[Tuple[str, str, Dict[str, Any]]] = list(raw_samples or [])
     if raw_samples is None:
         for entry in sources_cfg:
@@ -81,12 +95,16 @@ def aggregate_usage(cfg: Dict[str, Any], raw_samples: Optional[List[Tuple[str, s
             got = _fetch_source(src_cfg)
             if got:
                 samples.append((key, label, got))
+            else:
+                errors.append("%s: missing or invalid usage data" % key)
             for host_cfg in ssh_hosts:
                 remote_got = _fetch_source(src_cfg, ssh_host=host_cfg)
                 if remote_got:
                     rkey = "%s-%s" % (key, host_cfg.get("tag") or "remote")
                     rlabel = "%s (%s)" % (label, host_cfg.get("tag") or host_cfg.get("host") or "remote")
                     samples.append((rkey, rlabel, remote_got))
+                else:
+                    errors.append("%s (%s): missing or invalid usage data" % (key, host_cfg.get("tag") or "remote"))
 
     agents: List[Dict[str, Any]] = []
     days: Dict[str, Dict[str, Any]] = {}
@@ -162,11 +180,23 @@ def aggregate_usage(cfg: Dict[str, Any], raw_samples: Optional[List[Tuple[str, s
                 }
             )
 
+    observed_times = []
+    for _, _, sample in samples:
+        for candidate in (sample.get("data_at"), sample.get("generated_at"), sample.get("generated"), sample.get("_collector_file_at")):
+            try:
+                stamp = datetime.fromisoformat(str(candidate))
+                if stamp.tzinfo is not None:
+                    observed_times.append(stamp)
+                    break
+            except ValueError:
+                pass
     tot_tokens = sum(a["tokens"] for a in agents)
     tot_cost = round(sum(a["cost"] for a in agents), 2)
     return {
         "generated": datetime.now().astimezone().strftime("%Y-%m-%d %H:%M"),
-        "pc_status": "ok",
+        "data_at": min(observed_times).isoformat() if observed_times else None,
+        "pc_status": "failed" if not samples else ("partial" if errors else "ok"),
+        "collection_errors": errors or ([] if samples else ["No usage sources collected"]),
         "sources": agents,
         "days": days,
         "day_cost": day_cost,
@@ -176,18 +206,6 @@ def aggregate_usage(cfg: Dict[str, Any], raw_samples: Optional[List[Tuple[str, s
     }
 
 
-def push_ingest(server_url: str, token: str, payload: Dict[str, Any], plugin_id: str = "usage-tracker") -> None:
-    url = "%s/api/v1/ingest/%s" % (server_url.rstrip("/"), plugin_id)
-    body = json.dumps({"status": "ok", "error": "", "payload": payload}, ensure_ascii=False).encode("utf-8")
-    headers = {"Content-Type": "application/json"}
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        if resp.status >= 400:
-            raise RuntimeError("Ingest failed with HTTP %d" % resp.status)
-
-
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Loomind usage-tracker plugin")
     parser.add_argument("--config", required=True, help="Path to plugin config JSON")
@@ -195,17 +213,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
-    payload = aggregate_usage(cfg)
-    if args.dry_run:
-        print(json.dumps({"status": "ok", "error": "", "payload": payload}, ensure_ascii=False, indent=2))
-        return 0
+    try:
+        payload = aggregate_usage(cfg)
+        report = build_report(payload, payload["pc_status"], "; ".join(payload["collection_errors"]), data_at=payload["data_at"])
+    except Exception as exc:
+        payload = {}
+        report = build_report({}, "failed", "Usage collection failed: %s" % exc)
+    return deliver(cfg, "usage-tracker", report, args.dry_run, count=len(payload.get("sources", [])))
 
-    token_env = cfg.get("token_env") or "LOOMIND_WRITE_TOKEN"
-    token = os.environ.get(token_env, "")
-    plugin_id = str(cfg.get("plugin_id") or "usage-tracker").strip() or "usage-tracker"
-    push_ingest(cfg.get("server_url") or "http://127.0.0.1:8130", token, payload, plugin_id=plugin_id)
-    print("Ingested usage snapshot (%d sources)." % len(payload.get("sources") or []))
-    return 0
 
 
 if __name__ == "__main__":

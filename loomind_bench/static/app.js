@@ -333,10 +333,29 @@
 
   bindWorkbenchHandlers();
 
-  // SSE subscription on workbench page
+  async function refreshConnections() {
+    if (!connectionsBoard || document.hidden) return;
+    try {
+      var response = await fetch("/connections", { credentials: "same-origin" });
+      if (!response.ok || response.redirected) return;
+      var doc = new DOMParser().parseFromString(await response.text(), "text/html");
+      var next = doc.getElementById("connections-board");
+      if (next) connectionsBoard.innerHTML = next.innerHTML;
+    } catch (err) { /* Keep the last rendered diagnostics while disconnected. */ }
+  }
+
+  var connectionsBoard = document.getElementById("connections-board");
+  if (connectionsBoard) {
+    setInterval(refreshConnections, 60000);
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden) refreshConnections();
+    });
+  }
+
+  // SSE subscription on workbench and connections pages
   var nowBoard = document.getElementById("now-board");
   var sseBadge = document.getElementById("sse-status");
-  if (nowBoard && typeof EventSource !== "undefined") {
+  if ((nowBoard || connectionsBoard) && typeof EventSource !== "undefined") {
     var timer = null;
     var es = new EventSource("/api/v1/stream");
     es.onopen = function () {
@@ -353,13 +372,23 @@
     };
     es.addEventListener("update", function () {
       if (timer) clearTimeout(timer);
-      timer = setTimeout(refreshNowBoard, 250);
+      timer = setTimeout(connectionsBoard ? refreshConnections : refreshNowBoard, 250);
     });
   }
 
   // W3C WebMCP progressive tool registration for browser-native agents
   if (typeof navigator !== "undefined" && navigator.modelContext && typeof navigator.modelContext.registerTool === "function") {
     var tools = [
+      {
+        name: "loomind_connections",
+        description: "Get collector health, source bindings, freshness and diagnostics.",
+        inputSchema: { type: "object", properties: {} },
+        execute: async function () {
+          var r = await fetch("/api/v1/connections");
+          if (!r.ok) throw new Error("Connection diagnostics unavailable (HTTP " + r.status + ")");
+          return await r.json();
+        }
+      },
       {
         name: "loomind_status",
         description: "Get Loomind focus, available projects, active claims, blocked decisions, and recent events.",

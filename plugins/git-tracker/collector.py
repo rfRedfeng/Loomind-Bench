@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import shlex
 import subprocess
 import sys
-import urllib.error
-import urllib.request
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from collector_sdk import build_report, deliver
 
 
 def _run_cmd(args: List[str], timeout: int = 25) -> Tuple[Optional[int], str, str]:
@@ -68,12 +69,15 @@ def collect_repo(repo_cfg: Dict[str, Any]) -> Dict[str, Any]:
             "error": head_err or "not a git repository",
         }
 
-    _, branch, _ = _git_exec(repo_cfg, ["rev-parse", "--abbrev-ref", "HEAD"])
+    rc_branch, branch, err_branch = _git_exec(repo_cfg, ["rev-parse", "--abbrev-ref", "HEAD"])
     _, remote, _ = _git_exec(repo_cfg, ["remote", "get-url", "origin"])
-    _, st_out, _ = _git_exec(repo_cfg, ["status", "--porcelain=v2", "--branch", "-uno"])
-    _, n30_out, _ = _git_exec(repo_cfg, ["rev-list", "--count", "--since=30.days", "HEAD"])
-    _, log_out, _ = _git_exec(repo_cfg, ["log", "-12", "--pretty=format:%h|%ad|%ct|%s", "--date=short"])
+    rc_status, st_out, err_status = _git_exec(repo_cfg, ["status", "--porcelain=v2", "--branch", "-uno"])
+    rc_count, n30_out, err_count = _git_exec(repo_cfg, ["rev-list", "--count", "--since=30.days", "HEAD"])
+    rc_log, log_out, err_log = _git_exec(repo_cfg, ["log", "-12", "--pretty=format:%h|%ad|%ct|%s", "--date=short"])
 
+    errors = [err or label for rc, err, label in (
+        (rc_branch, err_branch, "branch read failed"), (rc_status, err_status, "status read failed"),
+        (rc_count, err_count, "commit count failed"), (rc_log, err_log, "log read failed")) if rc != 0]
     dirty = 0
     ahead: Optional[int] = None
     behind: Optional[int] = None
@@ -120,19 +124,8 @@ def collect_repo(repo_cfg: Dict[str, Any]) -> Dict[str, Any]:
         "last_commit": commits[0]["s"] if commits else None,
         "commits": commits,
         "head": "" if internal else head_out[:12],
+        **({"error": "; ".join(errors)} if errors else {}),
     }
-
-
-def push_ingest(server_url: str, token: str, plugin_id: str, payload: Dict[str, Any], status: str = "ok", error: str = "") -> None:
-    url = server_url.rstrip("/") + "/api/v1/ingest/" + plugin_id
-    body = json.dumps({"status": status, "error": error, "payload": payload}, ensure_ascii=False).encode("utf-8")
-    headers = {"Content-Type": "application/json"}
-    if token:
-        headers["Authorization"] = "Bearer " + token
-    req = urllib.request.Request(url, data=body, headers=headers, method="POST")
-    with urllib.request.urlopen(req, timeout=20) as resp:
-        if resp.status >= 400:
-            raise RuntimeError("Ingest failed with HTTP %d" % resp.status)
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -157,22 +150,12 @@ def main(argv: Optional[List[str]] = None) -> int:
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "projects": projects_out,
     }
-    if args.dry_run:
-        print(json.dumps({"status": "ok" if not errors else "partial", "error": "; ".join(errors), "payload": payload}, ensure_ascii=False, indent=2))
-        return 0
+    if not projects_out:
+        errors.append("No repositories configured")
+    valid = sum(1 for block in projects_out.values() if block.get("is_repo") and not block.get("error"))
+    status = "failed" if not valid else ("partial" if errors else "ok")
+    return deliver(cfg, "git-tracker", build_report(payload, status, "; ".join(errors)), args.dry_run, count=valid)
 
-    token_env = cfg.get("token_env") or "LOOMIND_WRITE_TOKEN"
-    token = os.environ.get(token_env, "")
-    push_ingest(
-        cfg.get("server_url") or "http://127.0.0.1:8130",
-        token,
-        "git-tracker",
-        payload,
-        status="ok" if not errors else "partial",
-        error="; ".join(errors),
-    )
-    print("Ingested %d repository snapshots." % len(projects_out))
-    return 0
 
 
 if __name__ == "__main__":

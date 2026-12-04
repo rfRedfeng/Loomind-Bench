@@ -4,9 +4,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
+import sys
 import re
-import urllib.request
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -45,6 +44,10 @@ def parse_markdown_note(path: Path) -> Dict[str, Any]:
     }
 
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from collector_sdk import build_report, deliver
+
+
 def main(argv: Optional[List[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Optional markdown-notes collector")
     parser.add_argument("--config", required=True, help="Path to plugin config JSON")
@@ -54,32 +57,24 @@ def main(argv: Optional[List[str]] = None) -> int:
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
     ndir = Path(cfg.get("notes_dir") or "").expanduser()
     items: List[Dict[str, Any]] = []
-    if ndir.exists():
+    errors = []
+    if cfg.get("notes_dir") and ndir.is_dir():
         for md_file in sorted(ndir.glob("*.md"), key=lambda p: p.stat().st_mtime, reverse=True):
-            items.append(parse_markdown_note(md_file))
+            try:
+                items.append(parse_markdown_note(md_file))
+            except Exception as exc:
+                errors.append("%s: %s" % (md_file.name, exc))
 
     payload = {
         "kind": "ideas",
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "items": items,
     }
-    if args.dry_run:
-        print(json.dumps({"status": "ok", "error": "", "payload": payload}, ensure_ascii=False, indent=2))
-        return 0
+    if not cfg.get("notes_dir") or not ndir.is_dir():
+        errors.append("Notes directory does not exist")
+    status = ("partial" if items else "failed") if errors else "ok"
+    return deliver(cfg, "markdown-notes", build_report(payload, status, "; ".join(errors)), args.dry_run, count=len(items))
 
-    token = os.environ.get(cfg.get("token_env") or "LOOMIND_WRITE_TOKEN", "")
-    plugin_id = str(cfg.get("plugin_id") or "markdown-notes").strip() or "markdown-notes"
-    url = "%s/api/v1/ingest/%s" % ((cfg.get("server_url") or "http://127.0.0.1:8130").rstrip("/"), plugin_id)
-    req = urllib.request.Request(
-        url,
-        data=json.dumps({"status": "ok", "error": "", "payload": payload}, ensure_ascii=False).encode("utf-8"),
-        headers={"Content-Type": "application/json", **({"Authorization": "Bearer " + token} if token else {})},
-        method="POST",
-    )
-    with urllib.request.urlopen(req, timeout=20):
-        pass
-    print("Ingested %d notes." % len(items))
-    return 0
 
 
 if __name__ == "__main__":

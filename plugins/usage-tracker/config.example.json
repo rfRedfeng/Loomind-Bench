@@ -15,5 +15,17 @@
       "json_file": "/path/to/usage/agent-beta.json"
     }
   ],
-  "remote_ssh_hosts": []
+  "remote_ssh_hosts": [],
+  "registration": {
+    "name": "usage-tracker",
+    "heartbeat_timeout_seconds": 3600,
+    "stale_after_seconds": 86400,
+    "sources": [
+      {
+        "id": "usage-tracker",
+        "name": "usage-tracker snapshot",
+        "scope": "Grouped snapshot from the configured inputs"
+      }
+    ]
+  }
 }

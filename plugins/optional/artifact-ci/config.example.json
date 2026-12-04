@@ -5,5 +5,17 @@
   "version_files": {
     "target-a": "/path/to/artifacts/target-a/version.txt"
   },
-  "ci_report_path": "/path/to/ci/out/report.json"
+  "ci_report_path": "/path/to/ci/out/report.json",
+  "registration": {
+    "name": "artifact-ci",
+    "heartbeat_timeout_seconds": 3600,
+    "stale_after_seconds": 86400,
+    "sources": [
+      {
+        "id": "artifact-ci",
+        "name": "artifact-ci snapshot",
+        "scope": "Grouped snapshot from the configured inputs"
+      }
+    ]
+  }
 }

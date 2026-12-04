@@ -2,18 +2,16 @@
 
 Loomind core never embeds user-specific repository paths, SSH hosts, or AI CLI log locations. All environment-specific collection lives in isolated plugins that run standalone (cron, systemd timer, or local desktop task) and report snapshots over HTTP.
 
-## Standard Ingest Contract
+## Standard Collector Protocol v1
 
-- **Endpoint**: `POST <server_url>/api/v1/ingest/<plugin_id>`
-- **Auth**: `Authorization: Bearer <write_token>` (token value read from env var named in `token_env`, typically `LOOMIND_WRITE_TOKEN`)
-- **Body**:
-  ```json
-  {
-    "status": "ok",
-    "error": "",
-    "payload": { "...": "plugin-specific JSON object" }
-  }
-  ```
+The authoritative contract is [PROTOCOL.md](PROTOCOL.md), covering registration, source ownership, snapshots, heartbeats, retries, health states, migration, and troubleshooting.
+
+1. `POST /api/v1/plugins/<plugin_id>/register` registers metadata, timeout/freshness thresholds and source bindings.
+2. `POST /api/v1/ingest/<plugin_id>` submits `{schema_version, report_id, collected_at, data_at, status, error, source_results, payload}`.
+3. `GET /api/v1/connections` and MCP `loomind_connections` expose collector and source health.
+4. `GET /api/v1/plugins/<plugin_id>/reports` exposes the latest 100 reports.
+
+Use Bearer write authentication for registration/ingest and read authentication for queries when site auth is enabled. Bundled collectors share the standard-library `collector_sdk.py` client and automatically register before delivery. Keep this file and the directory structure when copying collectors. Legacy `{status, error, payload}` requests remain accepted, with missing freshness evidence marked unverified.
 
 ## Available Plugins
 

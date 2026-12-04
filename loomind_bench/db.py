@@ -12,6 +12,8 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from .config import SiteConfig
+from .connections import ConnectionsMixin, validate_plugin_id
+from .schemas import IngestRequest
 from .events import EventBus
 from .validator import (
     redact_text,
@@ -84,7 +86,7 @@ def _first_action(next_text: str) -> str:
     return parts[0] if parts else (next_text or "").strip()
 
 
-class LoomindDB:
+class LoomindDB(ConnectionsMixin):
     """Thread-safe and process-safe SQLite workspace store."""
 
     def __init__(
@@ -227,6 +229,49 @@ class LoomindDB:
                     error TEXT DEFAULT '',
                     updated_at TEXT NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS plugin_registry (
+                    plugin_id TEXT PRIMARY KEY,
+                    name TEXT NOT NULL,
+                    heartbeat_timeout_seconds INTEGER NOT NULL,
+                    stale_after_seconds INTEGER NOT NULL,
+                    registered_at TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS plugin_runtime (
+                    plugin_id TEXT PRIMARY KEY,
+                    last_report_at TEXT NOT NULL,
+                    last_success_at TEXT,
+                    last_snapshot_at TEXT,
+                    data_at TEXT,
+                    collected_at TEXT,
+                    collection_status TEXT NOT NULL,
+                    report_status TEXT NOT NULL,
+                    error TEXT NOT NULL,
+                    consecutive_failures INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS source_runtime (
+                    source_id TEXT PRIMARY KEY,
+                    status TEXT NOT NULL,
+                    last_report_at TEXT NOT NULL,
+                    last_success_at TEXT,
+                    last_snapshot_at TEXT,
+                    data_at TEXT,
+                    error TEXT NOT NULL,
+                    count INTEGER,
+                    consecutive_failures INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS plugin_reports (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    plugin_id TEXT NOT NULL,
+                    report_id TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    error TEXT NOT NULL,
+                    received_at TEXT NOT NULL,
+                    collected_at TEXT,
+                    source_results_json TEXT NOT NULL,
+                    UNIQUE(plugin_id, report_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_plugin_reports_history ON plugin_reports(plugin_id, id DESC);
 
                 CREATE TABLE IF NOT EXISTS site_kv (
                     key TEXT PRIMARY KEY,
@@ -906,31 +951,42 @@ class LoomindDB:
         status: str = "ok",
         error: str = "",
         now_ts: Optional[float] = None,
+        schema_version: str = "1.0",
+        report_id: Optional[str] = None,
+        collected_at: Optional[str] = None,
+        data_at: Optional[str] = None,
+        source_results: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
         ts = now_ts if now_ts is not None else now_ts_val()
         now_iso = iso_from_ts(ts)
-        pid = (plugin_id or "").strip()
-        if not pid:
-            raise ValueError("plugin_id must not be empty")
+        pid = validate_plugin_id(plugin_id)
+        report = IngestRequest.model_validate(dict(schema_version=schema_version, report_id=report_id,
+            collected_at=collected_at, data_at=data_at, source_results=source_results or [],
+            status=status, error=error, payload=payload))
 
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
-                conn.execute(
-                    """
-                    INSERT INTO plugin_data (plugin_id, payload_json, status, error, updated_at)
-                    VALUES (?, ?, ?, ?, ?)
-                    ON CONFLICT(plugin_id) DO UPDATE SET
-                        payload_json = excluded.payload_json,
-                        status = excluded.status,
-                        error = excluded.error,
-                        updated_at = excluded.updated_at
-                    """,
-                    (pid, json.dumps(payload or {}, ensure_ascii=False), status, error, now_iso),
-                )
+                res, duplicate = self._record_plugin_report(conn, pid, report, ts)
+                if duplicate:
+                    conn.execute("COMMIT")
+                    return res
+                if status in ("ok", "partial"):
+                    conn.execute(
+                        """
+                        INSERT INTO plugin_data (plugin_id, payload_json, status, error, updated_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(plugin_id) DO UPDATE SET
+                            payload_json = excluded.payload_json,
+                            status = excluded.status,
+                            error = excluded.error,
+                            updated_at = excluded.updated_at
+                        """,
+                        (pid, json.dumps(payload or {}, ensure_ascii=False), status, error, now_iso),
+                    )
 
                 # If a plugin pushes idea documents (kind == 'ideas' + items list), merge safely into ideas table
-                if isinstance(payload, dict) and payload.get("kind") == "ideas" and isinstance(payload.get("items"), list):
+                if status in ("ok", "partial") and isinstance(payload, dict) and payload.get("kind") == "ideas" and isinstance(payload.get("items"), list):
                     for it in payload["items"]:
                         if not isinstance(it, dict) or not it.get("title"):
                             continue
@@ -969,7 +1025,6 @@ class LoomindDB:
                     pass
                 raise
 
-        res = {"ok": True, "plugin_id": pid, "status": status, "updated_at": now_iso}
         self._publish("ingest", res)
         return res
 
@@ -1080,6 +1135,14 @@ class LoomindDB:
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
+                if key == "sources" and isinstance(value, dict):
+                    old = conn.execute("SELECT value_json FROM site_kv WHERE key='sources'").fetchone()
+                    previous = json.loads(old[0]).get("sources", []) if old else []
+                    merged = {s["id"]: s for s in value.get("sources", [])}
+                    for source in previous:
+                        if source.get("plugin_id"):
+                            merged[source["id"]] = {**merged.get(source["id"], {}), **source}
+                    value = {**value, "sources": list(merged.values())}
                 conn.execute(
                     """
                     INSERT INTO site_kv (key, value_json, updated_at)
@@ -1170,4 +1233,12 @@ class LoomindDB:
             for act in actions[:80]:
                 lines.append("- %s（%s）" % (redact_text(act["title"], self.config), act["project_slug"] or act["project_label"]))
 
+        connections = self.get_connections()
+        lines.extend(["", "## 5. 数据连接", ""])
+        for plugin in connections["plugins"]:
+            lines.append("- `%s`: %s — %s（最近上报 %s）" % (
+                plugin["plugin_id"], plugin["health"], plugin["reason"], plugin["last_report_at"] or "无"))
+        for source in connections["sources"]:
+            lines.append("- 来源 `%s`: %s（插件 %s）" % (
+                source["id"], source["health"], source.get("plugin_id") or "未关联"))
         return "\n".join(lines) + "\n"

@@ -4,9 +4,9 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Union
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 DEFAULT_BANNED_PHRASES: List[str] = [
     "他让", "他说", "他问", "他定", "他要", "他确认", "他反馈",
@@ -29,15 +29,59 @@ DEFAULT_MODULES: Dict[str, bool] = {
 
 
 class CustomPageConfig(BaseModel):
-    """Extension hook for mounting instance-private Jinja2 pages without modifying core."""
+    """Extension hook for mounting instance-private Jinja2 pages without modifying core.
 
-    id: str
-    label: str
-    route: str
+    Validation runs at startup so a typo in site.json fails loudly with a readable
+    message instead of producing a blank page that looks like a broken install.
+    """
+
+    id: str = Field(pattern=r"^[a-z][a-z0-9_-]{1,29}$")
+    label: Union[str, Dict[str, str]] = ""
+    route: str = Field(pattern=r"^/[a-z][a-z0-9_-]*$")
     template: str
     kv_key: str = ""
     page_class: str = "page--wide"
     icon: str = ""
+    description: str = ""
+
+    @field_validator("template")
+    @classmethod
+    def _bare_template_name(cls, value: str) -> str:
+        txt = (value or "").strip()
+        if not txt:
+            raise ValueError("template is required (e.g. \"fitness.html\")")
+        if "/" in txt or "\\" in txt:
+            raise ValueError("template must be a bare filename, not a path: %r" % txt)
+        if not txt.endswith(".html"):
+            raise ValueError("template must end with .html: %r" % txt)
+        return txt
+
+    @field_validator("kv_key")
+    @classmethod
+    def _kv_key_shape(cls, value: str) -> str:
+        txt = (value or "").strip()
+        if txt and not txt.replace("-", "").replace("_", "").isalnum():
+            raise ValueError("kv_key may only contain letters, digits, '-' and '_': %r" % txt)
+        return txt
+
+    def label_for(self, locale: str = "") -> str:
+        """Resolve the navigation label for a locale.
+
+        Accepts either a plain string (rendered as-is, never translated) or a
+        {"zh-CN": "...", "en-US": "..."} mapping so one page can serve both
+        languages without touching gettext catalogues.
+        """
+        if isinstance(self.label, dict):
+            if locale and locale in self.label:
+                return str(self.label[locale])
+            for key in ("zh-CN", "en-US"):
+                if key in self.label:
+                    return str(self.label[key])
+            for candidate in self.label.values():
+                if candidate:
+                    return str(candidate)
+            return self.id
+        return str(self.label or self.id)
 
 
 class AuthConfig(BaseModel):

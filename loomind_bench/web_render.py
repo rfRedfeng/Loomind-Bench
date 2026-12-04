@@ -173,7 +173,7 @@ def md_to_html(md: str) -> Markup:
     return Markup("".join(out))
 
 
-def build_nav_context(config: SiteConfig, active: str, role: str) -> Dict[str, Any]:
+def build_nav_context(config: SiteConfig, active: str, role: str, locale: str = "") -> Dict[str, Any]:
     nav_main = [
         {"id": pid, "label": label, "href": href, "icon": ICONS.get(pid, ""), "active": pid == active}
         for pid, label, href in NAV_SPEC
@@ -184,7 +184,7 @@ def build_nav_context(config: SiteConfig, active: str, role: str) -> Dict[str, A
             nav_main.append(
                 {
                     "id": cp.id,
-                    "label": cp.label,
+                    "label": cp.label_for(locale),
                     "href": cp.route,
                     "icon": cp.icon or ICONS["custom"],
                     "active": cp.id == active,

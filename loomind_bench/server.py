@@ -471,7 +471,7 @@ def create_app(
                 request,
                 page_cfg.template,
                 page_cfg.id,
-                "工作空间 / %s" % page_cfg.label,
+                "工作空间 / %s" % page_cfg.label_for(),
                 role or "write",
                 q_tok,
                 {

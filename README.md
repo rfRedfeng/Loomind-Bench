@@ -1,97 +1,95 @@
 # Loomind-Bench
 
-**A shared workbench where humans and AI agents pick up work, claim it, and track it.**
+**一张人和 AI agent 共用的工作台：认领任务、写进展、看谁在做什么。**
 
-No chat logs. No "who is doing what" ambiguity. Just the state of work, readable and writable by both sides.
+不存聊天记录，只存状态。人和 agent 读同一份事实。
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
-[![MCP](https://img.shields.io/badge/MCP-2.0%20%7C%201.x%20compat-6E56CF)](https://modelcontextprotocol.io/)
+[![MCP](https://img.shields.io/badge/MCP-2.0%20%7C%201.x%20兼容-6E56CF)](https://modelcontextprotocol.io/)
 [![SQLite](https://img.shields.io/badge/SQLite-WAL-003B57?logo=sqlite&logoColor=white)](https://www.sqlite.org/)
-[![WebMCP](https://img.shields.io/badge/WebMCP-experimental-orange)](https://webmachinelearning.github.io/webmcp/)
+[![WebMCP](https://img.shields.io/badge/WebMCP-实验性-orange)](https://webmachinelearning.github.io/webmcp/)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-[中文说明](README.zh-CN.md)
-
 ---
 
-## Why
+## 解决什么问题
 
-When several agents and one human work on the same projects, three things break:
+几个 agent 加一个人同时推进多个项目时，三件事必然坏掉：
 
-| Problem | Without Loomind-Bench | With it |
+| 问题 | 没有它 | 有它 |
 |---|---|---|
-| Two agents pick the same task | Duplicate work or silent overwrite | Atomic claim with a 30-minute lease that auto-expires |
-| Project state lives in chat logs | Must re-read everything each session | One `loomind_status` call returns focus / available / claimed / blocked |
-| Finished work goes unnoticed | Someone has to forward it | Writing progress emits a timeline event |
-| Ideas sink into conversations | Lost | Structured records with type and stage |
-| Decisions stall | Discussed forever | Explicit open questions with options and evidence |
+| 两个 agent 领同一件事 | 重复劳动，或互相覆盖 | 原子认领 + 30 分钟租约，过期自动释放 |
+| 项目状态散在对话里 | 每次都要重新翻一遍 | 一个 `loomind_status` 拿到焦点 / 可领取 / 已领取 / 阻塞 |
+| 干完了没人知道 | 靠人转发 | 写入进展就产生一条时间线事件 |
+| 想法沉底 | 找不回来 | 结构化入库，带类型和阶段 |
+| 待拍板的事一直悬着 | 反复讨论 | 挂成明确的问题，带选项和依据 |
 
-It stores **conclusions, not conversations**: what state a project is in, what the next step is, what is waiting on a decision.
+它存**结论**，不存对话：项目到哪一步、下一步是什么、什么在等人决定。
 
 ---
 
-## Features
+## 四块能力
 
-### 1. Seven MCP tools
+### 一、七个 MCP 工具
 
-| Tool | Purpose |
+| 工具 | 作用 |
 |---|---|
-| `loomind_status` | Focus project, available, claimed (who / how long), blocked |
-| `loomind_claim` | Atomically claim a project (TTL lease) |
-| `loomind_release` | Release a claim |
-| `loomind_progress` | Record progress → updates `doing` + appends a timeline event |
-| `loomind_timeline` | What happened to a project in the last N days |
-| `loomind_idea` | Record an idea with type and stage in one call |
-| `loomind_decision` | Register an open decision with options and evidence |
+| `loomind_status` | 焦点项目 + 可领取 + 已领取（谁、多久）+ 阻塞项 |
+| `loomind_claim` | 原子领取（带租约） |
+| `loomind_release` | 归还 |
+| `loomind_progress` | 写进展 → 更新 `doing` + 追加时间线事件 |
+| `loomind_timeline` | 某个项目最近 N 天发生了什么 |
+| `loomind_idea` | 记想法，正文 / 类型 / 阶段一次写完 |
+| `loomind_decision` | 挂待拍板事项，带选项与依据 |
 
-Plus two MCP resources: `loomind://now` and `loomind://llms.txt`.
+另有 2 个 MCP resource：`loomind://now`、`loomind://llms.txt`。
 
-Works over **Streamable HTTP** (`/mcp`) and **stdio** (`python -m loomind_bench mcp`).
+传输支持 **Streamable HTTP**（`/mcp`）和 **stdio**（`python -m loomind_bench mcp`）。
 
-### 2. Web workbench
+### 二、Web 工作台
 
-12 server-rendered pages — zero build step, no bundler, no `node_modules`.
+12 个服务端渲染页面，**零构建**——没有打包步骤，没有 `node_modules`。
 
-- Live updates via SSE (`/api/v1/stream`)
-- Dark / light / auto themes with WCAG contrast checks
-- Keyboard navigation, skip-to-content, non-blocking toasts
-- Token auth (read token / write token) with cookie sessions
+- SSE 实时推送（`/api/v1/stream`），页面自动刷新
+- 深色 / 浅色 / 跟随系统，对比度按 WCAG 校验
+- 键盘导航、跳至主内容、非阻塞提示
+- 读写双 token + cookie 会话
 
-### 3. HTTP API
+### 三、HTTP API
 
 ```
-Read:   GET  /api/v1/status   /api/v1/timeline   /api/v1/stream
-Write:  POST /api/v1/claim    /release  /progress  /ideas  /decisions
-Machine entry points:  /now.json   /llms.txt
-Plugin ingest:         POST /api/v1/ingest/{plugin_id}
+读：  GET  /api/v1/status   /api/v1/timeline   /api/v1/stream
+写：  POST /api/v1/claim    /release  /progress  /ideas  /decisions
+机器入口：  /now.json   /llms.txt
+插件上报：  POST /api/v1/ingest/{plugin_id}
 ```
 
-### 4. WebMCP (experimental)
+### 四、WebMCP（实验）
 
-The same actions are registered in-page with `modelContext.registerTool`, so a **browser agent** can drive the workbench. CLI agents use `/mcp`; browser agents use the page. Both go through the same `/api/v1` surface.
+页面内用 `modelContext.registerTool` 把同样的动作暴露给**浏览器 agent**。命令行 agent 走 `/mcp`，浏览器 agent 走页面，后端是同一套 `/api/v1`。
 
-> Mounting point is `document.modelContext` per the W3C draft — the current code still references the legacy `navigator.modelContext`, so registration silently no-ops until fixed.
+> 按 W3C 草案，挂载点应是 `document.modelContext`；当前代码还写着旧的 `navigator.modelContext`，所以注册会静默失效，改两行即可。
 
 ---
 
-## Quick start
+## 快速开始
 
 ```bash
 uv venv .venv
 uv pip install --python .venv/bin/python -e ".[dev]"
 
-# Seed a demo instance (4 projects, 2 decisions, 2 ideas)
+# 生成演示实例（4 项目 / 2 决策 / 2 想法）
 .venv/bin/python -m loomind_bench init --demo
 
-# Health check
+# 健康检查
 .venv/bin/python -m loomind_bench doctor
 
-# Serve Web + MCP
+# 起服务（Web + MCP）
 .venv/bin/python -m loomind_bench serve --port 8123
 ```
 
-Or with plain pip:
+不用 uv 也行：
 
 ```bash
 python3 -m venv .venv
@@ -101,82 +99,82 @@ python -m loomind_bench init --demo
 python -m loomind_bench serve --port 8123
 ```
 
-### CLI
+### 命令行
 
 ```bash
-python -m loomind_bench init --demo      # initialize an instance + demo data
-python -m loomind_bench seed --file X    # import from a JSON seed
-python -m loomind_bench serve            # FastAPI + MCP over HTTP
+python -m loomind_bench init --demo      # 初始化实例 + 演示数据
+python -m loomind_bench seed --file X    # 从 JSON 种子导入
+python -m loomind_bench serve            # FastAPI + MCP（HTTP）
 python -m loomind_bench mcp              # MCP over stdio
-python -m loomind_bench doctor           # config + database health
-python -m loomind_bench export-oss       # export a clean, parameter-free tree
+python -m loomind_bench doctor           # 配置与数据库体检
+python -m loomind_bench export-oss       # 导出干净的可发布树
 ```
 
 ---
 
-## Architecture
+## 结构
 
 ```
-loomind_bench/            13 modules, ~3.5k lines
-├── db.py          1173   SQLite WAL, atomic leases (BEGIN IMMEDIATE)
-├── server.py       642   FastAPI routes + template rendering
-├── web_render.py   447   page composition
-├── mcp_server.py   270   MCP 2.0 (MCPServer) + 1.x fallback
+loomind_bench/            13 个模块，约 3500 行
+├── db.py          1173   SQLite WAL，原子租约（BEGIN IMMEDIATE）
+├── server.py       642   FastAPI 路由 + 模板渲染
+├── web_render.py   447   页面组装
+├── mcp_server.py   270   MCP 2.0（MCPServer）+ 1.x 回退
 ├── cli.py          191   init / seed / serve / mcp / doctor / export-oss
-├── config.py       170   site config
-├── seed.py         166   demo + seed import
-├── auth.py         156   tokens, cookies, CSRF, role context
-├── validator.py    124   writing-style validation on ingest
-├── events.py        70   SSE event bus
-├── schemas.py       53   Pydantic request bodies
-└── templates/       12 Jinja2 templates
-    static/          3 files
+├── config.py       170   站点配置
+├── seed.py         166   演示与种子导入
+├── auth.py         156   token、cookie、CSRF、角色上下文
+├── validator.py    124   入库文风校验
+├── events.py        70   SSE 事件总线
+├── schemas.py       53   Pydantic 请求体
+└── templates/       12 个 Jinja2 模板
+    static/          3 个文件
 
-plugins/              standalone, parameter-free collectors
-├── git-tracker         repo status and commits
-├── usage-tracker       ccusage token accounting
+plugins/             独立采集器，不依赖核心
+├── git-tracker         仓库状态与提交
+├── usage-tracker       ccusage 用量统计
 └── optional/
-    ├── artifact-ci     firmware / build artifacts
-    └── markdown-notes  markdown notes from a directory
+    ├── artifact-ci     固件 / 构建产物
+    └── markdown-notes  目录里的 md 笔记
 
-skills/               agent-facing operating manuals
-├── loomind-content-ops   conversation → records (style rules, length caps)
-├── loomind-dev-spec      architecture contract for code changes
-└── loomind-setup         install, register MCP, schedule jobs
+skills/              给 agent 看的操作手册
+├── loomind-content-ops   对话 → 入库（文风红线、字数上限）
+├── loomind-dev-spec      改代码 / 排页面的架构契约
+└── loomind-setup         安装、注册 MCP、配置定时任务
 ```
 
-**Data isolation**: everything mutable lives in `instance/` — `site.json`, the SQLite file, custom templates and styles. It is gitignored. The core package ships with zero user paths, credentials, or personal domains.
+**数据隔离**：所有可变的东西都在 `instance/`——`site.json`、SQLite 文件、自定义模板与样式，全部 gitignore。核心包不含任何用户路径、凭据或个人域名。
 
-**One dependency tree**: `fastapi`, `uvicorn`, `jinja2`, `mcp`. Storage is a single SQLite file. No external services.
+**依赖很轻**：`fastapi`、`uvicorn`、`jinja2`、`mcp`。存储就一个 SQLite 文件，没有外部服务。
 
 ---
 
-## Writing rules (enforced on ingest)
+## 入库文风（写入时校验）
 
-Records are written in a **third-person-free, objective workbench voice**. Chat paraphrases like "he said", "he asked me to" are rejected in favor of engineering phrases.
+记录用**零人称、客观工作台口吻**。聊天转述词（"他说"、"他让我"）会被拒，必须转成工程短语。
 
 | ❌ | ✅ |
 |---|---|
-| he said the data layer comes first | data layer first |
-| he asked to batch the OTA | OTA batching pending |
+| 他说数据层要先做 | 数据层优先 |
+| 他让我把 OTA 改成分批 | OTA 分批下发待实现 |
 
-Length caps: `doing` ≤ 35 chars, `next` ≤ 3 steps, `decision question` ≤ 25 chars, `action` ≤ 25 chars. No completion percentages. A commit is not a completion.
+字数上限：`doing` ≤ 35 字，`next` ≤ 3 步，`decision question` ≤ 25 字，`action` ≤ 25 字。不写完成百分比，提交不等于完成。
 
 ---
 
-## Status
+## 当前状态
 
-| Item | State |
+| 项 | 状态 |
 |---|---|
-| Local run | ✅ `init --demo` → `doctor` → `serve` all pass |
-| Storage | ✅ SQLite WAL with atomic leases |
-| MCP 2.0 | ✅ `/mcp` requires Bearer; 2.x primary, 1.x fallback kept |
-| WebMCP | ⚠️ mount point needs `document.modelContext` |
-| Packaging | ✅ package renamed to `loomind_bench` |
-| License | MIT |
+| 本地可跑 | ✅ `init --demo` → `doctor` → `serve` 全通 |
+| 存储 | ✅ SQLite WAL + 原子租约 |
+| MCP 2.0 | ✅ `/mcp` 需 Bearer；2.x 主用、1.x 回退保留 |
+| WebMCP | ⚠️ 挂载点需改为 `document.modelContext` |
+| 包名 | ✅ 已统一为 `loomind_bench` |
+| 许可证 | MIT |
 
 ---
 
-## License
+## 许可
 
-MIT — see [LICENSE](LICENSE).
+MIT — 见 [LICENSE](LICENSE)。

@@ -1,0 +1,31 @@
+/* Dark — inverted luminance, muted accent, translucent panels. */
+[data-theme="dark"] {
+  --c-bg:       26 24 22;
+  --c-panel:    34 31 28;
+  --c-panel2:   44 40 36;
+  --c-line:     58 53 47;
+  --c-ink:      236 230 222;
+  --c-dim:      168 158 146;
+  --c-faint:    124 115 105;
+  --c-accent:   217 137 87;
+  --c-accent2:  232 165 122;
+  --c-ok:       106 168 120;
+  --c-warn:     206 158 74;
+  --c-bad:      206 106 92;
+
+  --bg-image: none;
+  --bg-size: cover;
+  --bg-position: center;
+  --bg-repeat: no-repeat;
+  --bg-attachment: fixed;
+  --bg-blend: normal;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+               "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-size-base: 14px;
+  --line-height-base: 1.6;
+
+  --radius-card: 10px;
+  --panel-blur: none;
+}

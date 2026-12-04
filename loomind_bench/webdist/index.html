@@ -1,11 +1,20 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="warm">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Loomind</title>
-    <script type="module" crossorigin src="/assets/index-Bntm5RUL.js"></script>
-    <link rel="stylesheet" crossorigin href="/assets/index-DrbWdibh.css">
+    <script>
+      // Applied before first paint so a reload never flashes the default theme.
+      (function () {
+        try {
+          var t = localStorage.getItem("loomind_theme");
+          if (t) document.documentElement.setAttribute("data-theme", t);
+        } catch (e) {}
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-Cz6xDE-Q.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-4sWrkRXB.css">
   </head>
   <body>
     <div id="root"></div>

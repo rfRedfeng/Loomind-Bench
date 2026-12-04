@@ -1,25 +1,70 @@
 import { useState } from "react";
-import Shell from "../components/Shell";
-import { Card } from "../components/ui";
+import Layout from "../components/Layout";
+import Card from "../components/Card";
 import { getToken, setToken } from "../api";
-import { NAV, NAV_LOW } from "../App";
+import { THEMES, getTheme, applyTheme, getBackgroundImage, setBackgroundImage, ThemeId } from "../theme";
 
 export default function Settings() {
   const [token, setTok] = useState(getToken());
   const [saved, setSaved] = useState(false);
+  const [theme, setTheme] = useState<ThemeId>(getTheme());
+  const [bg, setBg] = useState(getBackgroundImage());
 
-  const save = () => {
+  const saveToken = () => {
     setToken(token.trim());
     setSaved(true);
     setTimeout(() => setSaved(false), 1500);
   };
 
+  const pickTheme = (id: ThemeId) => {
+    setTheme(id);
+    applyTheme(id);
+  };
+
+  const saveBg = () => {
+    setBackgroundImage(bg.trim());
+  };
+
   return (
-    <Shell nav={NAV} navLow={NAV_LOW} title="设置">
-      <div className="grid max-w-xl gap-4">
-        <Card className="p-4">
-          <h2 className="text-sm font-medium">写权限令牌</h2>
-          <p className="mt-1 text-xs text-dim">
+    <Layout title="设置">
+      <div className="grid max-w-2xl gap-4">
+        <Card header="外观">
+          <div className="grid gap-4">
+            <div>
+              <div className="label-dim mb-2">主题</div>
+              <div className="flex flex-wrap gap-2">
+                {THEMES.map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => pickTheme(t.id)}
+                    className={`btn ${theme === t.id ? "border-accent text-accent" : ""}`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <div className="label-dim mb-2">页面背景图（留空恢复主题默认）</div>
+              <div className="flex gap-2">
+                <input
+                  className="input"
+                  value={bg}
+                  onChange={(e) => setBg(e.target.value)}
+                  placeholder="https://… 或 /custom-static/bg.jpg"
+                />
+                <button className="btn shrink-0" onClick={saveBg}>应用</button>
+              </div>
+              <p className="mt-1 text-xs text-faint">
+                自定义图片放在 <code>instance/static/</code> 下，会以 /custom-static/ 提供。
+              </p>
+            </div>
+          </div>
+        </Card>
+
+        <Card header="写权限令牌">
+          <p className="text-xs text-dim">
             服务端开启认证后，写操作需要令牌。在 <code>instance/site.json</code> 的
             <code> auth.write_token</code> 里可以找到。令牌只存在本机浏览器。
           </p>
@@ -31,11 +76,11 @@ export default function Settings() {
             placeholder="粘贴 write_token"
           />
           <div className="mt-3 flex items-center gap-2">
-            <button className="btn-primary" onClick={save}>保存</button>
+            <button className="btn-primary" onClick={saveToken}>保存</button>
             {saved && <span className="text-xs text-ok">已保存</span>}
           </div>
         </Card>
       </div>
-    </Shell>
+    </Layout>
   );
 }

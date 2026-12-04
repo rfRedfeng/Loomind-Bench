@@ -1,8 +1,11 @@
-import { useEffect, useState } from "react";
-import Shell from "../components/Shell";
-import { Card, Empty, ErrorBox, Loading, Stat } from "../components/ui";
-import { api, UsagePayload } from "../api";
-import { NAV, NAV_LOW } from "../App";
+import Layout from "../components/Layout";
+import Card from "../components/Card";
+import Stat, { StatGrid } from "../components/Stat";
+import BarChart from "../components/BarChart";
+import DataTable, { Column } from "../components/DataTable";
+import { Async } from "../components/States";
+import { useUsage } from "../hooks/useData";
+import type { UsageSource } from "../api";
 
 export function compact(n?: number) {
   if (!n) return "0";
@@ -12,81 +15,49 @@ export function compact(n?: number) {
   return String(n);
 }
 
+const COLUMNS: Column<UsageSource>[] = [
+  { key: "name", label: "来源", render: (r) => r.name || r.key },
+  { key: "host", label: "位置" },
+  { key: "tokens", label: "tokens", align: "right", render: (r) => compact(r.tokens) },
+  { key: "cost", label: "成本", align: "right", render: (r) => "$" + (r.cost || 0).toFixed(2) },
+  { key: "last_day", label: "最后", align: "right" },
+];
+
 export default function Usage() {
-  const [data, setData] = useState<UsagePayload | null>(null);
-  const [err, setErr] = useState("");
-
-  useEffect(() => {
-    api.usage().then(setData).catch((e) => setErr(e.message));
-  }, []);
-
-  if (err) return <Shell nav={NAV} navLow={NAV_LOW} title="用量"><ErrorBox message={err} /></Shell>;
-  if (!data) return <Shell nav={NAV} navLow={NAV_LOW} title="用量"><Loading /></Shell>;
-
-  const t = data.totals || {};
-  const sources = data.sources || [];
-  const days = Object.entries(data.days || {}).sort(([a], [b]) => a.localeCompare(b));
-  const recent = days.slice(-14);
-  const maxDay = Math.max(1, ...recent.map(([, v]) => v));
+  const usage = useUsage();
 
   return (
-    <Shell nav={NAV} navLow={NAV_LOW} title="用量" subtitle={data.generated}>
-      <div className="grid gap-4">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <Stat label="累计 tokens" value={compact(t.tokens)} />
-          <Stat label="累计成本" value={"$" + ((t.cost || 0)).toFixed(2)} />
-          <Stat label="输入" value={compact(t.input)} />
-          <Stat label="输出" value={compact(t.output)} />
-        </div>
+    <Layout title="用量">
+      <Async state={usage}>
+        {(d) => {
+          const t = d.totals || {};
+          const days = Object.entries(d.days || {})
+            .sort(([a], [b]) => a.localeCompare(b))
+            .slice(-14)
+            .map(([label, value]) => ({ label, value }));
 
-        {recent.length > 0 && (
-          <Card className="p-4">
-            <div className="mb-3 text-xs text-dim">近 14 天</div>
-            <div className="flex h-28 items-end gap-1">
-              {recent.map(([d, v]) => (
-                <div key={d} title={`${d}: ${compact(v)}`} className="flex-1">
-                  <div className="rounded-t bg-accent/70" style={{ height: `${(v / maxDay) * 100}%` }} />
-                </div>
-              ))}
-            </div>
-            <div className="mt-1 flex justify-between text-[10px] text-faint">
-              <span>{recent[0]?.[0]}</span>
-              <span>{recent[recent.length - 1]?.[0]}</span>
-            </div>
-          </Card>
-        )}
+          return (
+            <div className="grid gap-4">
+              <StatGrid>
+                <Stat label="累计 tokens" value={compact(t.tokens)} />
+                <Stat label="累计成本" value={"$" + (t.cost || 0).toFixed(2)} />
+                <Stat label="输入" value={compact(t.input)} />
+                <Stat label="输出" value={compact(t.output)} />
+              </StatGrid>
 
-        <Card className="overflow-hidden">
-          <div className="border-b border-line bg-panel2/60 px-4 py-2 text-xs text-dim">
-            各来源（{sources.length}）
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="text-xs text-faint">
-                <tr className="border-b border-line">
-                  <th className="px-4 py-2 text-left font-normal">来源</th>
-                  <th className="px-4 py-2 text-left font-normal">位置</th>
-                  <th className="px-4 py-2 text-right font-normal">tokens</th>
-                  <th className="px-4 py-2 text-right font-normal">成本</th>
-                  <th className="px-4 py-2 text-right font-normal">最后</th>
-                </tr>
-              </thead>
-              <tbody>
-                {sources.map((s) => (
-                  <tr key={s.key} className="border-b border-line last:border-0">
-                    <td className="px-4 py-2">{s.name || s.key}</td>
-                    <td className="px-4 py-2 text-dim">{s.host}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">{compact(s.tokens)}</td>
-                    <td className="px-4 py-2 text-right tabular-nums">${(s.cost || 0).toFixed(2)}</td>
-                    <td className="px-4 py-2 text-right text-xs text-faint">{s.last_day}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </Card>
-        {sources.length === 0 && <Empty>还没有用量数据。</Empty>}
-      </div>
-    </Shell>
+              {days.length > 0 && (
+                <Card header="近 14 天">
+                  <BarChart data={days} format={compact} />
+                </Card>
+              )}
+
+              <Card header={`各来源（${(d.sources || []).length}）`} flush>
+                <DataTable columns={COLUMNS} rows={d.sources || []} rowKey={(r) => r.key} />
+              </Card>
+            </div>
+          );
+        }}
+      </Async>
+    </Layout>
   );
 }

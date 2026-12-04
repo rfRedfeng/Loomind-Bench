@@ -1,30 +1,38 @@
 /** @type {import('tailwindcss').Config} */
+
+// Every colour resolves to a CSS variable so a theme can be swapped at runtime
+// without rebuilding. Variables hold space-separated RGB channels, which is what
+// lets Tailwind's opacity modifiers (bg-accent/10) keep working.
+const v = (name) => `rgb(var(--c-${name}) / <alpha-value>)`;
+
 export default {
   content: ["./index.html", "./src/**/*.{ts,tsx}"],
   theme: {
     extend: {
       colors: {
-        // Warm-brown palette carried over from the old stylesheet so the
-        // visual identity survives the rewrite.
-        bg:      "#f7f3ec",
-        panel:   "#fffdf9",
-        panel2:  "#f2ece2",
-        line:    "#e2d9c9",
-        ink:     "#2b2621",
-        dim:     "#6b6157",
-        faint:   "#9a9086",
-        accent:  "#c2703d",
-        accent2: "#8f4f28",
-        ok:      "#3f7d4f",
-        warn:    "#a8761f",
-        bad:     "#a2493a",
+        bg:      v("bg"),
+        panel:   v("panel"),
+        panel2:  v("panel2"),
+        line:    v("line"),
+        ink:     v("ink"),
+        dim:     v("dim"),
+        faint:   v("faint"),
+        accent:  v("accent"),
+        accent2: v("accent2"),
+        ok:      v("ok"),
+        warn:    v("warn"),
+        bad:     v("bad"),
       },
       fontFamily: {
-        sans: ['-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto',
-               '"Noto Sans SC"', '"PingFang SC"', '"Microsoft YaHei"', 'sans-serif'],
-        mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
+        sans: "var(--font-sans)",
+        mono: "var(--font-mono)",
       },
-      borderRadius: { card: "10px" },
+      borderRadius: {
+        card: "var(--radius-card)",
+      },
+      fontSize: {
+        base: "var(--font-size-base)",
+      },
     },
   },
   plugins: [],

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -65,6 +66,17 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
         event_bus.set_loop(asyncio.get_running_loop())
+        # 上一次进程可能死在三个文件写到一半的时候。残留的 .txn 意味着页面
+        # 配置可能不一致，先回滚到上一份有效配置再对外服务。
+        try:
+            from loomind_bench.core import page_txn
+            for info in page_txn.recover_all(page_dir):
+                logging.getLogger(__name__).warning(
+                    "recovered unfinished page commit: %s -> %s",
+                    info.get("page"), info.get("restored"),
+                )
+        except Exception as exc:  # 恢复失败不能挡住启动
+            logging.getLogger(__name__).error("page recovery failed: %s", exc)
         async with mcp_session_manager.run():
             yield
         event_bus.set_loop(None)

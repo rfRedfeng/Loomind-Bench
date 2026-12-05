@@ -26,6 +26,7 @@ def definitions(pages_dir):
     system_ids = {p['id'] for p in SYSTEM_PAGES}
     system_routes = {p['route'] for p in SYSTEM_PAGES}
 
+    by_id = {p['id']: p for p in builtins}
     overridden = {p['id'] for p in custom}
     merged = [p for p in builtins if p['id'] not in overridden]
 
@@ -33,6 +34,11 @@ def definitions(pages_dir):
     for p in custom:
         if p['id'] in system_ids or p['route'] in system_routes:
             continue
+        # 只调过布局的页面没有 instance 版 binding.json。绑定属于页面定义，
+        # 不跟着布局走，所以这里回落到包里那份；否则组件会全部失去数据。
+        base = by_id.get(p['id'])
+        if base and not p.get('bindings'):
+            p['bindings'] = base.get('bindings') or {}
         merged.append(p)
 
     merged.sort(key=lambda r: (r.get('order', 100), r['id']))

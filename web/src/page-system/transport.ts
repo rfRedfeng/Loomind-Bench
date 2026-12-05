@@ -32,3 +32,18 @@ export function readTheme(): Promise<{version:number; colors:import('../theme').
     return res.json();
   });
 }
+
+export async function addComponent(id: string, type: string): Promise<{ id: string }> {
+  if (isStatic) throw new Error('静态版本不能新增组件');
+  return request(`/api/v1/pages/${encodeURIComponent(id)}/components`, {
+    method: 'POST',
+    body: JSON.stringify({ type }),
+  });
+}
+
+export async function removeComponent(id: string, componentId: string): Promise<void> {
+  if (isStatic) throw new Error('静态版本不能删除组件');
+  await request(`/api/v1/pages/${encodeURIComponent(id)}/components/${encodeURIComponent(componentId)}`, {
+    method: 'DELETE',
+  });
+}

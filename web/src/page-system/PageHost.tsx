@@ -7,11 +7,35 @@ import { ErrorBox, Loading, Empty } from '../components/States';
 import { useApi } from '../hooks/useApi';
 import { request } from '../api';
 import type { ComponentInstance, ComponentProps, ComponentRegistration, GridBox, PageLayout, PagePayload } from './types';
-import { readPage, writeData, isStatic } from './transport';
+import { readPage, writeData, addComponent, removeComponent, isStatic } from './transport';
 import { validateData, validateLayout, resolveBinding } from './validation';
 import { loadComponent } from './components';
 import ComponentBoundary from './ComponentBoundary';
 import ComponentPanel from './ComponentPanel';
+
+
+/**
+ * A component added from the catalogue has no `bind` yet, so there is nothing
+ * to resolve. Handing it `undefined` makes every list component throw on
+ * `.length`, which surfaces as "组件错误" on a card the user just placed.
+ *
+ * The empty value for its declared type renders as the component's own empty
+ * state instead — "暂无记录" rather than a stack trace.
+ */
+function emptyFor(schema: Record<string, unknown>): unknown {
+  const t = schema?.type;
+  if (Array.isArray(t)) {
+    if (t.includes('array')) return [];
+    if (t.includes('number')) return 0;
+    if (t.includes('string')) return '';
+    return null;
+  }
+  if (t === 'array') return [];
+  if (t === 'number' || t === 'integer') return 0;
+  if (t === 'string') return '';
+  if (t === 'object') return {};
+  return null;
+}
 
 function Widget({instance, page, refresh, write}: {instance:ComponentInstance;page:PagePayload;refresh:()=>void;write?:ComponentProps['writeData']}) {
   const [entry,setEntry]=useState<ComponentRegistration>();
@@ -23,8 +47,9 @@ function Widget({instance, page, refresh, write}: {instance:ComponentInstance;pa
   },[instance.type]);
   if(error) throw new Error(error);
   if(!entry) return <Loading what="加载组件" />;
-  const data=resolveBinding(page.data,instance.bind);
-  validateData(entry.dataSchema,data);
+  const bound=instance.bind!==undefined&&instance.bind!=='';
+  const data=bound?resolveBinding(page.data,instance.bind):emptyFor(entry.dataSchema as Record<string,unknown>);
+  if(bound) validateData(entry.dataSchema,data);
   const View=entry.render;
   return <View data={data} config={instance.props||{}} autoHeight={instance.autoHeight} refresh={refresh} reload={refresh} writeData={write} />;
 }
@@ -84,7 +109,9 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
       return {layout:page.layout,error:(e as Error).message,repaired:0};
     }
   // Data refresh never reinitializes a user's draft layout.
-  },[page.id, definition.revision, storageKey]);
+  // components.length belongs here: adding or removing one changes the layout
+  // the same way a new revision does, and the draft must follow.
+  },[page.id, definition.revision, definition.components.length, storageKey]);
   const [saved,setSaved]=useState<PageLayout>(initial.layout);
   const [draft,setDraft]=useState<PageLayout>(initial.layout);
   const draftRef=useRef(draft);
@@ -116,9 +143,9 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
       <ComponentPanel
         components={definition.components}
         boxes={draft[breakpoint]||[]}
-        onAdd={id=>placement(id,'add')}
+        onAddType={addType}
         onToggle={id=>placement(id,'toggle')}
-        onRemove={id=>placement(id,'remove')}
+        onRemove={dropComponent}
         disabled={busy}
       />
     );
@@ -274,6 +301,26 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
     // Hidden boxes keep their exact coordinates and metadata through a drag.
     const boxes=current.map(box=>box.hidden?box:{...box,...moved.get(box.id)});
     applyLayout({...previous,[breakpoint]:boxes});
+  };
+  // Adding a type changes page.json on the server, so the whole page has to be
+  // refetched — the component list, the layout and the data all shift together.
+  const addType=async(type:string)=>{
+    if(busy)return;
+    setBusy(true);setError('');
+    try {
+      await addComponent(page.id,type);
+      refresh();
+    } catch(e) { setError((e as Error).message); }
+    finally { setBusy(false); }
+  };
+  const dropComponent=async(id:string)=>{
+    if(busy)return;
+    setBusy(true);setError('');
+    try {
+      await removeComponent(page.id,id);
+      refresh();
+    } catch(e) { setError((e as Error).message); }
+    finally { setBusy(false); }
   };
   const placement=(id:string,action:'add'|'toggle'|'remove')=>{
     if(!editing||busy)return;

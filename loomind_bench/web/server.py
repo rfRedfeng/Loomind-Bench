@@ -475,10 +475,20 @@ def create_app(
         if rec:
             definition = public_definition(rec, locale)
             if rec['components']:
-                builtin = Path(rec['path']).is_relative_to(BUILTIN_DIR)
-                payload = dict(data=business_data(page_id, store, cfg, request.state.locale_context), revision=0) if builtin else pages.read_data(page_id)
+                # Where the definition file lives says nothing about where the
+                # data comes from. Built-in pages compute their data from the
+                # business tables; only pages without a handler read site_kv.
+                # Letting the file location decide meant editing a page once
+                # (which writes an instance copy) silently emptied its data.
+                try:
+                    computed = business_data(page_id, store, cfg, request.state.locale_context)
+                    payload = dict(data=computed, revision=0)
+                    writable = False
+                except KeyError:
+                    payload = pages.read_data(page_id)
+                    writable = True
                 layout = pages.read_layout(page_id)
-                return dict(definition=definition, **{k: definition[k] for k in ('id', 'label', 'route')}, data=payload['data'], revision=payload['revision'], layout=layout['layout'], layout_revision=layout['revision'], capabilities=dict(writeData=not builtin, saveLayout=True))
+                return dict(definition=definition, **{k: definition[k] for k in ('id', 'label', 'route')}, data=payload['data'], revision=payload['revision'], layout=layout['layout'], layout_revision=layout['revision'], capabilities=dict(writeData=writable, saveLayout=True))
             return dict(definition, data=rec['data'], source='file')
         cp = next((p for p in cfg.custom_pages if p.id == page_id), None)
         if cp:
@@ -498,6 +508,50 @@ def create_app(
             raise HTTPException(status_code=422, detail='data and revision required')
         result = pages.write_data(page_id, body['data'], body.get('revision'))
         return result
+
+
+    @app.post('/api/v1/pages/{page_id}/components')
+    async def api_add_component(request: Request, page_id: str, body: dict):
+        """Add a component instance to a page.
+
+        The instance starts with no data binding — it renders blank until
+        someone points it at data. Guessing a path would show the wrong value
+        under the right label, which is harder to notice than an empty card.
+        """
+        role = _current_role(request)
+        if not cfg.auth.enabled or role == 'write':
+            pass
+        else:
+            raise HTTPException(status_code=403, detail='write token required')
+
+        from loomind_bench.core.page_components import ComponentError, add_component
+        page_dir = Path(getattr(cfg, 'config_file', 'instance/site.json')).parent / 'pages'
+        try:
+            return add_component(
+                page_dir,
+                page_id,
+                str(body.get('type') or ''),
+                body.get('props') if isinstance(body.get('props'), dict) else None,
+                body.get('size') if isinstance(body.get('size'), list) else None,
+            )
+        except ComponentError as exc:
+            raise HTTPException(status_code=404, detail=exc.as_dict())
+
+    @app.delete('/api/v1/pages/{page_id}/components/{component_id}')
+    async def api_remove_component(request: Request, page_id: str, component_id: str):
+        """Remove a component instance and its boxes from every breakpoint."""
+        role = _current_role(request)
+        if not cfg.auth.enabled or role == 'write':
+            pass
+        else:
+            raise HTTPException(status_code=403, detail='write token required')
+
+        from loomind_bench.core.page_components import ComponentError, remove_component
+        page_dir = Path(getattr(cfg, 'config_file', 'instance/site.json')).parent / 'pages'
+        try:
+            return remove_component(page_dir, page_id, component_id)
+        except ComponentError as exc:
+            raise HTTPException(status_code=404, detail=exc.as_dict())
 
     @app.get('/api/v1/pages/{page_id}/layout')
     async def api_page_layout(request: Request, page_id: str):

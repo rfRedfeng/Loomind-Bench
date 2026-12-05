@@ -11,12 +11,32 @@ SYSTEM_PAGES = [dict(id='connections', route='/connections', label='数据连接
 
 
 def definitions(pages_dir):
+    """Merge shipped pages with the user's copies.
+
+    An instance copy wins. Editing a built-in page has to write somewhere, and
+    the only writable place is `instance/`; if the packaged version took
+    precedence the edit would look like it did nothing.
+
+    A private page still cannot take over a system route (settings, connections)
+    — those are wired in the frontend, not described by a page.json.
+    """
     builtins = page_files.scan_pages(BUILTIN_DIR)
     custom = page_files.scan_pages(Path(pages_dir))
-    # Built-in routes are stable; a private page cannot shadow a system route.
-    routes = {p['route'] for p in builtins + SYSTEM_PAGES}
-    ids = {p['id'] for p in builtins + SYSTEM_PAGES}
-    return builtins + [p for p in custom if p['id'] not in ids and p['route'] not in routes]
+
+    system_ids = {p['id'] for p in SYSTEM_PAGES}
+    system_routes = {p['route'] for p in SYSTEM_PAGES}
+
+    overridden = {p['id'] for p in custom}
+    merged = [p for p in builtins if p['id'] not in overridden]
+
+    # Custom pages must not collide with a system id or route they do not own.
+    for p in custom:
+        if p['id'] in system_ids or p['route'] in system_routes:
+            continue
+        merged.append(p)
+
+    merged.sort(key=lambda r: (r.get('order', 100), r['id']))
+    return merged
 
 
 def business_data(page_id, db, cfg, locale=None):

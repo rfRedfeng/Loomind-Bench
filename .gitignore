@@ -18,3 +18,6 @@ instance-play/
 
 # 改造日志，不入库
 AGENT-MOUMENT.md
+
+# 真实数据副本，不入库
+instance-real/

@@ -47,11 +47,26 @@ function Widget({instance, page, refresh, write}: {instance:ComponentInstance;pa
   },[instance.type]);
   if(error) throw new Error(error);
   if(!entry) return <Loading what="加载组件" />;
-  const bound=instance.bind!==undefined&&instance.bind!=='';
-  const data=bound?resolveBinding(page.data,instance.bind):emptyFor(entry.dataSchema as Record<string,unknown>);
-  if(bound) validateData(entry.dataSchema,data);
-  const View=entry.render;
-  return <View data={data} config={instance.props||{}} autoHeight={instance.autoHeight} refresh={refresh} reload={refresh} writeData={write} />;
+  // Binding lives in binding.json now. The old `instance.bind` is still read
+  // as a fallback so pages that have not been migrated keep working.
+  const binding: Record<string,string> =
+    (page.bindings && page.bindings[instance.id]) ||
+    (instance.bind ? { data: instance.bind } : {});
+
+  const names = Object.keys(binding);
+  const bound = names.length > 0;
+  const inputs: Record<string,unknown> = {};
+  for (const name of names) inputs[name] = resolveBinding(page.data, binding[name]);
+
+  const data = bound
+    ? inputs.data
+    : emptyFor(entry.dataSchema as Record<string,unknown>);
+
+  // Only check the shape when this component declares what it wants.
+  if (bound && inputs.data !== undefined) validateData(entry.dataSchema, data);
+
+  const View = entry.render;
+  return <View inputs={inputs} data={data} config={instance.props||{}} autoHeight={instance.autoHeight} refresh={refresh} reload={refresh} writeData={write} />;
 }
 
 /**

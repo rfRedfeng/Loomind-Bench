@@ -61,7 +61,6 @@
     {
       "id": "projects-count",
       "type": "Metric",
-      "bind": "/summary/projects",
       "props": {
         "label": "项目",
         "heading": "项目"
@@ -82,7 +81,6 @@
     {
       "id": "available-count",
       "type": "Metric",
-      "bind": "/summary/available",
       "props": {
         "label": "可领取",
         "heading": "可领取"
@@ -103,7 +101,6 @@
     {
       "id": "claimed-count",
       "type": "Metric",
-      "bind": "/summary/claimed",
       "props": {
         "label": "已认领",
         "heading": "已认领"
@@ -124,7 +121,6 @@
     {
       "id": "blocked-count",
       "type": "Metric",
-      "bind": "/summary/blocked",
       "props": {
         "label": "待拍板",
         "tone": "warn",
@@ -146,7 +142,6 @@
     {
       "id": "focus",
       "type": "Detail",
-      "bind": "/focus",
       "props": {
         "title": "name",
         "tags": [
@@ -181,7 +176,6 @@
     {
       "id": "decisions",
       "type": "List",
-      "bind": "/blocked",
       "props": {
         "title": "question",
         "tags": "options",
@@ -203,7 +197,6 @@
     {
       "id": "projects",
       "type": "List",
-      "bind": "/projects",
       "props": {
         "title": "name",
         "tags": [

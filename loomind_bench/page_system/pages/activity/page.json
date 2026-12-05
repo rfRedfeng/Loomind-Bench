@@ -22,7 +22,6 @@
     {
       "id": "timeline",
       "type": "Timeline",
-      "bind": "/items",
       "props": {
         "date": "date",
         "time": "at",

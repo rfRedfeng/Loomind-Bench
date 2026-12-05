@@ -1,0 +1,23 @@
+{
+  "projects-count": {
+    "data": "/summary/projects"
+  },
+  "available-count": {
+    "data": "/summary/available"
+  },
+  "claimed-count": {
+    "data": "/summary/claimed"
+  },
+  "blocked-count": {
+    "data": "/summary/blocked"
+  },
+  "focus": {
+    "data": "/focus"
+  },
+  "decisions": {
+    "data": "/blocked"
+  },
+  "projects": {
+    "data": "/projects"
+  }
+}

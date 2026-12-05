@@ -26,7 +26,6 @@
     {
       "id": "main",
       "type": "List",
-      "bind": "/main",
       "props": {
         "title": "name",
         "tags": [
@@ -54,7 +53,6 @@
     {
       "id": "all",
       "type": "List",
-      "bind": "/others",
       "props": {
         "title": "name",
         "tags": [

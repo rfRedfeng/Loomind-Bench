@@ -23,6 +23,8 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from . import page_bindings
+
 log = logging.getLogger(__name__)
 
 # Keys the framework owns. Everything else is page data.
@@ -140,6 +142,19 @@ def load_page_file(path: Path) -> Dict[str, Any]:
         if not isinstance(bind, str) or (bind and not bind.startswith("/")) or re.search(r'~(?![01])', bind):
             raise PageFileError("%s: bind must be a JSON Pointer" % path.name)
 
+    # 绑定的两个来源：binding.json（正式）和 page.json 组件里的 bind（旧格式）。
+    # 旧格式在读取时转成绑定表，写回时不再产生 bind 字段。
+    bindings: Dict[str, Dict[str, str]] = {}
+    binding_file = path.parent / page_bindings.BINDING_FILE
+    if binding_file.exists():
+        bindings.update(page_bindings.load_binding(binding_file))
+    for comp in components:
+        legacy = comp.get("bind")
+        if isinstance(legacy, str) and legacy:
+            comp_id = comp["id"]
+            # binding.json 优先；没有才用旧字段
+            bindings.setdefault(comp_id, {"data": legacy})
+
     return {
         "id": page_id,
         "label": label or {"zh-CN": page_id},
@@ -150,6 +165,7 @@ def load_page_file(path: Path) -> Dict[str, Any]:
         "when": str(raw.get("when") or ""),
         "schema": raw.get("schema") or {},
         "components": components,
+        "bindings": bindings,
         "data": data,
         "path": str(path),
         "formatVersion": raw.get("formatVersion", 1),

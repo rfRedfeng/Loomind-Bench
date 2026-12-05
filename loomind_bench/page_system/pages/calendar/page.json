@@ -22,7 +22,6 @@
     {
       "id": "current",
       "type": "Calendar",
-      "bind": "/months/0",
       "props": {
         "title": "本月",
         "heading": "本月"
@@ -43,7 +42,6 @@
     {
       "id": "next",
       "type": "Calendar",
-      "bind": "/months/1",
       "props": {
         "title": "下月",
         "heading": "下月"

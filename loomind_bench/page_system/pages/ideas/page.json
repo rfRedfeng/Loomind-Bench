@@ -22,7 +22,6 @@
     {
       "id": "ideas",
       "type": "MasterDetail",
-      "bind": "/ideas",
       "props": {
         "listTitle": "title",
         "detailTitle": "title",

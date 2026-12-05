@@ -488,7 +488,16 @@ def create_app(
                     payload = pages.read_data(page_id)
                     writable = True
                 layout = pages.read_layout(page_id)
-                return dict(definition=definition, **{k: definition[k] for k in ('id', 'label', 'route')}, data=payload['data'], revision=payload['revision'], layout=layout['layout'], layout_revision=layout['revision'], capabilities=dict(writeData=writable, saveLayout=True))
+                return dict(
+                    definition=definition,
+                    **{k: definition[k] for k in ('id', 'label', 'route')},
+                    data=payload['data'],
+                    revision=payload['revision'],
+                    bindings=definition.get('bindings') or {},
+                    layout=layout['layout'],
+                    layout_revision=layout['revision'],
+                    capabilities=dict(writeData=writable, saveLayout=True),
+                )
             return dict(definition, data=rec['data'], source='file')
         cp = next((p for p in cfg.custom_pages if p.id == page_id), None)
         if cp:

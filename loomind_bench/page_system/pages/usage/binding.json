@@ -1,0 +1,20 @@
+{
+  "tokens": {
+    "data": "/totals/tokens"
+  },
+  "cost": {
+    "data": "/totals/cost"
+  },
+  "input": {
+    "data": "/totals/input"
+  },
+  "output": {
+    "data": "/totals/output"
+  },
+  "trend": {
+    "data": "/trend"
+  },
+  "sources": {
+    "data": "/sources"
+  }
+}

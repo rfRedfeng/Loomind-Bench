@@ -30,7 +30,6 @@
     {
       "id": "tokens",
       "type": "Metric",
-      "bind": "/totals/tokens",
       "props": {
         "label": "Token",
         "format": "compact",
@@ -52,7 +51,6 @@
     {
       "id": "cost",
       "type": "Metric",
-      "bind": "/totals/cost",
       "props": {
         "label": "花费",
         "format": "currency",
@@ -74,7 +72,6 @@
     {
       "id": "input",
       "type": "Metric",
-      "bind": "/totals/input",
       "props": {
         "label": "输入",
         "format": "compact",
@@ -96,7 +93,6 @@
     {
       "id": "output",
       "type": "Metric",
-      "bind": "/totals/output",
       "props": {
         "label": "输出",
         "format": "compact",
@@ -118,7 +114,6 @@
     {
       "id": "trend",
       "type": "BarChart",
-      "bind": "/trend",
       "props": {
         "title": "近 14 天",
         "heading": "趋势"
@@ -139,7 +134,6 @@
     {
       "id": "sources",
       "type": "DataTable",
-      "bind": "/sources",
       "props": {
         "columns": [
           {

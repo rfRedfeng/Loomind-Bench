@@ -8,11 +8,14 @@ export default function Layout({
   title,
   subtitle,
   actions,
+  sidebar,
   children,
 }: {
   title?: ReactNode;
   subtitle?: ReactNode;
   actions?: ReactNode;
+  /** Replaces the navigation column. Used by edit mode for the component panel. */
+  sidebar?: ReactNode;
   children: ReactNode;
 }) {
   const pages = usePageRegistry();
@@ -54,13 +57,19 @@ export default function Layout({
   return (
     <div className="flex min-h-screen">
       <a href="#main-content" className="sr-only focus:not-sr-only">跳至主内容</a>
-      <aside className="hidden w-[196px] shrink-0 border-r border-line bg-panel/80 px-3 py-4 md:block">
-        <div className="mb-6 px-2 text-lg font-semibold tracking-tight">
+      <aside className="hidden w-[196px] shrink-0 border-r border-line bg-panel/80 md:flex md:flex-col">
+        <div className="shrink-0 px-5 py-4 text-lg font-semibold tracking-tight">
           Loomind<span className="text-accent">.</span>
         </div>
-        <nav className="flex flex-col gap-0.5">{mainItems.map((i) => link(i))}</nav>
-        <div className="my-4 h-px bg-line" />
-        <nav className="flex flex-col gap-0.5">{lowItems.map((i) => link(i))}</nav>
+        {sidebar ? (
+          <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-4">{sidebar}</div>
+        ) : (
+          <div className="px-3 pb-4">
+            <nav className="flex flex-col gap-0.5">{mainItems.map((i) => link(i))}</nav>
+            <div className="my-4 h-px bg-line" />
+            <nav className="flex flex-col gap-0.5">{lowItems.map((i) => link(i))}</nav>
+          </div>
+        )}
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">

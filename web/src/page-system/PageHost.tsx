@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import GridLayout, { useContainerWidth, noCompactor, verticalCompactor, type Layout as GridItems } from 'react-grid-layout';
 import 'react-grid-layout/css/styles.css';
 import 'react-resizable/css/styles.css';
@@ -11,6 +11,7 @@ import { readPage, writeData, isStatic } from './transport';
 import { validateData, validateLayout, resolveBinding } from './validation';
 import { loadComponent } from './components';
 import ComponentBoundary from './ComponentBoundary';
+import ComponentPanel from './ComponentPanel';
 
 function Widget({instance, page, refresh, write}: {instance:ComponentInstance;page:PagePayload;refresh:()=>void;write?:ComponentProps['writeData']}) {
   const [entry,setEntry]=useState<ComponentRegistration>();
@@ -56,7 +57,7 @@ function clampLayout(layout:PageLayout, components:ComponentInstance[]):{layout:
   return {layout:next,repaired};
 }
 
-function Dashboard({page,refresh}:{page:PagePayload;refresh:()=>void}) {
+function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;onSidebar?:(node:ReactNode|null)=>void}) {
   const definition=page.definition!;
   const {width,containerRef,mounted}=useContainerWidth();
   const breakpoint=width<720?'mobile':'desktop';
@@ -106,6 +107,23 @@ function Dashboard({page,refresh}:{page:PagePayload;refresh:()=>void}) {
   const [notice,setNotice]=useState('');
   const [compatible,setCompatible]=useState(!initial.error);
   const [repairedNote,setRepairedNote]=useState(initial.repaired||0);
+  // Edit mode swaps the nav for the component panel. Rendered through a callback
+  // because Layout sits above Dashboard and owns the column.
+  useEffect(()=>{
+    if(!onSidebar) return;
+    if(!editing){ onSidebar(null); return; }
+    onSidebar(
+      <ComponentPanel
+        components={definition.components}
+        boxes={draft[breakpoint]||[]}
+        onAdd={id=>placement(id,'add')}
+        onToggle={id=>placement(id,'toggle')}
+        onRemove={id=>placement(id,'remove')}
+        disabled={busy}
+      />
+    );
+    return ()=>{ onSidebar(null); };
+  },[editing,draft,breakpoint,definition.components,busy]);
   // Content height per component, in px, reported by Widget.
   const [measured,setMeasured]=useState<Record<string,number>>({});
   const rowStep=48+16; // rowHeight + vertical margin from gridConfig
@@ -331,10 +349,6 @@ function Dashboard({page,refresh}:{page:PagePayload;refresh:()=>void}) {
       </div>
     </div>}
     {!editing&&<button type="button" className="btn-primary fixed bottom-6 right-6 z-30 flex h-12 w-12 items-center justify-center rounded-full p-0 shadow-sm" style={{bottom:'calc(1.5rem + env(safe-area-inset-bottom))'}} aria-label="编辑布局" title="编辑布局" disabled={!compatible} onClick={()=>{setEditing(true);setNotice('');}}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m16 3 5 5M4 15 15.5 3.5a3.5 3.5 0 0 1 5 5L9 20l-6 1 1-6Z" /></svg></button>}
-    {editing&&<div className="mb-5 grid gap-4 md:grid-cols-2">
-      <section aria-label="未使用的组件" className="rounded-card border border-line bg-panel p-4"><h2 className="mb-3 text-sm font-medium">未使用的组件</h2>{unused.length?<ul className="grid gap-2">{unused.map(instance=><li key={instance.id} className="flex items-center justify-between gap-3"><span className="min-w-0 text-sm">{labelFor(instance.id)}</span><button className="btn shrink-0" disabled={busy} onClick={()=>placement(instance.id,'add')}>添加</button></li>)}</ul>:<p className="text-sm text-dim">暂无未使用的组件。</p>}</section>
-      <section aria-label="已放置" className="rounded-card border border-line bg-panel p-4"><h2 className="mb-3 text-sm font-medium">已放置</h2>{placed.length?<ul className="grid gap-2">{placed.map(box=><li key={box.id} className="flex flex-wrap items-center justify-between gap-2"><span className="min-w-0 text-sm"><span className="mr-2 text-dim" aria-hidden="true">☰</span>{labelFor(box.id)}{box.hidden&&<span className="ml-2 text-xs text-dim">已隐藏</span>}</span><div className="flex gap-2"><button className="btn" disabled={busy} onClick={()=>placement(box.id,'toggle')}>{box.hidden?'显示':'隐藏'}</button><button className="btn" disabled={busy} onClick={()=>placement(box.id,'remove')}>移除</button></div></li>)}</ul>:<p className="text-sm text-dim">暂无已放置的组件。</p>}</section>
-    </div>}
     {notice&&<p role="status" className="mb-4 text-sm text-ok">{notice}</p>}
     {repairedNote>0&&!error&&<p role="status" className="mb-4 text-sm text-dim">有 {repairedNote} 个组件的尺寸被调整到这个页面要求的最小值，拖到合适大小后保存即可固定。</p>}
     {error&&<div className="mb-4"><ErrorBox message={error} /><div className="mt-2 flex flex-wrap gap-2"><button className="btn" onClick={reloadLayout}>重新读取已保存布局</button>{!compatible&&error.includes('尺寸限制')&&<button className="btn" onClick={previewMinimumSizes}>按最小尺寸预览</button>}</div></div>}
@@ -368,5 +382,6 @@ export default function PageHost({id}:{id:string}) {
     window.addEventListener('focus',refresh);
     return()=>{window.clearInterval(timer);window.removeEventListener('focus',refresh);};
   },[page.reload]);
-  return <Layout title={page.data?.label||'页面'}>{page.error?<ErrorBox message={page.error} onRetry={page.reload} />:page.data?.definition?<Dashboard key={id} page={page.data} refresh={page.reload} />:<Loading />}</Layout>;
+  const [sidebar,setSidebar]=useState<ReactNode|null>(null);
+  return <Layout title={page.data?.label||'页面'} sidebar={sidebar}>{page.error?<ErrorBox message={page.error} onRetry={page.reload} />:page.data?.definition?<Dashboard key={id} page={page.data} refresh={page.reload} onSidebar={setSidebar} />:<Loading />}</Layout>;
 }

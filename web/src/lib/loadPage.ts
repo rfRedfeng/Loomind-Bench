@@ -1,3 +1,4 @@
+import { assetUrl } from '../page-system/transport';
 /**
  * Loads an instance page component.
  *
@@ -41,11 +42,15 @@ export async function loadPageComponent(id: string): Promise<PageComponent | nul
     return null;
   }
 
+  const check = await fetch(assetUrl(`custom-pages/${encodeURIComponent(id)}.js`), { method: 'HEAD' });
+  if (check.status === 404) return null;
+  if (!check.ok) throw new Error(`无法读取页面组件（${check.status}）`);
+
   loaded.add(id);
 
   await new Promise<void>((resolve, reject) => {
     const el = document.createElement("script");
-    el.src = `/custom-pages/${id}.js`;
+    el.src = assetUrl(`custom-pages/${encodeURIComponent(id)}.js`);
     el.async = true;
 
     el.onload = () => resolve();

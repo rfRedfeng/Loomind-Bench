@@ -1,0 +1,68 @@
+{
+  "formatVersion": 1,
+  "schemaVersion": 1,
+  "revision": "1",
+  "id": "projects",
+  "route": "/projects",
+  "label": "项目",
+  "purpose": "查看主攻项目和按状态分组的项目",
+  "when": "业务数据更新后刷新",
+  "schema": {
+    "type": "object",
+    "required": [
+      "main",
+      "others"
+    ],
+    "properties": {
+      "main": {
+        "type": "array"
+      },
+      "others": {
+        "type": "array"
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "main",
+      "type": "ProjectList",
+      "bind": "/main",
+      "props": {
+        "title": "主攻项目"
+      },
+      "defaultSize": [
+        12,
+        5
+      ],
+      "minSize": [
+        4,
+        4
+      ],
+      "maxSize": [
+        12,
+        24
+      ]
+    },
+    {
+      "id": "all",
+      "type": "ProjectGroups",
+      "bind": "/others",
+      "props": {
+        "title": "其他项目"
+      },
+      "defaultSize": [
+        12,
+        9
+      ],
+      "minSize": [
+        4,
+        4
+      ],
+      "maxSize": [
+        12,
+        24
+      ]
+    }
+  ],
+  "order": 1
+}

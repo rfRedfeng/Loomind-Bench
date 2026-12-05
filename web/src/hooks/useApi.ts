@@ -26,13 +26,15 @@ export function useApi<T>(fn: () => Promise<T>, deps: unknown[] = []): Async<T> 
   }, []);
 
   useEffect(() => {
+    let current = true;
     setLoading(true);
     setError("");
     fn()
-      .then((d) => { if (alive.current) { setData(d); setLoading(false); } })
+      .then((d) => { if (alive.current && current) { setData(d); setLoading(false); } })
       .catch((e) => {
-        if (alive.current) { setError(e?.message || "加载失败"); setLoading(false); }
+        if (alive.current && current) { setError(e?.message || "加载失败"); setLoading(false); }
       });
+    return () => { current = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [...deps, nonce]);
 

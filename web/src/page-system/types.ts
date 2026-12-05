@@ -1,0 +1,10 @@
+import type { ComponentType } from 'react';
+export type Schema = Record<string, unknown>;
+export type ComponentInstance = { id: string; type: string; bind?: string; props?: Record<string, unknown>; defaultSize?: [number, number]; minSize?: [number, number]; maxSize?: [number, number] };
+export type PageDefinition = { id: string; route: string; label: string; purpose?: string; when?: string; formatVersion: number; schemaVersion: number; revision: string; schema: Schema; components: ComponentInstance[] };
+export type GridBox = { id: string; x: number; y: number; w: number; h: number; hidden?: boolean };
+export type PageLayout = { revision: string; desktop: GridBox[]; mobile: GridBox[] };
+export type PagePayload = { id: string; label: string; route: string; definition?: PageDefinition; data: unknown; revision: number; layout: PageLayout; layout_revision: number; capabilities: { writeData: boolean; saveLayout: boolean } };
+export type PageEntry = { id: string; route: string; label: string; kind: 'dashboard' | 'legacy' | 'system' };
+export type ComponentProps = { data: unknown; config: Record<string, unknown>; refresh: () => void; reload: () => void; writeData?: (data: unknown) => Promise<void> };
+export type ComponentRegistration = { id: string; name?: string; version?: string; dataSchema: Schema; defaultSize?: [number, number]; minSize?: [number, number]; maxSize?: [number, number]; render: ComponentType<ComponentProps> };

@@ -1,7 +1,7 @@
 import { ReactNode } from "react";
 import { NavLink } from "react-router-dom";
-import { NAV, NAV_LOW } from "../nav";
-import { useCustomPages } from "../hooks/useData";
+import { NAV } from "../nav";
+import { usePageRegistry } from "../page-system/PageRegistry";
 
 /** Desktop sidebar + mobile horizontal nav + content column. */
 export default function Layout({
@@ -15,22 +15,17 @@ export default function Layout({
   actions?: ReactNode;
   children: ReactNode;
 }) {
-  // Custom pages appear between the built-in pages and the low group,
-  // matching where they sit in the Jinja sidebar.
-  const custom = useCustomPages();
-  const customItems = (custom.data?.pages || []).map((p) => ({
-    id: p.id,
-    label: p.label,
-    to: p.route,
-  }));
-  const mainItems = [...NAV, ...customItems];
-  const all = [...mainItems, ...NAV_LOW];
+  const pages = usePageRegistry();
+  const mainItems = pages.filter(p=>p.kind!=='system').map(p=>({id:p.id,label:p.label,to:p.route}));
+  const lowItems = pages.filter(p=>p.kind==='system').map(p=>({id:p.id,label:p.label,to:p.route}));
+  const all = [...mainItems, ...lowItems];
 
   const link = (it: (typeof NAV)[number], mobile = false) =>
     mobile ? (
       <NavLink
         key={it.id}
         to={it.to}
+        end={it.to === "/"}
         className={({ isActive }) =>
           [
             "whitespace-nowrap rounded-full border px-3 py-1 text-xs",
@@ -58,13 +53,14 @@ export default function Layout({
 
   return (
     <div className="flex min-h-screen">
+      <a href="#main-content" className="sr-only focus:not-sr-only">跳至主内容</a>
       <aside className="hidden w-[196px] shrink-0 border-r border-line bg-panel/80 px-3 py-4 md:block">
         <div className="mb-6 px-2 text-lg font-semibold tracking-tight">
           Loomind<span className="text-accent">.</span>
         </div>
         <nav className="flex flex-col gap-0.5">{mainItems.map((i) => link(i))}</nav>
         <div className="my-4 h-px bg-line" />
-        <nav className="flex flex-col gap-0.5">{NAV_LOW.map((i) => link(i))}</nav>
+        <nav className="flex flex-col gap-0.5">{lowItems.map((i) => link(i))}</nav>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
@@ -80,7 +76,7 @@ export default function Layout({
             {all.map((i) => link(i, true))}
           </nav>
         </header>
-        <main className="min-w-0 flex-1 px-4 py-5 sm:px-6">{children}</main>
+        <main id="main-content" className="min-w-0 flex-1 px-4 py-5 sm:px-6">{children}</main>
       </div>
     </div>
   );

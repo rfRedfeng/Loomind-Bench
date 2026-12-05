@@ -188,8 +188,8 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         """Replace a page's data after validating it against the page schema.
 
         Pass the `revision` you read. If the stored revision has moved on, the
-        write is rejected as a conflict — re-read, merge, and try again. Omit
-        revision only for the first write of a brand new page.
+        write is rejected as a conflict — re-read, merge, and try again. Use
+        revision 0 for the first write of a brand new page.
 
         Returns the new revision and `shape`, so you can confirm what landed
         without another read.

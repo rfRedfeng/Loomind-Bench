@@ -1,0 +1,181 @@
+{
+  "formatVersion": 1,
+  "schemaVersion": 1,
+  "revision": "1",
+  "id": "usage",
+  "route": "/usage",
+  "label": "用量",
+  "purpose": "查看模型用量趋势及来源明细",
+  "when": "业务数据更新后刷新",
+  "schema": {
+    "type": "object",
+    "required": [
+      "totals",
+      "trend",
+      "sources"
+    ],
+    "properties": {
+      "totals": {
+        "type": "object"
+      },
+      "trend": {
+        "type": "array"
+      },
+      "sources": {
+        "type": "array"
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "tokens",
+      "type": "Metric",
+      "bind": "/totals/tokens",
+      "props": {
+        "label": "累计 tokens",
+        "format": "compact"
+      },
+      "defaultSize": [
+        3,
+        2
+      ],
+      "minSize": [
+        2,
+        2
+      ],
+      "maxSize": [
+        12,
+        6
+      ]
+    },
+    {
+      "id": "cost",
+      "type": "Metric",
+      "bind": "/totals/cost",
+      "props": {
+        "label": "累计成本",
+        "format": "currency"
+      },
+      "defaultSize": [
+        3,
+        2
+      ],
+      "minSize": [
+        2,
+        2
+      ],
+      "maxSize": [
+        12,
+        6
+      ]
+    },
+    {
+      "id": "input",
+      "type": "Metric",
+      "bind": "/totals/input",
+      "props": {
+        "label": "输入",
+        "format": "compact"
+      },
+      "defaultSize": [
+        3,
+        2
+      ],
+      "minSize": [
+        2,
+        2
+      ],
+      "maxSize": [
+        12,
+        6
+      ]
+    },
+    {
+      "id": "output",
+      "type": "Metric",
+      "bind": "/totals/output",
+      "props": {
+        "label": "输出",
+        "format": "compact"
+      },
+      "defaultSize": [
+        3,
+        2
+      ],
+      "minSize": [
+        2,
+        2
+      ],
+      "maxSize": [
+        12,
+        6
+      ]
+    },
+    {
+      "id": "trend",
+      "type": "BarChart",
+      "bind": "/trend",
+      "props": {
+        "title": "近 14 天",
+        "format": "compact"
+      },
+      "defaultSize": [
+        12,
+        5
+      ],
+      "minSize": [
+        4,
+        3
+      ],
+      "maxSize": [
+        12,
+        24
+      ]
+    },
+    {
+      "id": "sources",
+      "type": "DataTable",
+      "bind": "/sources",
+      "props": {
+        "title": "各来源",
+        "columns": [
+          {
+            "key": "name",
+            "label": "来源"
+          },
+          {
+            "key": "host",
+            "label": "位置"
+          },
+          {
+            "key": "tokens",
+            "label": "tokens",
+            "format": "compact"
+          },
+          {
+            "key": "cost",
+            "label": "成本",
+            "format": "currency"
+          },
+          {
+            "key": "last_day",
+            "label": "最后"
+          }
+        ]
+      },
+      "defaultSize": [
+        12,
+        6
+      ],
+      "minSize": [
+        4,
+        4
+      ],
+      "maxSize": [
+        12,
+        24
+      ]
+    }
+  ],
+  "order": 5
+}

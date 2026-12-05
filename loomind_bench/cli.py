@@ -179,104 +179,28 @@ def _seed_payload() -> dict:
 
 
 def cmd_page_new(args: argparse.Namespace) -> int:
-    import json as _json
-
-    site = _site_path(args)
-    data = _json.loads(site.read_text(encoding="utf-8"))
-    pages = list(data.get("custom_pages") or [])
-
-    page_id = args.id
-    if not page_id or not page_id[0].islower() or not all(
-        c.islower() or c.isdigit() or c in "_-" for c in page_id
-    ):
-        print("error: id must be lowercase letters/digits/_/- (%r)" % page_id, file=sys.stderr)
+    """Create a file-only workspace page; no database or site.json edits."""
+    from loomind_bench.core.page_files import ID_RE
+    from loomind_bench.core.page_store import _atomic_write
+    from loomind_bench.core.layout import auto_place, stack_layout
+    if not ID_RE.fullmatch(args.id):
+        print('error: invalid page id', file=sys.stderr)
         return 2
-
-    route = args.route or ("/" + page_id)
-    for existing in pages:
-        if existing.get("id") == page_id and not args.force:
-            print("error: page %r already exists (use --force)" % page_id, file=sys.stderr)
-            return 2
-        if existing.get("route") == route and existing.get("id") != page_id:
-            print("error: route %r already used by %r" % (route, existing.get("id")), file=sys.stderr)
-            return 2
-
-    label = {"zh-CN": args.label, "en-US": args.label_en} if args.label_en else args.label
-    entry = {
-        "id": page_id,
-        "label": label,
-        "route": route,
-        "template": page_id + ".html",
-        "kv_key": page_id,
-    }
-
-    replaced = False
-    for i, existing in enumerate(pages):
-        if existing.get("id") == page_id:
-            pages[i] = entry
-            replaced = True
-            break
-    if not replaced:
-        pages.append(entry)
-
-    data["custom_pages"] = pages
-    site.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-    seeded = False
-    db_path = site.parent / (data.get("db_path") or "loomind.db")
-    if db_path.exists():
-        import sqlite3
-
-        conn = sqlite3.connect(str(db_path))
-        row = conn.execute("SELECT 1 FROM site_kv WHERE key = ?", (page_id,)).fetchone()
-        if not row:
-            conn.execute(
-                "INSERT INTO site_kv (key, value_json, updated_at) VALUES (?, ?, datetime('now'))",
-                (page_id, json.dumps(_seed_payload(), ensure_ascii=False)),
-            )
-            conn.commit()
-            seeded = True
-        conn.close()
-
-    print("Created page %r" % page_id)
-    print("  route    %s" % route)
-    print("  data key site_kv[%r]%s" % (page_id, " (seeded)" if seeded else " (exists)"))
-    print()
-    print("Add data with:")
-    print("  sqlite3 %s \\" % db_path.relative_to(site.parent))
-    print("    \"UPDATE site_kv SET value_json='{\\\"items\\\":[{\\\"title\\\":\\\"第一条\\\"}]}' WHERE key='%s'\"" % page_id)
-    print()
-    print("Or from Python: store.set_kv(%r, {...})" % page_id)
+    directory = _site_path(args).parent / 'pages' / args.id
+    if directory.exists():
+        print('error: page directory already exists; existing data and layouts are preserved', file=sys.stderr)
+        return 2
+    definition = dict(formatVersion=1, schemaVersion=1, revision='1', id=args.id, route=args.route or '/'+args.id, label=args.label, purpose='说明页面用途', when='业务数据更新时', schema=dict(type='object', required=['body'], properties=dict(body=dict(type='string'))), components=[dict(id='body',type='Markdown',bind='/body',props=dict(title=args.label),defaultSize=[12,5],minSize=[3,2],maxSize=[12,20])])
+    for name, value in [('page',definition),('data',dict(body='开始记录。')),('layout',dict(revision='0', desktop=auto_place(definition['components']),mobile=stack_layout(definition['components'])))]:
+        _atomic_write(directory/(name+'.json'), json.dumps(value,ensure_ascii=False,indent=2)+'\n')
+    print('Created '+str(directory))
     return 0
 
 
 def cmd_page_list(args: argparse.Namespace) -> int:
-    import json as _json
-
-    site = _site_path(args)
-    data = _json.loads(site.read_text(encoding="utf-8"))
-    pages = data.get("custom_pages") or []
-    if not pages:
-        print("No custom pages defined.")
-        return 0
-
-    db_path = site.parent / (data.get("db_path") or "loomind.db")
-    keys = {}
-    if db_path.exists():
-        import sqlite3
-
-        conn = sqlite3.connect(str(db_path))
-        keys = {r[0]: r[1] for r in conn.execute("SELECT key, length(value_json) FROM site_kv")}
-        conn.close()
-
-    print("%-16s %-18s %-10s %s" % ("ID", "ROUTE", "KV SIZE", "LABEL"))
-    for cp in pages:
-        label = cp.get("label")
-        if isinstance(label, dict):
-            label = " / ".join(str(v) for v in label.values() if v)
-        size = keys.get(cp.get("kv_key") or cp.get("id") or "", 0)
-        print("%-16s %-18s %-10s %s" % (
-            cp.get("id"), cp.get("route"), ("%d B" % size) if size else "empty", label or "-"))
+    from loomind_bench.core.page_runtime import definitions
+    for rec in definitions(_site_path(args).parent/'pages'):
+        print('%s  %s  %s' % (rec['id'], rec['route'], rec['purpose']))
     return 0
 
 
@@ -387,33 +311,52 @@ def cmd_page_build(args: argparse.Namespace) -> int:
 
 
 def cmd_page_data(args: argparse.Namespace) -> int:
-    """Replace the data half of a page file, keeping label/route intact."""
-    import json as _json
-
-    site = _site_path(args)
-    path = site.parent / "pages" / (args.id + ".json")
-    if not path.exists():
-        print("error: %s not found (run `loomind page new %s` first)" % (path, args.id),
-              file=sys.stderr)
-        return 2
-
+    from loomind_bench.core.page_store import PageStore, PageError
+    cfg = load_config(args.config)
+    db = LoomindDB(cfg.resolved_db_path(), cfg)
     try:
-        payload = _json.loads(args.json)
-    except _json.JSONDecodeError as exc:
-        print("error: --json is not valid JSON (%s)" % exc, file=sys.stderr)
+        result = PageStore(db, _site_path(args).parent/'pages').write_data(args.id, json.loads(args.json), args.revision)
+    except (PageError, ValueError) as exc:
+        print('error: '+str(exc),file=sys.stderr)
         return 2
+    print(json.dumps(result,ensure_ascii=False))
+    return 0
 
-    if not isinstance(payload, dict):
-        print("error: --json must be an object", file=sys.stderr)
+
+def cmd_workspace_build(args: argparse.Namespace) -> int:
+    from loomind_bench.page_system.workspace import static_build
+    snapshots = None
+    if args.snapshot:
+        if not args.pages:
+            print('error: --snapshot requires explicit --pages',file=sys.stderr)
+            return 2
+        from loomind_bench.core.page_runtime import business_data, BUILTIN_DIR
+        cfg=load_config(args.config)
+        db=LoomindDB(cfg.resolved_db_path(),cfg)
+        builtin={p.parent.name for p in BUILTIN_DIR.glob('*/page.json')}
+        snapshots={id:business_data(id,db,cfg) for id in args.pages if id in builtin}
+    try:
+        result=static_build(_site_path(args).parent,Path(args.out),args.pages,snapshots)
+    except Exception as exc:
+        print('error: '+str(exc),file=sys.stderr)
         return 2
+    print('Built %d pages into %s'%(len(result),args.out))
+    return 0
 
-    current = _json.loads(path.read_text(encoding="utf-8"))
-    for key in ("label", "route", "order", "hidden"):
-        if key in current:
-            payload.setdefault(key, current[key])
 
-    path.write_text(_json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print("Updated %s" % path)
+def cmd_page_check(args: argparse.Namespace) -> int:
+    from loomind_bench.core.page_files import load_page_file
+    from loomind_bench.page_system.workspace import inspect_page
+    folder=_site_path(args).parent/'pages'/args.id
+    try:
+        rec=load_page_file(folder/'page.json')
+        data=json.loads((folder/'data.json').read_text(encoding='utf-8'))
+        layout=json.loads((folder/'layout.json').read_text(encoding='utf-8'))
+        inspect_page(rec,data,layout,folder.parent.parent/'components')
+    except Exception as exc:
+        print('error: '+str(exc),file=sys.stderr)
+        return 2
+    print('Page schema, bindings, components and layouts OK: '+args.id)
     return 0
 
 
@@ -490,8 +433,65 @@ def cmd_layout_auto(args: argparse.Namespace) -> int:
         print("error: %s exists, pass --force to overwrite" % out, file=sys.stderr)
         return 2
 
-    out.write_text(json.dumps(layout, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    from loomind_bench.core.page_store import PageStore, PageError
+    try:
+        revision = args.revision if out.exists() else 0
+        PageStore(None, site.parent/'pages').write_layout(args.id,layout,revision)
+    except Exception as exc:
+        print('error: '+str(exc),file=sys.stderr)
+        return 2
     print("wrote %s (%d components, no overlaps)" % (out, len(desktop)))
+    return 0
+
+
+def cmd_component_build(args: argparse.Namespace) -> int:
+    """Type-check trusted TSX before atomically replacing the IIFE artifact."""
+    import subprocess
+    import tempfile
+    from loomind_bench.core.page_files import ID_RE
+    if not __import__('re').fullmatch(r'[A-Za-z][A-Za-z0-9_-]*',args.id):
+        print('error: invalid component id',file=sys.stderr)
+        return 2
+    folder=_site_path(args).parent/'components'/args.id
+    repo=_repo_root()
+    source=folder/'index.tsx'
+    manifest=folder/'component.json'
+    try:
+        raw=json.loads(manifest.read_text(encoding='utf-8'))
+        if raw['id']!=args.id or not raw.get('dataSchema'):
+            raise ValueError('component manifest needs matching id and dataSchema')
+        import jsonschema
+        jsonschema.Draft202012Validator.check_schema(raw['dataSchema'])
+        source.read_text(encoding='utf-8')
+    except Exception as exc:
+        print('error: '+str(exc),file=sys.stderr)
+        return 2
+    node=shutil.which('node')
+    if not node:
+        print('error: Node is required for component development',file=sys.stderr)
+        return 2
+    tools=repo/'web'/'node_modules'
+    with tempfile.TemporaryDirectory(prefix='loomind-component-') as tmp:
+        temp=Path(tmp)
+        config=dict(compilerOptions=dict(target='ES2020',module='ESNext',moduleResolution='bundler',jsx='react',strict=True,noEmit=True,skipLibCheck=True,esModuleInterop=True,lib=['ES2020','DOM'],typeRoots=[str(tools/'@types')],baseUrl=str(repo/'web'),paths={'react':[str(tools/'@types/react')]}),files=[str(source.resolve())])
+        (temp/'tsconfig.json').write_text(json.dumps(config),encoding='utf-8')
+        result=subprocess.run([node,str(tools/'typescript/bin/tsc'),'-p',str(temp/'tsconfig.json')],capture_output=True,text=True)
+        if result.returncode:
+            print(result.stdout+result.stderr,file=sys.stderr)
+            return result.returncode
+        # Bridge React imports to the host's React 18 instance; never bundle a second copy.
+        exports=['useState','useEffect','useMemo','useCallback','useRef','useReducer','useContext','useLayoutEffect','createElement','Fragment','Component','createContext','memo','forwardRef','useId','useSyncExternalStore']
+        bridge='const React = window.React; export default React;\n'+''.join('export const %s = React.%s;\n'%(name,name) for name in exports)
+        (temp/'react.js').write_text(bridge,encoding='utf-8')
+        entry="import React from 'react'; import View from %s; window.__LOOMIND_COMPONENTS__ = window.__LOOMIND_COMPONENTS__ || {}; window.__LOOMIND_COMPONENTS__[%s] = View;"%(json.dumps(str(source.resolve())),json.dumps(args.id))
+        (temp/'entry.tsx').write_text(entry,encoding='utf-8')
+        result=subprocess.run([str(tools/'.bin/esbuild'),str(temp/'entry.tsx'),'--bundle','--format=iife','--jsx=transform','--jsx-factory=React.createElement','--jsx-fragment=React.Fragment','--inject:'+str(temp/'react.js'),'--alias:react='+str(temp/'react.js'),'--outfile='+str(temp/'index.js')],capture_output=True,text=True)
+        if result.returncode:
+            print(result.stderr,file=sys.stderr)
+            return result.returncode
+        from loomind_bench.core.page_store import _atomic_write
+        _atomic_write(folder/'index.js',(temp/'index.js').read_text(encoding='utf-8'))
+    print('Type-checked and built '+str(folder/'index.js'))
     return 0
 
 
@@ -533,6 +533,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_exp.add_argument("--force", action="store_true", help="Overwrite existing output directory")
     p_exp.set_defaults(func=cmd_export_oss)
 
+    p_build = sub.add_parser('build', help='Build a standalone static workspace without a database')
+    p_build.add_argument('--out', required=True)
+    p_build.add_argument('--config', default=None)
+    p_build.add_argument('--pages', nargs='+', default=None)
+    p_build.add_argument('--snapshot', action='store_true', help='Explicitly export selected dynamic business pages')
+    p_build.set_defaults(func=cmd_workspace_build)
+
     p_lay = sub.add_parser("layout", help="Validate or generate page layouts")
     lay_sub = p_lay.add_subparsers(dest="layout_cmd", required=True)
 
@@ -544,11 +551,24 @@ def build_parser() -> argparse.ArgumentParser:
     p_la = lay_sub.add_parser("auto", help="Generate a non-overlapping layout")
     p_la.add_argument("id")
     p_la.add_argument("--force", action="store_true")
+    p_la.add_argument("--revision",type=int,default=None,help="Required when replacing an existing layout")
     p_la.add_argument("--config", default=None)
     p_la.set_defaults(func=cmd_layout_auto)
 
+    p_component = sub.add_parser('component', help='Develop a reusable trusted TSX widget')
+    component_sub = p_component.add_subparsers(dest='component_cmd', required=True)
+    p_cb=component_sub.add_parser('build')
+    p_cb.add_argument('id')
+    p_cb.add_argument('--config',default=None)
+    p_cb.set_defaults(func=cmd_component_build)
+
     p_page = sub.add_parser("page", help="Manage instance-private custom pages")
     page_sub = p_page.add_subparsers(dest="page_cmd", required=True)
+
+    p_check = page_sub.add_parser('check', help='Validate schema, bindings, components and grid layouts')
+    p_check.add_argument('id')
+    p_check.add_argument('--config', default=None)
+    p_check.set_defaults(func=cmd_page_check)
 
     p_pnew = page_sub.add_parser("new", help="Create a custom page (config + empty data row)")
     p_pnew.add_argument("id", help="Page id, lowercase (e.g. fitness)")
@@ -568,6 +588,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_pd.add_argument("id")
     p_pd.add_argument("--json", required=True, help="JSON object, e.g. '{\"items\":[]}'")
     p_pd.add_argument("--config", default=None)
+    p_pd.add_argument("--revision", type=int, required=True)
     p_pd.set_defaults(func=cmd_page_data)
 
     p_plist = page_sub.add_parser("list", help="List custom pages")

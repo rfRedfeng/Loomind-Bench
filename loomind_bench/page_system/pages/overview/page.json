@@ -1,0 +1,203 @@
+{
+  "formatVersion": 1,
+  "schemaVersion": 1,
+  "revision": "1",
+  "id": "overview",
+  "route": "/",
+  "label": "协作总览",
+  "purpose": "查看当前焦点、项目协作与待决事项",
+  "when": "业务数据更新后刷新",
+  "schema": {
+    "type": "object",
+    "required": [
+      "summary",
+      "focus",
+      "blocked",
+      "projects"
+    ],
+    "properties": {
+      "summary": {
+        "type": "object",
+        "required": [
+          "projects",
+          "available",
+          "claimed",
+          "blocked"
+        ],
+        "properties": {
+          "projects": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "available": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "claimed": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blocked": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "focus": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "blocked": {
+        "type": "array"
+      },
+      "projects": {
+        "type": "array"
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "projects-count",
+      "type": "Metric",
+      "bind": "/summary/projects",
+      "props": {
+        "label": "项目"
+      },
+      "defaultSize": [
+        3,
+        2
+      ],
+      "minSize": [
+        2,
+        2
+      ],
+      "maxSize": [
+        12,
+        6
+      ]
+    },
+    {
+      "id": "available-count",
+      "type": "Metric",
+      "bind": "/summary/available",
+      "props": {
+        "label": "可领取"
+      },
+      "defaultSize": [
+        3,
+        2
+      ],
+      "minSize": [
+        2,
+        2
+      ],
+      "maxSize": [
+        12,
+        6
+      ]
+    },
+    {
+      "id": "claimed-count",
+      "type": "Metric",
+      "bind": "/summary/claimed",
+      "props": {
+        "label": "已认领"
+      },
+      "defaultSize": [
+        3,
+        2
+      ],
+      "minSize": [
+        2,
+        2
+      ],
+      "maxSize": [
+        12,
+        6
+      ]
+    },
+    {
+      "id": "blocked-count",
+      "type": "Metric",
+      "bind": "/summary/blocked",
+      "props": {
+        "label": "待拍板"
+      },
+      "defaultSize": [
+        3,
+        2
+      ],
+      "minSize": [
+        2,
+        2
+      ],
+      "maxSize": [
+        12,
+        6
+      ]
+    },
+    {
+      "id": "focus",
+      "type": "ProjectFocus",
+      "bind": "/focus",
+      "props": {
+        "title": "当前焦点"
+      },
+      "defaultSize": [
+        6,
+        5
+      ],
+      "minSize": [
+        3,
+        4
+      ],
+      "maxSize": [
+        12,
+        24
+      ]
+    },
+    {
+      "id": "decisions",
+      "type": "Decisions",
+      "bind": "/blocked",
+      "props": {
+        "title": "等你拍板"
+      },
+      "defaultSize": [
+        6,
+        5
+      ],
+      "minSize": [
+        3,
+        4
+      ],
+      "maxSize": [
+        12,
+        24
+      ]
+    },
+    {
+      "id": "projects",
+      "type": "ProjectList",
+      "bind": "/projects",
+      "props": {
+        "title": "其他项目"
+      },
+      "defaultSize": [
+        12,
+        6
+      ],
+      "minSize": [
+        4,
+        4
+      ],
+      "maxSize": [
+        12,
+        24
+      ]
+    }
+  ],
+  "order": 0
+}

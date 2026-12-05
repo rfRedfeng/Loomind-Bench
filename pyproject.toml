@@ -17,6 +17,7 @@ dependencies = [
     "sse-starlette>=3.0.0",
     "python-multipart>=0.0.9",
     "babel>=2.12",
+    "jsonschema>=4.0",
 ]
 
 [project.optional-dependencies]
@@ -33,7 +34,7 @@ where = ["."]
 include = ["loomind*"]
 
 [tool.setuptools.package-data]
-loomind = ["templates/**/*.html", "templates/*.html", "static/*"]
+loomind_bench = ["webdist/**/*", "web/static/*", "page_system/pages/*/*.json", "i18n/locales/**/*"]
 
 [tool.pytest.ini_options]
 pythonpath = ["."]

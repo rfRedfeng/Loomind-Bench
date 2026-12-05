@@ -30,6 +30,7 @@ RESERVED = {
     "id", "route", "label", "order", "hidden",
     "purpose", "when",          # 给 agent 看：这个页面干什么、什么时候写
     "schema", "components",     # 数据契约 + 组件实例声明
+    "formatVersion", "schemaVersion", "revision",
 }
 ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 
@@ -70,10 +71,16 @@ def load_page_file(path: Path) -> Dict[str, Any]:
 
     if not isinstance(raw, dict):
         raise PageFileError("%s: top level must be a JSON object" % path.name)
+    if raw.get("id", page_id) != page_id:
+        raise PageFileError("%s: id must match directory name" % path.name)
+    if raw.get('formatVersion', 1) != 1:
+        raise PageFileError('%s: unsupported formatVersion' % path.name)
+    if not isinstance(raw.get('schema', {}), (dict, bool)):
+        raise PageFileError('%s: schema must be a JSON Schema object' % path.name)
 
     label = _resolve_label(raw.get("label"))
     route = str(raw.get("route") or ("/" + page_id))
-    if not re.fullmatch(r"/[a-z][a-z0-9_-]*", route):
+    if not re.fullmatch(r"/(?:[a-z][a-z0-9_-]*)?", route):
         raise PageFileError(
             "%s: route must look like /my-page (got %r)" % (path.name, route)
         )
@@ -90,7 +97,27 @@ def load_page_file(path: Path) -> Dict[str, Any]:
     if not isinstance(components, list):
         raise PageFileError("%s: components must be a list" % path.name)
 
+    # Resolve shared component size declarations; instance sizes may override.
+    for comp in components:
+        if not isinstance(comp, dict) or not isinstance(comp.get('type'), str):
+            continue
+        if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]*', comp['type']):
+            continue
+        root = path.parent.parent.parent if path.name == 'page.json' else path.parent.parent
+        manifest_path = root / 'components' / comp['type'] / 'component.json'
+        if manifest_path.exists():
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+                if manifest.get('id') != comp['type']:
+                    raise ValueError('component id mismatch')
+                for key in ('defaultSize','minSize','maxSize'):
+                    if key in manifest and key not in comp:
+                        comp[key] = manifest[key]
+            except (OSError, ValueError, AttributeError) as exc:
+                raise PageFileError('%s: invalid component manifest: %s' % (path.name, exc))
+
     # 每个组件实例都要有 id 和 type
+    ids = set()
     for i, comp in enumerate(components):
         if not isinstance(comp, dict):
             raise PageFileError("%s: components[%d] must be an object" % (path.name, i))
@@ -98,6 +125,20 @@ def load_page_file(path: Path) -> Dict[str, Any]:
             raise PageFileError("%s: components[%d] has no id" % (path.name, i))
         if not comp.get("type"):
             raise PageFileError("%s: components[%d] has no type" % (path.name, i))
+        if not isinstance(comp['id'], str) or not ID_RE.fullmatch(comp['id']):
+            raise PageFileError('%s: invalid component instance id' % path.name)
+        if not isinstance(comp['type'], str) or not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]*', comp['type']):
+            raise PageFileError('%s: invalid component type' % path.name)
+        for key in ('defaultSize', 'minSize', 'maxSize'):
+            value = comp.get(key)
+            if value is not None and (not isinstance(value, list) or len(value) != 2 or any(type(v) is not int or v < 1 for v in value)):
+                raise PageFileError('%s: %s requires two positive integers' % (path.name, key))
+        if comp["id"] in ids:
+            raise PageFileError("%s: duplicate component id %s" % (path.name, comp["id"]))
+        ids.add(comp["id"])
+        bind = comp.get("bind", "")
+        if not isinstance(bind, str) or (bind and not bind.startswith("/")) or re.search(r'~(?![01])', bind):
+            raise PageFileError("%s: bind must be a JSON Pointer" % path.name)
 
     return {
         "id": page_id,
@@ -111,6 +152,9 @@ def load_page_file(path: Path) -> Dict[str, Any]:
         "components": components,
         "data": data,
         "path": str(path),
+        "formatVersion": raw.get("formatVersion", 1),
+        "schemaVersion": raw.get("schemaVersion", 1),
+        "revision": str(raw.get("revision", "1")),
     }
 
 
@@ -126,21 +170,23 @@ def scan_pages(directory: Path) -> List[Dict[str, Any]]:
     pages: List[Dict[str, Any]] = []
     seen_routes: Dict[str, str] = {}
 
-    for path in sorted(directory.glob("*.json")):
+    seen_ids = set()
+    for path in sorted(directory.glob("*/page.json")) + sorted(directory.glob("*.json")):
         try:
             rec = load_page_file(path)
         except PageFileError as exc:
             log.warning("page file skipped: %s", exc)
             continue
 
-        if rec["route"] in seen_routes:
+        if rec["id"] in seen_ids or rec["route"] in seen_routes:
             log.warning(
                 "page file skipped: %s uses route %s already taken by %s",
-                path.name, rec["route"], seen_routes[rec["route"]],
+                path.name, rec["route"], seen_routes.get(rec["route"], rec['id']),
             )
             continue
 
         seen_routes[rec["route"]] = rec["id"]
+        seen_ids.add(rec["id"])
         pages.append(rec)
 
     pages.sort(key=lambda p: (p["order"], p["id"]))

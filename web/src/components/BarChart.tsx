@@ -11,9 +11,9 @@ export default function BarChart({ data, height = 112, format }: Props) {
     <div>
       <div className="flex items-end gap-1" style={{ height }}>
         {data.map((d) => (
-          <div key={d.label} className="flex-1" title={`${d.label}: ${format ? format(d.value) : d.value}`}>
+          <div key={d.label} className="flex h-full min-w-0 flex-1 items-end" title={`${d.label}: ${format ? format(d.value) : d.value}`}>
             <div
-              className="rounded-t bg-accent/70 transition-all"
+              className="w-full rounded-t bg-accent/70 transition-all"
               style={{ height: `${(d.value / max) * 100}%` }}
             />
           </div>

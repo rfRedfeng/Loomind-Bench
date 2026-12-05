@@ -1,0 +1,44 @@
+{
+  "formatVersion": 1,
+  "schemaVersion": 1,
+  "revision": "1",
+  "id": "activity",
+  "route": "/activity",
+  "label": "动态",
+  "purpose": "查看近 14 天的协作动态与采集记录",
+  "when": "业务数据更新后刷新",
+  "schema": {
+    "type": "object",
+    "required": [
+      "items"
+    ],
+    "properties": {
+      "items": {
+        "type": "array"
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "timeline",
+      "type": "Timeline",
+      "bind": "/items",
+      "props": {
+        "title": "近 14 天"
+      },
+      "defaultSize": [
+        12,
+        12
+      ],
+      "minSize": [
+        3,
+        4
+      ],
+      "maxSize": [
+        12,
+        24
+      ]
+    }
+  ],
+  "order": 4
+}

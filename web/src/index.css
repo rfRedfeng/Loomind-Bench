@@ -37,8 +37,8 @@
   .chip      { @apply inline-flex items-center rounded-full border border-line px-2 py-0.5 text-xs text-dim; background-color: rgb(var(--c-panel2)); }
   .btn       { @apply inline-flex items-center gap-1.5 rounded-md border border-line px-3 py-1.5 text-sm text-ink transition; background-color: rgb(var(--c-panel)); }
   .btn:hover { background-color: rgb(var(--c-panel2)); }
-  .btn-primary { @apply inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm text-white transition; background-color: rgb(var(--c-accent)); }
-  .btn-primary:hover { background-color: rgb(var(--c-accent2)); }
+  .btn-primary { @apply inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition; color: rgb(var(--c-on-accent)); background-color: rgb(var(--c-accent)); }
+  .btn-primary:hover { background-color: rgb(var(--c-accent)); filter: brightness(.96); }
   .input     { @apply w-full rounded-md border border-line px-3 py-1.5 text-sm outline-none; background-color: rgb(var(--c-panel)); }
   .input:focus { border-color: rgb(var(--c-accent)); }
 }
@@ -87,3 +87,25 @@
 }
 .prose-loomind strong { font-weight: 600; }
 
+
+/* The page host owns the outer frame. Components only arrange their content. */
+.dashboard-grid { min-width: 0; }
+.dashboard-widget {
+  display: flex; flex-direction: column; min-width: 0; min-height: 0;
+  border: 1px solid rgb(var(--c-line)); border-radius: var(--radius-card);
+  background: rgb(var(--c-panel)); overflow: hidden; overflow-wrap: anywhere;
+}
+.widget-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; border-bottom: 1px solid rgb(var(--c-line)); background: rgb(var(--c-panel2) / .6); flex-shrink: 0; }
+.widget-content { flex: 1; min-height: 0; min-width: 0; overflow: hidden; padding: 16px; }
+.widget-metric .widget-content { padding: 0; }
+.widget-metric .widget-content > div { border: 0; border-radius: 0; min-height: 100%; }
+.widget-metric .widget-heading { padding: 2px 8px; }
+.widget-handle { cursor: grab; touch-action: none; user-select: none; }
+.is-editing .dashboard-widget { outline: 1px dashed rgb(var(--c-accent)); }
+.react-grid-item.react-grid-placeholder { background: rgb(var(--c-accent) / .2); border: 1px dashed rgb(var(--c-accent)); opacity: 1; }
+.react-resizable-handle::after { border-color: rgb(var(--c-accent)) !important; }
+.react-resizable-handle { width: 28px; height: 28px; touch-action: none; }
+.btn:disabled, .btn-primary:disabled { opacity: .5; cursor: not-allowed; }
+:focus-visible { outline: 2px solid rgb(var(--c-accent)); outline-offset: 3px; }
+progress { accent-color: rgb(var(--c-accent)); }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }

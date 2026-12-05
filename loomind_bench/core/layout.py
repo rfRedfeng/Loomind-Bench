@@ -43,6 +43,8 @@ def format_errors(errors: List[Dict[str, Any]]) -> str:
 
 
 def _box(item: Dict[str, Any]) -> Optional[Tuple[int, int, int, int]]:
+    if not isinstance(item, dict) or any(type(item.get(k)) is not int for k in ('x', 'y', 'w', 'h')):
+        return None
     try:
         return (
             int(item.get("x", 0)),
@@ -72,10 +74,18 @@ def check_layout(
 
     declared = {c.get("id") for c in components if c.get("id")}
     seen: Dict[str, Tuple[int, int, int, int]] = {}
+    hidden = set()
 
     for idx, item in enumerate(boxes):
+        if not isinstance(item, dict):
+            errors.append({'rule': 'bad-box', 'message': '%s[%d] must be an object' % (breakpoint, idx)})
+            continue
         bid = item.get("id")
         where = "%s[%d]" % (breakpoint, idx)
+        if 'hidden' in item and type(item['hidden']) is not bool:
+            errors.append({'rule': 'bad-hidden', 'message': '%s hidden must be a boolean' % where})
+        if item.get('hidden') is True:
+            hidden.add(bid)
 
         if not bid:
             errors.append({
@@ -93,7 +103,7 @@ def check_layout(
             })
             continue
 
-        if declared and bid not in declared:
+        if bid not in declared:
             errors.append({
                 "rule": "unknown-component",
                 "message": "%s refers to %r which is not in page.json components" % (where, bid),
@@ -177,7 +187,7 @@ def check_layout(
                 })
 
     # 重叠
-    placed = sorted(seen.items(), key=lambda kv: (kv[1][1], kv[1][0]))
+    placed = sorted(((bid, box) for bid, box in seen.items() if bid not in hidden), key=lambda kv: (kv[1][1], kv[1][0]))
     reported = set()
     for i in range(len(placed)):
         for j in range(i + 1, len(placed)):

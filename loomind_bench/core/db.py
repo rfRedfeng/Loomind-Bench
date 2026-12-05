@@ -1284,6 +1284,8 @@ class LoomindDB(ConnectionsMixin):
             return default
 
     def set_kv(self, key: str, value: Any, now_ts: Optional[float] = None) -> None:
+        if key.startswith('page:'):
+            raise ValueError('Page data must be written through PageStore with a revision')
         now_iso = iso_from_ts(now_ts)
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")

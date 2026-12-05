@@ -1,0 +1,44 @@
+{
+  "formatVersion": 1,
+  "schemaVersion": 1,
+  "revision": "1",
+  "id": "ideas",
+  "route": "/ideas",
+  "label": "想法",
+  "purpose": "浏览想法清单与正文",
+  "when": "业务数据更新后刷新",
+  "schema": {
+    "type": "object",
+    "required": [
+      "ideas"
+    ],
+    "properties": {
+      "ideas": {
+        "type": "array"
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "ideas",
+      "type": "IdeaBrowser",
+      "bind": "/ideas",
+      "props": {
+        "title": "想法清单"
+      },
+      "defaultSize": [
+        12,
+        11
+      ],
+      "minSize": [
+        3,
+        4
+      ],
+      "maxSize": [
+        12,
+        24
+      ]
+    }
+  ],
+  "order": 2
+}

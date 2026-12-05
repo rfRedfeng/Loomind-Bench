@@ -1,58 +1,27 @@
-import { Routes, Route, Navigate } from "react-router-dom";
-import { useEffect, useState } from "react";
-import Overview from "./pages/Overview";
-import Projects from "./pages/Projects";
-import Ideas from "./pages/Ideas";
-import Calendar from "./pages/Calendar";
-import Activity from "./pages/Activity";
-import Usage from "./pages/Usage";
-import Connections from "./pages/Connections";
-import Settings from "./pages/Settings";
-import CustomPage from "./pages/CustomPage";
-import { api } from "./api";
-
-type CustomRoute = { id: string; label: string; route: string };
+import { useEffect, useState } from 'react';
+import { setWorkspaceColors } from './theme';
+import { Routes, Route, Navigate } from 'react-router-dom';
+import Projects from './pages/Projects';
+import Connections from './pages/Connections';
+import Settings from './pages/Settings';
+import CustomPage from './pages/CustomPage';
+import PageHost from './page-system/PageHost';
+import { PageRegistry } from './page-system/PageRegistry';
+import { listPages, isStatic, readTheme } from './page-system/transport';
+import { useApi } from './hooks/useApi';
+import { ErrorBox, Loading } from './components/States';
 
 export default function App() {
-  const [custom, setCustom] = useState<CustomRoute[]>([]);
-  // Custom routes come from site.json. Rendering <Routes> before they arrive
-  // would let "*" swallow a custom URL and bounce the user home, so hold the
-  // tree until the first fetch settles.
-  const [routesReady, setRoutesReady] = useState(false);
-
-  useEffect(() => {
-    api.pages()
-      .then((r) => setCustom(r.pages || []))
-      .catch(() => setCustom([]))
-      .finally(() => setRoutesReady(true));
-  }, []);
-
-  if (!routesReady) {
-    return (
-      <div className="flex min-h-screen items-center justify-center text-sm text-faint">
-        载入中…
-      </div>
-    );
-  }
-
-  return (
-    <Routes>
-      <Route path="/"                 element={<Overview />} />
-      <Route path="/projects"         element={<Projects />} />
-      <Route path="/projects/:slug"   element={<Projects />} />
-      <Route path="/ideas"            element={<Ideas />} />
-      <Route path="/calendar"         element={<Calendar />} />
-      <Route path="/activity"         element={<Activity />} />
-      <Route path="/usage"            element={<Usage />} />
-      <Route path="/connections"      element={<Connections />} />
-      <Route path="/settings"         element={<Settings />} />
-
-      {custom.map((cp) => (
-        <Route key={cp.id} path={cp.route} element={<CustomPage id={cp.id} />} />
-      ))}
-
-      <Route path="/p/:id" element={<CustomPage />} />
-      <Route path="*" element={<Navigate to="/" replace />} />
-    </Routes>
-  );
+  const [themeError,setThemeError]=useState('');
+  useEffect(()=>{readTheme().then(t=>setWorkspaceColors(t.colors)).catch(e=>setThemeError('主题配置错误：'+e.message));},[]);
+  const registry=useApi(listPages,[]);
+  if(registry.error)return <ErrorBox message={registry.error} onRetry={registry.reload} />;
+  if(!registry.data)return <Loading />;
+  const pages=registry.data.pages;
+  return <PageRegistry.Provider value={pages}>{themeError&&<ErrorBox message={themeError} />}<Routes>
+    {!isStatic&&<Route path="/projects/:slug" element={<Projects />} />}
+    {pages.map(page=><Route key={page.id} path={page.route} element={page.kind==='system'?(page.id==='settings'?<Settings />:<Connections />):page.kind==='legacy'?<CustomPage id={page.id} />:<PageHost key={page.id} id={page.id} />} />)}
+    {!isStatic&&<Route path="/p/:id" element={<CustomPage />} />}
+    <Route path="*" element={<Navigate to={pages[0]?.route||'/'} replace />} />
+  </Routes></PageRegistry.Provider>;
 }

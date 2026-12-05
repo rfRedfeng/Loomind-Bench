@@ -6,7 +6,8 @@ import ListRow from "../components/ListRow";
 import PageHeader from "../components/PageHeader";
 import { Async, Empty } from "../components/States";
 import { useProjects, useProject } from "../hooks/useData";
-import { daysChip } from "./Overview";
+import { daysChip } from "../page-system/business";
+import PageHost from "../page-system/PageHost";
 import type { Project } from "../api";
 
 const STATUS_ORDER = ["进行", "收尾", "限期", "维持", "暂停"];
@@ -72,42 +73,6 @@ function ProjectDetail({ slug }: { slug: string }) {
 
 export default function Projects() {
   const { slug } = useParams();
-  const projects = useProjects();
-
-  if (slug) {
-    return <Layout title="项目详情"><ProjectDetail slug={slug} /></Layout>;
-  }
-
-  return (
-    <Layout title="项目">
-      <Async state={projects} isEmpty={(d) => d.projects.length === 0} empty={<Empty>还没有项目。</Empty>}>
-        {(d) => {
-          const mains = d.projects.filter((p) => p.is_main);
-          const rest = d.projects.filter((p) => !p.is_main);
-          const group = (list: Project[], label: string, key: string) =>
-            list.length === 0 ? null : (
-              <Card key={key} header={`${label}（${list.length}）`} flush>
-                {list.map((p) => (
-                  <ListRow
-                    key={p.slug}
-                    to={`/projects/${p.slug}`}
-                    title={p.name}
-                    subtitle={p.doing}
-                    meta={<Chip>{p.status}</Chip>}
-                    right={daysChip(p)}
-                  />
-                ))}
-              </Card>
-            );
-
-          return (
-            <div className="grid gap-4">
-              {group(mains, "主攻", "main")}
-              {STATUS_ORDER.map((s) => group(rest.filter((p) => p.status === s), s, s))}
-            </div>
-          );
-        }}
-      </Async>
-    </Layout>
-  );
+  if (slug) return <Layout title="项目详情"><ProjectDetail slug={slug} /></Layout>;
+  return <PageHost id="projects" />;
 }

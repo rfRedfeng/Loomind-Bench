@@ -20,6 +20,9 @@ from loomind_bench.web.auth import MCPAuthASGIApp, check_csrf, extract_role_from
 from loomind_bench.config import SiteConfig, load_config
 from loomind_bench.core.connections import ConnectionConflict
 from loomind_bench.core import page_files
+from loomind_bench.core.page_store import PageStore, PageError
+from loomind_bench.core.page_runtime import definitions, business_data, public_definition, BUILTIN_DIR, SYSTEM_PAGES
+from loomind_bench.core.layout import LayoutError
 from loomind_bench.core.db import LoomindDB
 from loomind_bench.core.events import EventBus
 from loomind_bench.i18n import LocaleContext, request_locale
@@ -54,6 +57,7 @@ def create_app(
     if store.event_bus is None:
         store.event_bus = event_bus
 
+    pages = PageStore(store, page_dir)
     mcp = create_mcp_server(store, cfg)
     mcp_sub_app, mcp_session_manager = build_mcp_http_app(mcp, cfg)
     mcp_info = get_mcp_runtime_info()
@@ -399,7 +403,7 @@ def create_app(
             raise HTTPException(status_code=404, detail="project not found")
         return {
             "project": proj,
-            "timeline": store.get_timeline(slug=slug, days=30),
+            "timeline": store.get_timeline(slug=slug, days=30)['items'],
             "actions": store.list_actions(slug),
             "decisions": store.list_decisions(slug),
         }
@@ -427,68 +431,86 @@ def create_app(
         row = store.get_plugin_data(cfg.usage_plugin_id)
         return row["payload"] if row else {}
 
-    @app.get("/api/v1/pages")
+    @app.exception_handler(PageError)
+    async def page_error(request: Request, exc: PageError):
+        status = {'not_found': 404, 'conflict': 409, 'read_only': 403}.get(exc.reason, 422)
+        return JSONResponse(status_code=status, content=dict(exc.as_dict(), detail=exc.message))
+
+    @app.exception_handler(LayoutError)
+    async def layout_error(request: Request, exc: LayoutError):
+        return JSONResponse(status_code=422, content=dict(detail=str(exc), errors=exc.errors))
+
+    @app.get('/api/v1/theme')
+    async def api_theme(request: Request):
+        _api_guard(request, 'read')
+        from loomind_bench.page_system.theme import read_theme
+        try:
+            return read_theme(page_dir.parent/'theme.json')
+        except (ValueError, OSError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    @app.get('/api/v1/pages')
     async def api_custom_pages(request: Request):
-        """List pages. Files in instance/pages/*.json win over site.json entries."""
-        _api_guard(request, "read")
-        locale = getattr(getattr(request.state, "locale_context", None), "locale", "")
-
+        _api_guard(request, 'read')
+        locale = request.state.locale_context.locale
         out = []
-        seen = set()
-        for rec in page_files.scan_pages(page_dir):
-            seen.add(rec["id"])
-            if rec.get("hidden"):
-                continue
-            out.append({
-                "id": rec["id"],
-                "label": page_files.label_for(rec, locale),
-                "route": rec["route"],
-                "source": "file",
-            })
-
+        for rec in definitions(page_dir):
+            if not rec['hidden'] and cfg.modules.get(rec['id'], True):
+                out.append(dict(id=rec['id'], label=page_files.label_for(rec, locale), route=rec['route'], kind='dashboard' if rec['components'] else 'legacy'))
+        seen = {p['id'] for p in out}
+        routes = {p['route'] for p in out}
         for cp in cfg.custom_pages:
-            if cp.id in seen or not cfg.modules.get(cp.id, True):
-                continue
-            label = cp.label_for(locale) if hasattr(cp, "label_for") else str(cp.label)
-            out.append({
-                "id": cp.id,
-                "label": label,
-                "route": cp.route,
-                "source": "config",
-            })
+            if cp.id not in seen and cp.route not in routes and cfg.modules.get(cp.id, True):
+                out.append(dict(id=cp.id, label=cp.label_for(locale), route=cp.route, kind='legacy'))
+        out.extend(p for p in SYSTEM_PAGES if cfg.module_enabled(p['id']))
+        return {'pages': out}
 
-        return {"pages": out}
-
-
-    @app.get("/api/v1/pages/{page_id}")
+    @app.get('/api/v1/pages/{page_id}')
     async def api_custom_page(request: Request, page_id: str):
-        """Page metadata plus its data. Reads the file first, then site.json."""
-        _api_guard(request, "read")
-        locale = getattr(getattr(request.state, "locale_context", None), "locale", "")
+        _api_guard(request, 'read')
+        if not cfg.modules.get(page_id, True):
+            raise HTTPException(status_code=404, detail='page disabled')
+        locale = request.state.locale_context.locale
+        rec = next((r for r in definitions(page_dir) if r['id'] == page_id), None)
+        if rec:
+            definition = public_definition(rec, locale)
+            if rec['components']:
+                builtin = Path(rec['path']).is_relative_to(BUILTIN_DIR)
+                payload = dict(data=business_data(page_id, store, cfg, request.state.locale_context), revision=0) if builtin else pages.read_data(page_id)
+                layout = pages.read_layout(page_id)
+                return dict(definition=definition, **{k: definition[k] for k in ('id', 'label', 'route')}, data=payload['data'], revision=payload['revision'], layout=layout['layout'], layout_revision=layout['revision'], capabilities=dict(writeData=not builtin, saveLayout=True))
+            return dict(definition, data=rec['data'], source='file')
+        cp = next((p for p in cfg.custom_pages if p.id == page_id), None)
+        if cp:
+            return dict(id=cp.id, label=cp.label_for(locale), route=cp.route, data=store.get_kv(cp.kv_key, {}) if cp.kv_key else {})
+        raise HTTPException(status_code=404, detail='page not found')
 
-        for rec in page_files.scan_pages(page_dir):
-            if rec["id"] == page_id:
-                return {
-                    "id": rec["id"],
-                    "label": page_files.label_for(rec, locale),
-                    "route": rec["route"],
-                    "source": "file",
-                    "data": rec["data"],
-                }
+    @app.get('/api/v1/pages/{page_id}/data')
+    async def api_page_data(request: Request, page_id: str):
+        payload = await api_custom_page(request, page_id)
+        return dict(data=payload['data'], revision=payload.get('revision', 0), schema=payload.get('definition', {}).get('schema', {}))
 
-        page_cfg = next((cp for cp in cfg.custom_pages if cp.id == page_id), None)
-        if not page_cfg:
-            raise HTTPException(status_code=404, detail="page not found")
-        label = page_cfg.label_for(locale) if hasattr(page_cfg, "label_for") else str(page_cfg.label)
-        return {
-            "id": page_cfg.id,
-            "label": label,
-            "route": page_cfg.route,
-            "source": "config",
-            "data": store.get_kv(page_cfg.kv_key, {}) if page_cfg.kv_key else {},
-        }
+    @app.put('/api/v1/pages/{page_id}/data')
+    async def api_write_page_data(request: Request, page_id: str):
+        _api_guard(request, 'write')
+        body = await request.json()
+        if not isinstance(body, dict) or 'data' not in body:
+            raise HTTPException(status_code=422, detail='data and revision required')
+        result = pages.write_data(page_id, body['data'], body.get('revision'))
+        return result
 
+    @app.get('/api/v1/pages/{page_id}/layout')
+    async def api_page_layout(request: Request, page_id: str):
+        _api_guard(request, 'read')
+        return pages.read_layout(page_id)
 
+    @app.put('/api/v1/pages/{page_id}/layout')
+    async def api_write_page_layout(request: Request, page_id: str):
+        _api_guard(request, 'write')
+        body = await request.json()
+        if not isinstance(body, dict) or 'layout' not in body:
+            raise HTTPException(status_code=422, detail='layout and revision required')
+        return pages.write_layout(page_id, body['layout'], body.get('revision'))
 
     # ── Static assets and instance extensions ───────────────────────────────
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
@@ -501,6 +523,10 @@ def create_app(
     page_dir.mkdir(parents=True, exist_ok=True)
     app.mount("/custom-pages", StaticFiles(directory=str(page_dir)), name="custom-pages")
 
+    component_dir = page_dir.parent / "components"
+    component_dir.mkdir(parents=True, exist_ok=True)
+    app.mount("/custom-components", StaticFiles(directory=str(component_dir)), name="custom-components")
+
     # ── SPA ────────────────────────────────────────────────────────────────
     # The React client is the only UI. Templates are gone; anything that is not
     # an API or asset route returns index.html and lets the client router decide.
@@ -512,7 +538,7 @@ def create_app(
         async def spa_shell(request: Request, call_next):
             path = request.url.path
             if (
-                path.startswith(("/api/", "/mcp", "/static/", "/custom-static/", "/assets/", "/custom-pages/"))
+                path.startswith(("/api/", "/mcp", "/static/", "/custom-static/", "/assets/", "/custom-pages/", "/custom-components/"))
                 or path in ("/healthz", "/now.json", "/llms.txt")
             ):
                 return await call_next(request)

@@ -1,0 +1,21 @@
+{
+  "revision": "0",
+  "desktop": [
+    {
+      "id": "timeline",
+      "x": 0,
+      "y": 0,
+      "w": 12,
+      "h": 12
+    }
+  ],
+  "mobile": [
+    {
+      "id": "timeline",
+      "x": 0,
+      "y": 0,
+      "w": 12,
+      "h": 12
+    }
+  ]
+}

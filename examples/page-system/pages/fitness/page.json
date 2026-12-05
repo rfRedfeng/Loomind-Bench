@@ -1,0 +1,134 @@
+{
+  "formatVersion": 1,
+  "schemaVersion": 1,
+  "revision": "1",
+  "id": "fitness",
+  "route": "/fitness",
+  "label": "训练记录",
+  "purpose": "记录训练次数、趋势和训练内容",
+  "when": "每次训练结束后更新",
+  "schema": {
+    "type": "object",
+    "required": [
+      "summary",
+      "trend",
+      "days",
+      "sessions"
+    ],
+    "properties": {
+      "summary": {
+        "type": "object",
+        "required": [
+          "count"
+        ],
+        "properties": {
+          "count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "trend": {
+        "type": "array"
+      },
+      "days": {
+        "type": "array"
+      },
+      "sessions": {
+        "type": "array"
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "count",
+      "type": "Metric",
+      "bind": "/summary/count",
+      "props": {
+        "label": "本月训练次数"
+      },
+      "defaultSize": [
+        3,
+        2
+      ],
+      "minSize": [
+        2,
+        2
+      ],
+      "maxSize": [
+        12,
+        6
+      ]
+    },
+    {
+      "id": "trend",
+      "type": "BarChart",
+      "bind": "/trend",
+      "props": {
+        "title": "每周训练"
+      },
+      "defaultSize": [
+        9,
+        4
+      ],
+      "minSize": [
+        3,
+        3
+      ],
+      "maxSize": [
+        12,
+        8
+      ]
+    },
+    {
+      "id": "heatmap",
+      "type": "CustomHeatmap",
+      "bind": "/days",
+      "props": {
+        "title": "训练活动"
+      },
+      "defaultSize": [
+        6,
+        4
+      ],
+      "minSize": [
+        3,
+        3
+      ],
+      "maxSize": [
+        12,
+        8
+      ]
+    },
+    {
+      "id": "sessions",
+      "type": "DataTable",
+      "bind": "/sessions",
+      "props": {
+        "title": "训练记录",
+        "columns": [
+          {
+            "key": "date",
+            "label": "日期"
+          },
+          {
+            "key": "name",
+            "label": "训练"
+          }
+        ]
+      },
+      "defaultSize": [
+        6,
+        5
+      ],
+      "minSize": [
+        3,
+        3
+      ],
+      "maxSize": [
+        12,
+        12
+      ]
+    }
+  ]
+}

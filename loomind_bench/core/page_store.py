@@ -18,6 +18,8 @@ an agent's data write from clobbering a user's arrangement.
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
+import fcntl
 import os
 import tempfile
 from pathlib import Path
@@ -113,14 +115,8 @@ class PageStore:
         )
 
     def defs(self) -> List[Dict[str, Any]]:
-        out = []
-        for d in self.page_dirs():
-            try:
-                out.append(page_files.load_page_file(d / "page.json"))
-            except page_files.PageFileError:
-                continue
-        out.sort(key=lambda r: (r["order"], r["id"]))
-        return out
+        from loomind_bench.core.page_runtime import definitions
+        return definitions(self.pages_dir)
 
     def get_def(self, page_id: str) -> Dict[str, Any]:
         for rec in self.defs():
@@ -135,10 +131,16 @@ class PageStore:
 
     def read_data(self, page_id: str) -> Dict[str, Any]:
         rec = self.get_def(page_id)
+        from loomind_bench.core.page_runtime import BUILTIN_DIR, business_data
+        if Path(rec['path']).is_relative_to(BUILTIN_DIR):
+            data = business_data(page_id, self.db, self.db.config)
+            return {'data': data, 'revision': 0, 'shape': _shape(data), 'schema': rec['schema']}
         key = self._data_key(page_id)
         row = self._kv_row(key)
         if row is None:
-            return {"data": {}, "revision": 0, "shape": "empty"}
+            path = Path(rec['path']).parent / 'data.json'
+            data = json.loads(path.read_text(encoding='utf-8')) if Path(rec['path']).name == 'page.json' and path.exists() else rec.get('data', {})
+            return {"data": data, "revision": 0, "shape": _shape(data), "schema": rec['schema']}
         return {
             "data": row["value"],
             "revision": row["revision"],
@@ -169,12 +171,15 @@ class PageStore:
     ) -> Dict[str, Any]:
         """Validate against the page schema, then write with a version check.
 
-        ``revision=None`` means "I did not read this first, take whatever is
-        there" — allowed for first writes and for single-owner scripts. Any
-        number means "I based this on revision N"; if the stored revision moved
-        on, the write is rejected instead of silently overwriting.
+        A revision is mandatory, including 0 for first creation. The version
+        check and replacement run in one SQLite write transaction.
         """
         rec = self.get_def(page_id)
+        from loomind_bench.core.page_runtime import BUILTIN_DIR
+        if Path(rec['path']).is_relative_to(BUILTIN_DIR):
+            raise PageError('read_only', '内置页面通过原有业务操作维护数据')
+        if type(revision) is not int or revision < 0:
+            raise PageError('revision_required', '写入必须提供读取的 revision，首次创建使用 0')
         schema = rec.get("schema") or {}
 
         if schema:
@@ -185,6 +190,8 @@ class PageStore:
                 )
             try:
                 jsonschema.validate(instance=data, schema=schema)
+            except jsonschema.SchemaError as exc:
+                raise PageError('bad_schema', str(exc.message))
             except jsonschema.ValidationError as exc:
                 path = "/".join(str(p) for p in exc.absolute_path) or "(root)"
                 raise PageError(
@@ -201,6 +208,7 @@ class PageStore:
         now = iso_from_ts(None)
 
         with self.db._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
             with conn:
                 current = conn.execute(
                     "SELECT revision FROM site_kv WHERE key = ?", (key,)
@@ -247,17 +255,36 @@ class PageStore:
         return self.pages_dir / page_id / "layout.json"
 
     def read_layout(self, page_id: str) -> Dict[str, Any]:
-        self.get_def(page_id)
+        rec = self.get_def(page_id)
         path = self._layout_path(page_id)
         if not path.exists():
-            return {"layout": {}, "revision": 0}
+            default = Path(rec['path']).parent / 'layout.json'
+            if default.exists() and default != path:
+                raw = json.loads(default.read_text(encoding='utf-8'))
+                raw['revision'] = '0'
+                return {"layout": raw, "revision": 0}
+            from loomind_bench.core.layout import auto_place, stack_layout
+            return {"layout": dict(revision='0', desktop=auto_place(rec['components']), mobile=stack_layout(rec['components'])), "revision": 0}
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             raise PageError("bad_layout", "layout.json 不是合法 JSON：%s" % exc)
         return {"layout": raw, "revision": int(raw.get("revision") or 0)}
 
-    def write_layout(
+    def write_layout(self, page_id, layout, revision=None):
+        self.get_def(page_id)
+        if type(revision) is not int or revision < 0:
+            raise PageError('revision_required', '保存布局必须提供读取的 revision')
+        path = self._layout_path(page_id)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with (path.parent / '.layout.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                return self._write_layout_locked(page_id, layout, revision)
+            finally:
+                fcntl.flock(lock, fcntl.LOCK_UN)
+
+    def _write_layout_locked(
         self,
         page_id: str,
         layout: Dict[str, Any],
@@ -275,6 +302,8 @@ class PageStore:
         if not isinstance(layout, dict):
             raise PageError("bad_layout", "layout 必须是一个对象")
 
+        if set(layout) - {'revision', 'desktop', 'mobile'} or not all(k in layout for k in ('desktop', 'mobile')):
+            raise PageError('bad_layout', '布局必须包含 desktop 和 mobile，且只允许这两个断点')
         problems: List[Dict[str, Any]] = []
         checked = False
         for bp, boxes in layout.items():

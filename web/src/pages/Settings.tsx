@@ -2,12 +2,14 @@ import { useState } from "react";
 import Layout from "../components/Layout";
 import Card from "../components/Card";
 import { getToken, setToken } from "../api";
-import { THEMES, getTheme, applyTheme, getBackgroundImage, setBackgroundImage, ThemeId } from "../theme";
+import { THEMES, getTheme, applyTheme, getBackgroundImage, setBackgroundImage, ThemeId, COLOR_FIELDS, getCustomColors, applyCustomColors, type ThemeColors } from "../theme";
 
 export default function Settings() {
   const [token, setTok] = useState(getToken());
   const [saved, setSaved] = useState(false);
   const [theme, setTheme] = useState<ThemeId>(getTheme());
+  const [colors,setColors] = useState<ThemeColors>(getCustomColors());
+  const [colorError,setColorError] = useState('');
   const [bg, setBg] = useState(getBackgroundImage());
 
   const saveToken = () => {
@@ -61,6 +63,12 @@ export default function Settings() {
               </p>
             </div>
           </div>
+        </Card>
+
+        <Card header="自定义主题颜色">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">{COLOR_FIELDS.map(([key,label])=><label key={key} className="text-sm">{label}<input className="input mt-1" placeholder="#336699" value={colors[key]||''} onChange={e=>setColors({...colors,[key]:e.target.value})} /></label>)}</div>
+          <div className="mt-3 flex flex-wrap items-center gap-2"><button className="btn-primary" onClick={()=>{try {applyCustomColors(colors);setColorError('');} catch(e){setColorError((e as Error).message);}}}>保存主题</button><button className="btn" onClick={()=>{setColors({});applyCustomColors({});setColorError('');}}>恢复主题默认</button></div>
+          <p className="mt-2 text-xs text-dim">留空使用所选主题的默认颜色。自定义颜色保存在此浏览器。</p>{colorError&&<p role="alert" className="mt-2 text-sm text-bad">{colorError}</p>}
         </Card>
 
         <Card header="写权限令牌">

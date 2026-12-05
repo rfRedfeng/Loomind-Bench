@@ -1,0 +1,13 @@
+{
+  "id": "CustomHeatmap",
+  "name": "训练热力图",
+  "version": "1",
+  "description": "按日期显示训练活动",
+  "dataSchema": {
+    "type": "array",
+    "items": {"type":"object","required":["date","count"],"properties":{"date":{"type":"string"},"count":{"type":"integer","minimum":0}}}
+  },
+  "defaultSize": [6, 4],
+  "minSize": [3, 3],
+  "maxSize": [12, 8]
+}

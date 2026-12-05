@@ -1,7 +1,9 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { BrowserRouter } from "react-router-dom";
+import { BrowserRouter, HashRouter } from "react-router-dom";
 import App from "./App";
+import { applyCustomColors, getCustomColors, restoreBackground } from "./theme";
+import { isStatic } from "./page-system/transport";
 import "./index.css";
 
 // Instance page components are plain scripts loaded at runtime — no bundler on
@@ -11,10 +13,14 @@ import "./index.css";
 (window as any).ReactDOM = ReactDOM;
 /* eslint-enable @typescript-eslint/no-explicit-any */
 
+try { applyCustomColors(getCustomColors(),false); restoreBackground(); } catch { /* Invalid saved colors keep the built-in theme. */ }
+
+const Router = isStatic ? HashRouter : BrowserRouter;
+
 ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <BrowserRouter>
+    <Router>
       <App />
-    </BrowserRouter>
+    </Router>
   </React.StrictMode>
 );

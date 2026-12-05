@@ -32,6 +32,7 @@ except ImportError:  # pragma: no cover - surfaced as a clear error below
 
 from loomind_bench.core import page_files
 from loomind_bench.core.db import iso_from_ts
+from . import regions as region_layout
 from loomind_bench.core.layout import LayoutError, check_layout
 
 
@@ -262,14 +263,18 @@ class PageStore:
             if default.exists() and default != path:
                 raw = json.loads(default.read_text(encoding='utf-8'))
                 raw['revision'] = '0'
-                return {"layout": raw, "revision": 0}
+                return {"layout": region_layout.normalize(raw), "revision": 0}
             from loomind_bench.core.layout import auto_place, stack_layout
-            return {"layout": dict(revision='0', desktop=auto_place(rec['components']), mobile=stack_layout(rec['components'])), "revision": 0}
+            flat = dict(revision='0',
+                        desktop=auto_place(rec['components']),
+                        mobile=stack_layout(rec['components']))
+            return {"layout": region_layout.normalize(flat), "revision": 0}
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except json.JSONDecodeError as exc:
             raise PageError("bad_layout", "layout.json 不是合法 JSON：%s" % exc)
-        return {"layout": raw, "revision": int(raw.get("revision") or 0)}
+        # 磁盘上可能是旧的平结构；统一成区域结构再往上给。
+        return {"layout": region_layout.normalize(raw), "revision": int(raw.get("revision") or 0)}
 
     def write_layout(self, page_id, layout, revision=None):
         self.get_def(page_id)
@@ -317,12 +322,10 @@ class PageStore:
                 })
                 continue
             checked = True
-            problems.extend(
-                check_layout(
-                    components, boxes, bp,
-                    enforce_width=(bp == "desktop"),
-                )
-            )
+            # 区域结构：grid 区域内部仍走原来的二维校验，columns 区域只查
+            # 列宽、重复、尺寸上下限。平数组在 normalize 后也会变成单个区域。
+            normalized = region_layout.normalize({bp: boxes})[bp]
+            problems.extend(region_layout.check_regions(components, normalized, bp))
 
         if not checked:
             problems.append({
@@ -352,7 +355,10 @@ class PageStore:
         new_rev = current_rev + 1
         payload = dict(layout)
         payload["revision"] = str(new_rev)
-        _atomic_write(path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+        # 只用了一个 grid 区域的页面，磁盘上保持旧的平结构，不因为一次保存
+        # 就把文件形状换掉。
+        on_disk = region_layout.flatten(region_layout.normalize(payload))
+        _atomic_write(path, json.dumps(on_disk, ensure_ascii=False, indent=2) + "\n")
 
         return {"ok": True, "page": page_id, "revision": new_rev, "path": str(path)}
 

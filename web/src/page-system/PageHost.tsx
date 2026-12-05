@@ -9,6 +9,10 @@ import { request } from '../api';
 import type { ComponentInstance, ComponentProps, ComponentRegistration, GridBox, PageLayout, PagePayload } from './types';
 import { readPage, writeData, addComponent, removeComponent, isStatic } from './transport';
 import { validateData, validateLayout, resolveBinding } from './validation';
+import {
+  flattenBoxes, mergeBoxesIntoRegions, normalizeRegions,
+  type ColumnsRegion, type GridRegion, type Regions,
+} from './regions';
 import { loadComponent } from './components';
 import ComponentBoundary from './ComponentBoundary';
 import ComponentPanel from './ComponentPanel';
@@ -97,37 +101,181 @@ function clampLayout(layout:PageLayout, components:ComponentInstance[]):{layout:
   return {layout:next,repaired};
 }
 
+/**
+ * 按区域渲染。
+ *
+ * grid 区域仍然是熟悉的 GridLayout；columns 区域是一组分栏，每栏从上往下
+ * 排列，条目高度可以是固定行数或 auto。区域之间纵向排列，不嵌套。
+ *
+ * 只有页面确实用了多个区域或 columns 时才会走到这里——单 grid 的页面继续
+ * 走原来那条路径，行为不变。
+ */
+function RegionsView({
+  regions, components, breakpoint, editing, interacting, gridEpoch, width,
+  containerRef, change, setInteracting, resetGrid, renderWidget,
+}: {
+  regions: Regions;
+  components: ComponentInstance[];
+  breakpoint: 'desktop' | 'mobile';
+  editing: boolean;
+  interacting: boolean;
+  gridEpoch: number;
+  width: number;
+  containerRef: RefObject<HTMLDivElement>;
+  change: (items: GridItems) => void;
+  setInteracting: (v: boolean) => void;
+  resetGrid: () => void;
+  renderWidget: (instance: ComponentInstance, box: GridBox) => ReactNode;
+}) {
+  const rowHeight = 48;
+  const gap = 16;
+
+  return (
+    <div ref={containerRef as RefObject<HTMLDivElement>} className={`dashboard-grid ${editing ? 'is-editing' : ''}`}>
+      {regions.map((region) => {
+        if (region.mode === 'columns') {
+          return (
+            <ColumnsView
+              key={region.id}
+              region={region}
+              components={components}
+              breakpoint={breakpoint}
+              rowHeight={rowHeight}
+              gap={gap}
+              renderWidget={renderWidget}
+            />
+          );
+        }
+        const items = (region as GridRegion).items.filter((b) => !b.hidden);
+        if (!items.length) return null;
+        return (
+          <GridLayout
+            key={`${region.id}-${gridEpoch}`}
+            width={width}
+            layout={items.flatMap((b) => {
+              const c = components.find((c) => c.id === b.id);
+              if (!c) return [];
+              return [{
+                i: b.id, x: b.x, y: b.y, w: b.w, h: b.h,
+                minW: breakpoint === 'mobile' ? 1 : c.minSize?.[0] || 1,
+                minH: c.minSize?.[1] || 1,
+                maxW: breakpoint === 'mobile' ? 12 : c.maxSize?.[0] || 12,
+                maxH: c.maxSize?.[1] || 100,
+              }];
+            })}
+            gridConfig={{ cols: 12, rowHeight, margin: [gap, gap], containerPadding: [0, 0] }}
+            dragConfig={{ enabled: editing && !interacting ? false : false, handle: '.widget-handle' }}
+            resizeConfig={{ enabled: false }}
+            compactor={noCompactor}
+            onLayoutChange={change}
+          >
+            {items.map((box) => {
+              const instance = components.find((c) => c.id === box.id);
+              if (!instance) return null;
+              return renderWidget(instance, box);
+            })}
+          </GridLayout>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 一栏到底的分栏容器。 */
+function ColumnsView({
+  region, components, breakpoint, rowHeight, gap, renderWidget,
+}: {
+  region: ColumnsRegion;
+  components: ComponentInstance[];
+  breakpoint: 'desktop' | 'mobile';
+  rowHeight: number;
+  gap: number;
+  renderWidget: (instance: ComponentInstance, box: GridBox) => ReactNode;
+}) {
+  const columns = region.columns || [];
+  return (
+    <div
+      className="grid gap-4"
+      style={{ gridTemplateColumns: columns.map((c) => `${c.width}fr`).join(' ') }}
+    >
+      {columns.map((col, ci) => (
+        <div key={ci} className="flex min-w-0 flex-col" style={{ gap }}>
+          {(col.items || []).map((item) => {
+            const instance = components.find((c) => c.id === item.id);
+            if (!instance) return null;
+            const fixedH = typeof item.h === 'number' ? item.h : null;
+            const box: GridBox = {
+              id: item.id, x: 0, y: 0, w: col.width,
+              h: fixedH ?? 0,
+            };
+            return (
+              <div
+                key={item.id}
+                style={fixedH !== null ? { height: fixedH * rowHeight } : undefined}
+                data-fixed-height={fixedH !== null ? '1' : undefined}
+              >
+                {renderWidget(instance, box)}
+              </div>
+            );
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
+
 function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;onSidebar?:(node:ReactNode|null)=>void}) {
   const definition=page.definition!;
   const {width,containerRef,mounted}=useContainerWidth();
   const breakpoint=width<720?'mobile':'desktop';
   const storageKey=`loomind:layout:${import.meta.env.BASE_URL}:${page.id}`;
   const initial=useMemo(()=>{
-    // Declared outside the try so the repair path can still reach it.
-    let layout=page.layout;
+    // The file may be a flat box list (old) or a region list (new). Both are
+    // read into regions; the editor works on the flattened boxes, and saving
+    // merges them back into the regions they came from.
+    const readBreakpoint=(raw:unknown)=>{
+      const regions=normalizeRegions(raw);
+      return {regions,boxes:flattenBoxes(regions)};
+    };
+    let source:{desktop:unknown;mobile:unknown}=page.layout as unknown as {desktop:unknown;mobile:unknown};
+    if(isStatic) {
+      const local=localStorage.getItem(storageKey);
+      if(local) { try { source=JSON.parse(local); } catch { /* keep server copy */ } }
+    }
+    const d=readBreakpoint(source.desktop);
+    const m=readBreakpoint(source.mobile);
+    const layout={revision:String(page.layout_revision),desktop:d.boxes,mobile:m.boxes} as PageLayout;
+    const regions={desktop:d.regions,mobile:m.regions};
+    // Check the regions, not the flattened boxes: a columns region has every
+    // item at (0,0), so a flat check would report them as overlapping.
+    const checkable={revision:String(page.layout_revision),desktop:d.regions,mobile:m.regions};
     try {
-      if(isStatic) {
-        const local=localStorage.getItem(storageKey);
-        if(local) layout=JSON.parse(local);
-      }
-      validateLayout(layout,definition.components);
-      return {layout,error:'',repaired:0};
+      validateLayout(checkable as unknown as PageLayout,definition.components);
+      return {layout,regions,error:'',repaired:0};
     } catch(e) {
       // A saved layout predates a size-rule change. Clamping to the component's
       // own min/max keeps the page usable; anything else stays an error, because
       // silently relocating cards would hide a real layout problem.
       const fixed=clampLayout(layout,definition.components);
       if(fixed.repaired>0) {
-        try { validateLayout(fixed.layout,definition.components); return {layout:fixed.layout,error:'',repaired:fixed.repaired}; }
+        try {
+          const fixedRegions={desktop:normalizeRegions(fixed.layout.desktop),mobile:normalizeRegions(fixed.layout.mobile)};
+          validateLayout({...fixed.layout,desktop:fixedRegions.desktop,mobile:fixedRegions.mobile} as unknown as PageLayout,definition.components);
+          return {layout:fixed.layout,regions:fixedRegions,error:'',repaired:fixed.repaired};
+        }
         catch { /* fall through to the original error */ }
       }
-      return {layout:page.layout,error:(e as Error).message,repaired:0};
+      return {layout,regions,error:(e as Error).message,repaired:0};
     }
   // Data refresh never reinitializes a user's draft layout.
   // components.length belongs here: adding or removing one changes the layout
   // the same way a new revision does, and the draft must follow.
   },[page.id, definition.revision, definition.components.length, storageKey]);
   const [saved,setSaved]=useState<PageLayout>(initial.layout);
+  // Where each box came from. Saving merges the flattened boxes back into these
+  // shapes so a page with columns regions is not silently collapsed to one grid.
+  const regionsRef=useRef(initial.regions);
+  useEffect(()=>{regionsRef.current=initial.regions;},[initial]);
   const [draft,setDraft]=useState<PageLayout>(initial.layout);
   const draftRef=useRef(draft);
   const [gridEpoch,setGridEpoch]=useState(0);
@@ -241,14 +389,26 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
   // dragging, so this only runs when the page identity changes.
   },[initial]);
   useEffect(()=>{
-    try {validateLayout(draft,definition.components);}
+    try {
+      // 有 columns 区域的页面，draft 里的坐标是摊平后编的，不能直接校验。
+      const rs=regionsRef.current;
+      const multi=rs.desktop.length>1||rs.mobile.length>1||rs.desktop[0]?.mode==='columns'||rs.mobile[0]?.mode==='columns';
+      if(multi) {
+        validateLayout({...draft,desktop:mergeBoxesIntoRegions(rs.desktop,draft.desktop),mobile:mergeBoxesIntoRegions(rs.mobile,draft.mobile)} as unknown as PageLayout,definition.components);
+      } else {
+        validateLayout(draft,definition.components);
+      }
+    }
     catch(e){setCompatible(false);setError((e as Error).message);}
   },[definition.components,draft]);
   const reloadLayout=async()=>{
     try {
       const latest=await readPage(page.id);
-      const layout=isStatic?JSON.parse(localStorage.getItem(storageKey)||JSON.stringify(latest.layout)):latest.layout;
+      const raw=isStatic?JSON.parse(localStorage.getItem(storageKey)||JSON.stringify(latest.layout)):latest.layout;
+      const nextRegions={desktop:normalizeRegions(raw.desktop),mobile:normalizeRegions(raw.mobile)};
+      const layout={revision:String(latest.layout_revision),desktop:flattenBoxes(nextRegions.desktop),mobile:flattenBoxes(nextRegions.mobile)} as PageLayout;
       validateLayout(layout,definition.components);
+      regionsRef.current=nextRegions;
       setSaved(layout);updateDraft(layout);setRevision(latest.layout_revision);setEditing(false);setCompatible(true);setError('');
       resetGrid();
     } catch(e){setError((e as Error).message);}
@@ -261,12 +421,17 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
     setBusy(true);setError('');setNotice('');
     try {
       const submitted=structuredClone(draftRef.current);
-      validateLayout(submitted,definition.components);
+      // 拍平后的盒子只在单 grid 页面上有正确的坐标；有 columns 区域的页面
+      // 要按区域校验。
+      const submittedRegions={desktop:mergeBoxesIntoRegions(regionsRef.current.desktop,submitted.desktop),mobile:mergeBoxesIntoRegions(regionsRef.current.mobile,submitted.mobile)};
+      validateLayout({...submitted,desktop:submittedRegions.desktop,mobile:submittedRegions.mobile} as unknown as PageLayout,definition.components);
+      // Only the flat boxes were edited; put them back where they belong.
+      const payload={...submitted,desktop:submittedRegions.desktop,mobile:submittedRegions.mobile};
       let rev=revision+1;
       if(!isStatic) {
         const result=await request<{ok?:boolean;revision?:number;reason?:string;message?:string;detail?:string}>(
           `/api/v1/pages/${encodeURIComponent(page.id)}/layout`,
-          {method:'PUT',body:JSON.stringify({layout:submitted,revision})}
+          {method:'PUT',body:JSON.stringify({layout:payload,revision})}
         );
         if(result?.ok!==true) throw new Error(result?.message||result?.detail||result?.reason||'布局保存失败');
         const serverRevision=result.revision;
@@ -362,8 +527,21 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
     }
     applyLayout({...previous,[breakpoint]:boxes},true);
   };
+  // 单 grid 的页面完全走老路径；只有真的用了多区域或 columns 才换渲染器。
+  const useRegions=(()=>{
+    const rs=regionsRef.current[breakpoint];
+    if(!rs||rs.length===0) return false;
+    if(rs.length>1) return true;
+    return rs[0].mode==='columns';
+  })();
   const placed=draft[breakpoint];
   const visible=placed.filter(box=>!box.hidden);
+  const renderWidget=(instance:ComponentInstance,box:GridBox)=>(
+    <section key={instance.id} data-widget-id={instance.id} data-auto-height={instance.autoHeight?'1':undefined} className={`dashboard-widget ${instance.type==='Metric'?'widget-metric':''}`} aria-label={String(instance.props?.heading||instance.props?.label||instance.id)}>
+      {(instance.type!=='Metric'||editing)&&<div className={`widget-heading ${editing?'widget-handle':''}`}><h2 className="truncate text-sm font-medium">{editing&&<span aria-hidden="true" className="mr-2 text-accent">⠿</span>}{String(instance.props?.heading||instance.props?.label||instance.id)}</h2>{editing&&<span className="text-xs text-dim">{box.w} × {box.h}</span>}</div>}
+      <div className="widget-content"><ComponentBoundary resetKey={`${instance.type}:${instance.id}:${page.revision}:${JSON.stringify(page.data)}`}><Widget instance={instance} page={page} refresh={refresh} write={!isStatic&&page.capabilities.writeData?updateData:undefined} /></ComponentBoundary></div>
+    </section>
+  );
   const unused=definition.components.filter(component=>!placed.some(box=>box.id===component.id));
   const labelFor=(id:string)=>{
     const instance=definition.components.find(component=>component.id===id);
@@ -416,6 +594,22 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
     {error&&<div className="mb-4"><ErrorBox message={error} /><div className="mt-2 flex flex-wrap gap-2"><button className="btn" onClick={reloadLayout}>重新读取已保存布局</button>{!compatible&&error.includes('尺寸限制')&&<button className="btn" onClick={previewMinimumSizes}>按最小尺寸预览</button>}</div></div>}
     {dataError&&<div className="mb-4"><ErrorBox message={`页面数据不符合 Schema：${dataError}`} /></div>}
     {imported&&<section role="dialog" aria-label="布局导入预览" className="mb-4 rounded-card border border-accent bg-panel p-4"><h2 className="font-semibold">布局导入预览</h2><p className="my-2 text-sm text-dim">包含宽屏 {imported.desktop.length} 个、窄屏 {imported.mobile.length} 个组件。应用后可预览，保存才会替换已有布局。</p><div className="max-h-48 overflow-auto"><table className="w-full text-left text-sm"><thead><tr><th>断点</th><th>组件</th><th>位置</th><th>尺寸</th></tr></thead><tbody>{(['desktop','mobile'] as const).flatMap(bp=>imported[bp].map(b=><tr key={`${bp}-${b.id}`}><td>{bp}</td><td>{b.id}</td><td>{b.x}, {b.y}</td><td>{b.w} × {b.h}</td></tr>))}</tbody></table></div><div className="mt-3 flex gap-2"><button className="btn" onClick={()=>setImported(null)}>取消导入</button><button className="btn-primary" onClick={()=>{updateDraft({...imported,revision:String(revision)});resetGrid();setImported(null);setEditing(true);setCompatible(true);setError('');}}>应用到预览</button></div></section>}
+    {useRegions&&mounted&&compatible&&visible.length>0?(
+      <RegionsView
+        regions={regionsRef.current[breakpoint]}
+        components={definition.components}
+        breakpoint={breakpoint}
+        editing={editing}
+        interacting={interacting}
+        gridEpoch={gridEpoch}
+        width={width}
+        containerRef={containerRef as RefObject<HTMLDivElement>}
+        change={change}
+        setInteracting={setInteracting}
+        resetGrid={resetGrid}
+        renderWidget={renderWidget}
+      />
+    ):(
     <div ref={containerRef as RefObject<HTMLDivElement>} className={`dashboard-grid ${editing?'is-editing':''}`}>
       {mounted&&compatible&&visible.length>0&&<GridLayout key={gridEpoch} width={width} layout={visible.flatMap(b=>{
         const c=definition.components.find(c=>c.id===b.id);
@@ -426,13 +620,12 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
         {visible.map(box=>{
           const instance=definition.components.find(component=>component.id===box.id);
           if(!instance) return null;
-          return <section key={instance.id} data-widget-id={instance.id} data-auto-height={instance.autoHeight?'1':undefined} className={`dashboard-widget ${instance.type==='Metric'?'widget-metric':''}`} aria-label={String(instance.props?.heading||instance.props?.label||instance.id)}>
-          {(instance.type!=='Metric'||editing)&&<div className={`widget-heading ${editing?'widget-handle':''}`}><h2 className="truncate text-sm font-medium">{editing&&<span aria-hidden="true" className="mr-2 text-accent">⠿</span>}{String(instance.props?.heading||instance.props?.label||instance.id)}</h2>{editing&&<span className="text-xs text-dim">{draft[breakpoint].find(b=>b.id===instance.id)?.w} × {draft[breakpoint].find(b=>b.id===instance.id)?.h}</span>}</div>}
-          <div className="widget-content"><ComponentBoundary resetKey={`${instance.type}:${instance.bind}:${page.revision}:${JSON.stringify(page.data)}`}><Widget instance={instance} page={page} refresh={refresh} write={!isStatic&&page.capabilities.writeData?updateData:undefined} /></ComponentBoundary></div>
-        </section>;})}
+          return renderWidget(instance,box);
+        })}
       </GridLayout>}
       {compatible&&visible.length===0&&<Empty>{editing?'从未使用的组件中添加组件，或显示已隐藏的组件。':'页面暂无显示中的组件，点击右下角铅笔调整。'}</Empty>}
     </div>
+    )}
   </>;
 }
 export default function PageHost({id}:{id:string}) {

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -532,6 +533,89 @@ def create_app(
         result = pages.write_data(page_id, body['data'], body.get('revision'))
         return result
 
+
+    @app.put('/api/v1/pages/{page_id}/edit')
+    async def api_page_edit(request: Request, page_id: str):
+        """一次提交整次编辑的结果：组件清单、绑定、布局。
+
+        编辑模式下所有改动都只落在浏览器里——增、删、移动、缩放。退出编辑时
+        提交一次，不会中途每拖一下就写盘。三份配置在同一个事务里改完，中途
+        失败整体回滚。
+        """
+        _api_guard(request, 'write')
+        from loomind_bench.core import page_components, page_txn, regions as region_layout
+        from loomind_bench.core.component_registry import ComponentRegistry
+
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=422, detail='需要一个对象')
+
+        components = body.get('components')
+        layout = body.get('layout')
+        bindings = body.get('bindings') or {}
+
+        if not isinstance(components, list) or not components:
+            raise HTTPException(status_code=422, detail='components 必须是非空数组')
+        if not isinstance(layout, dict) or not isinstance(bindings, dict):
+            raise HTTPException(status_code=422, detail='layout 和 bindings 必须是对象')
+
+        registry = ComponentRegistry(components_dir=page_dir.parent / 'components')
+        declare = registry.declared_inputs()
+
+        def validate(new_state):
+            page_doc = new_state.get('page.json') or {}
+            comps = page_doc.get('components') or []
+            if len({c.get('id') for c in comps}) != len(comps):
+                raise page_txn.TxnError('invalid_config', '组件 id 重复')
+            comp_ids = {c.get('id') for c in comps}
+            types = {c.get('id'): c.get('type') for c in comps}
+
+            for comp in comps:
+                if registry.get(comp.get('type')) is None:
+                    raise page_txn.TxnError(
+                        'unknown_component', '组件类型没有注册：%s' % comp.get('type')
+                    )
+
+            for cid, inputs in (new_state.get('binding.json') or {}).items():
+                if cid not in comp_ids:
+                    raise page_txn.TxnError('invalid_config', '%r 有绑定但没有对应组件' % cid)
+                declared = set((declare.get(types.get(cid)) or {}).keys())
+                for name in inputs:
+                    if declared and name not in declared:
+                        raise page_txn.TxnError(
+                            'invalid_binding',
+                            '%s 没有输入 %r，它声明的是 %s'
+                            % (types.get(cid), name, sorted(declared)),
+                        )
+
+            lay = new_state.get('layout.json') or {}
+            for bp in ('desktop', 'mobile'):
+                regions = region_layout.normalize({bp: lay.get(bp)})[bp]
+                problems = region_layout.check_regions(comps, regions, bp)
+                if problems:
+                    raise page_txn.TxnError('invalid_layout', '%s 布局不合法' % bp, problems)
+
+        def mutate(current):
+            # 前端只负责组件清单、绑定和布局；route / purpose / schema 属于
+            # 页面定义本身，由后端读现值，不让编辑流程碰到。
+            page_doc = current.get('page.json')
+            if page_doc is None:
+                target = page_components._builtin_path(page_id)
+                if target is None:
+                    raise page_txn.TxnError('not_found', '页面 %r 不存在' % page_id)
+                page_doc = json.loads(target.read_text(encoding='utf-8'))
+            return {
+                'page.json': dict(page_doc, components=components),
+                'binding.json': (bindings or None),
+                'layout.json': layout,
+            }
+
+        try:
+            result = page_txn.mutate(page_dir, page_id, mutate, validate)
+        except page_txn.TxnError as exc:
+            raise HTTPException(status_code=422, detail=exc.as_dict())
+
+        return dict(result, components=len(components))
 
     @app.post('/api/v1/pages/{page_id}/components')
     async def api_add_component(request: Request, page_id: str, body: dict):

@@ -207,7 +207,10 @@ export default function ComponentPanel({
   const customItems = catalog.filter((c) => c.source === 'custom');
 
   return (
-    <div className="flex h-full flex-col gap-5 overflow-y-auto pb-2 text-sm">
+    <div
+      data-component-panel
+      className="flex h-full flex-col gap-5 overflow-y-auto pb-2 text-sm"
+    >
       <section>
         <h2 className="mb-1 px-2 text-xs uppercase tracking-wide text-faint">组件</h2>
         <p className="mb-2 px-2 text-[11px] leading-tight text-faint">

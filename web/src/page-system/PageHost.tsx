@@ -260,7 +260,7 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
       if(fixed.repaired>0) {
         try {
           const fixedRegions={desktop:normalizeRegions(fixed.layout.desktop),mobile:normalizeRegions(fixed.layout.mobile)};
-          validateLayout({...fixed.layout,desktop:fixedRegions.desktop,mobile:fixedRegions.mobile} as unknown as PageLayout,definition.components);
+          validateLayout({...fixed.layout,desktop:fixedRegions.desktop,mobile:fixedRegions.mobile} as unknown as PageLayout,components);
           return {layout:fixed.layout,regions:fixedRegions,error:'',repaired:fixed.repaired};
         }
         catch { /* fall through to the original error */ }
@@ -272,6 +272,16 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
   // the same way a new revision does, and the draft must follow.
   },[page.id, definition.revision, definition.components.length, storageKey]);
   const [saved,setSaved]=useState<PageLayout>(initial.layout);
+  // 编辑模式下的增删只改这里，退出编辑时才提交。清空时机跟 initial 一致。
+  const [added,setAdded]=useState<ComponentInstance[]>([]);
+  const [removed,setRemoved]=useState<string[]>([]);
+  const components=useMemo(
+    ()=>[
+      ...definition.components.filter((c)=>!removed.includes(c.id)),
+      ...added,
+    ],
+    [definition.components,removed,added],
+  );
   // Where each box came from. Saving merges the flattened boxes back into these
   // shapes so a page with columns regions is not silently collapsed to one grid.
   const regionsRef=useRef(initial.regions);
@@ -281,6 +291,8 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
   const [gridEpoch,setGridEpoch]=useState(0);
   const gridEpochRef=useRef(0);
   const [interacting,setInteracting]=useState(false);
+  // 从侧栏拖进来时显示一个提示，说明松手会发生什么。
+  const [dragHint,setDragHint]=useState('');
   const resetGrid=()=>{
     setInteracting(false);
     gridEpochRef.current+=1;
@@ -304,7 +316,7 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
     if(!editing){ onSidebar(null); return; }
     onSidebar(
       <ComponentPanel
-        components={definition.components}
+        components={components}
         boxes={draft[breakpoint]||[]}
         onAddType={addType}
         onToggle={id=>placement(id,'toggle')}
@@ -313,7 +325,7 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
       />
     );
     return ()=>{ onSidebar(null); };
-  },[editing,draft,breakpoint,definition.components,busy]);
+  },[editing,draft,breakpoint,components,busy]);
   // Content height per component, in px, reported by Widget.
   const [measured,setMeasured]=useState<Record<string,number>>({});
   const rowStep=48+16; // rowHeight + vertical margin from gridConfig
@@ -351,7 +363,7 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
     for(const bp of ['desktop','mobile'] as const) {
       const boxes=next[bp]||[];
       next[bp]=boxes.map(box=>{
-        const comp=definition.components.find(c=>c.id===box.id);
+        const comp=components.find(c=>c.id===box.id);
         if(!comp?.autoHeight) return box;
         const px=measured[box.id];
         if(!px) return box;
@@ -364,9 +376,9 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
       });
     }
     if(!changed) return;
-    try { validateLayout(next, definition.components); updateDraft(next); }
+    try { validateLayout(next, components); updateDraft(next); }
     catch { /* grew into another card — keep the previous layout */ }
-  },[measured, definition.components]);
+  },[measured, components]);
   const [imported,setImported]=useState<PageLayout|null>(null);
   const input=useRef<HTMLInputElement>(null);
   const [dataRevision,setDataRevision]=useState(page.revision);
@@ -385,6 +397,8 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
     setEditing(false);
     setNotice('');
     setImported(null);
+    setAdded([]);
+    setRemoved([]);
   // Rewriting state on every page fetch would discard whatever the user is
   // dragging, so this only runs when the page identity changes.
   },[initial]);
@@ -394,20 +408,20 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
       const rs=regionsRef.current;
       const multi=rs.desktop.length>1||rs.mobile.length>1||rs.desktop[0]?.mode==='columns'||rs.mobile[0]?.mode==='columns';
       if(multi) {
-        validateLayout({...draft,desktop:mergeBoxesIntoRegions(rs.desktop,draft.desktop),mobile:mergeBoxesIntoRegions(rs.mobile,draft.mobile)} as unknown as PageLayout,definition.components);
+        validateLayout({...draft,desktop:mergeBoxesIntoRegions(rs.desktop,draft.desktop),mobile:mergeBoxesIntoRegions(rs.mobile,draft.mobile)} as unknown as PageLayout,components);
       } else {
-        validateLayout(draft,definition.components);
+        validateLayout(draft,components);
       }
     }
     catch(e){setCompatible(false);setError((e as Error).message);}
-  },[definition.components,draft]);
+  },[components,draft]);
   const reloadLayout=async()=>{
     try {
       const latest=await readPage(page.id);
       const raw=latest.layout;
       const nextRegions={desktop:normalizeRegions(raw.desktop),mobile:normalizeRegions(raw.mobile)};
       const layout={revision:String(latest.layout_revision),desktop:flattenBoxes(nextRegions.desktop),mobile:flattenBoxes(nextRegions.mobile)} as PageLayout;
-      validateLayout(layout,definition.components);
+      validateLayout(layout,components);
       regionsRef.current=nextRegions;
       setSaved(layout);updateDraft(layout);setRevision(latest.layout_revision);setEditing(false);setCompatible(true);setError('');
       resetGrid();
@@ -421,36 +435,41 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
     setBusy(true);setError('');setNotice('');
     try {
       const submitted=structuredClone(draftRef.current);
-      // 拍平后的盒子只在单 grid 页面上有正确的坐标；有 columns 区域的页面
-      // 要按区域校验。
+      // 拍平后的盒子只在单 grid 页面上有正确坐标；有 columns 区域的页面按
+      // 区域校验。
       const submittedRegions={desktop:mergeBoxesIntoRegions(regionsRef.current.desktop,submitted.desktop),mobile:mergeBoxesIntoRegions(regionsRef.current.mobile,submitted.mobile)};
-      validateLayout({...submitted,desktop:submittedRegions.desktop,mobile:submittedRegions.mobile} as unknown as PageLayout,definition.components);
-      // Only the flat boxes were edited; put them back where they belong.
-      const payload={...submitted,desktop:submittedRegions.desktop,mobile:submittedRegions.mobile};
-      let rev=revision+1;
-      if(!isStatic) {
-        const result=await request<{ok?:boolean;revision?:number;reason?:string;message?:string;detail?:string}>(
-          `/api/v1/pages/${encodeURIComponent(page.id)}/layout`,
-          {method:'PUT',body:JSON.stringify({layout:payload,revision})}
-        );
-        if(result?.ok!==true) throw new Error(result?.message||result?.detail||result?.reason||'布局保存失败');
-        const serverRevision=result.revision;
-        if(typeof serverRevision!=='number'||!Number.isInteger(serverRevision)||serverRevision<=revision) throw new Error('布局保存失败：服务端未返回有效的新 revision');
-        rev=serverRevision;
-      }
-      const next={...submitted,revision:String(rev)};
-      setRevision(rev);setSaved(next);updateDraft(next);setEditing(false);setCompatible(true);
-      setNotice('布局已保存。');
+      validateLayout({...submitted,desktop:submittedRegions.desktop,mobile:submittedRegions.mobile} as unknown as PageLayout,components);
+
+      // 编辑期间的增删、移动、缩放都在本地，这里一次提交。
+      const payload={
+        components,
+        bindings:page.bindings||{},
+        layout:{...submitted,desktop:submittedRegions.desktop,mobile:submittedRegions.mobile},
+      };
+      const result=await request<{ok?:boolean;revision?:number;components?:number;detail?:{message?:string};message?:string}>(
+        `/api/v1/pages/${encodeURIComponent(page.id)}/edit`,
+        {method:'PUT',body:JSON.stringify(payload)}
+      );
+      if(result?.ok!==true) throw new Error(
+        (result?.detail&&typeof result.detail==='object'?result.detail.message:undefined)
+        ||result?.message||'保存失败'
+      );
+
+      setAdded([]);setRemoved([]);
+      setEditing(false);
+      refresh();
+      setNotice('已保存。');
     } catch(e) {setError((e as Error).message);}
     finally {setBusy(false);}
   };
+
   const exportLayout=()=>{
     const url=URL.createObjectURL(new Blob([JSON.stringify(draft,null,2)],{type:'application/json'}));
     const a=document.createElement('a');a.href=url;a.download=`${page.id}-layout.json`;a.click();URL.revokeObjectURL(url);
   };
   const importLayout=async(file?:File)=>{
     if(!file)return;
-    try {const value=JSON.parse(await file.text());validateLayout(value,definition.components);setImported(value);setError('');}
+    try {const value=JSON.parse(await file.text());validateLayout(value,components);setImported(value);setError('');}
     catch(e){setError((e as Error).message);}
   };
   const rejectLayout=(cause:unknown)=>{
@@ -460,7 +479,7 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
   };
   const applyLayout=(next:PageLayout,remount=false)=>{
     try {
-      validateLayout(next,definition.components);
+      validateLayout(next,components);
       if(JSON.stringify(next)!==JSON.stringify(draftRef.current)) {
         updateDraft(next);
         setError('');setNotice('');
@@ -483,30 +502,44 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
   };
   // Adding a type changes page.json on the server, so the whole page has to be
   // refetched — the component list, the layout and the data all shift together.
-  const addType=async(type:string)=>{
-    if(busy)return;
-    setBusy(true);setError('');
-    try {
-      await addComponent(page.id,type);
-      refresh();
-    } catch(e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+  const addType=(type:string)=>{
+    if(busy||!editing)return;
+    setError('');
+    // 本地生成 id：和后端一样的规则，提交时原样带上去。不进后端就不会有
+    // 半截状态——用户加错了点取消，盘上什么都没写。
+    const base=type.replace(/([A-Z])/g,'-$1').toLowerCase().replace(/^-/,'');
+    const existing=new Set([...components,...added].map(c=>c.id));
+    let n=1;
+    while(existing.has(`${base}-${n}`))n+=1;
+    const id=`${base}-${n}`;
+    const inst:ComponentInstance={id,type} as ComponentInstance;
+    setAdded(prev=>[...prev,inst]);
+    const boxes=draftRef.current[breakpoint];
+    const size=inst.defaultSize||[4,3];
+    const w=breakpoint==='mobile'?12:Math.min(12,Math.max(1,size[0]));
+    const h=Math.max(1,size[1]);
+    const box:GridBox={id,x:0,y:Math.max(0,...boxes.map(b=>b.y+b.h)),w,h};
+    updateDraft({...draftRef.current,[breakpoint]:[...boxes,box]});
+    resetGrid();
   };
-  const dropComponent=async(id:string)=>{
-    if(busy)return;
-    setBusy(true);setError('');
-    try {
-      await removeComponent(page.id,id);
-      refresh();
-    } catch(e) { setError((e as Error).message); }
-    finally { setBusy(false); }
+  const dropComponent=(id:string)=>{
+    if(busy||!editing)return;
+    setError('');
+    if(added.some(c=>c.id===id)) {
+      setAdded(prev=>prev.filter(c=>c.id!==id));
+    } else {
+      setRemoved(prev=>prev.includes(id)?prev:[...prev,id]);
+    }
+    const boxes=draftRef.current[breakpoint].filter(b=>b.id!==id);
+    updateDraft({...draftRef.current,[breakpoint]:boxes});
+    resetGrid();
   };
   const placement=(id:string,action:'add'|'toggle'|'remove')=>{
     if(!editing||busy)return;
     const previous=draftRef.current;
     let boxes=previous[breakpoint];
     if(action==='add') {
-      const instance=definition.components.find(component=>component.id===id);
+      const instance=components.find(component=>component.id===id);
       if(!instance||boxes.some(box=>box.id===id))return;
       const minimum=instance.minSize||[1,1],maximum=instance.maxSize||[12,100];
       const size=instance.defaultSize||[4,4];
@@ -541,9 +574,9 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
       <div className="widget-content"><ComponentBoundary resetKey={`${instance.type}:${instance.id}:${page.revision}:${JSON.stringify(page.data)}`}><Widget instance={instance} page={page} refresh={refresh} write={!isStatic&&page.capabilities.writeData?updateData:undefined} /></ComponentBoundary></div>
     </section>
   );
-  const unused=definition.components.filter(component=>!placed.some(box=>box.id===component.id));
+  const unused=components.filter(component=>!placed.some(box=>box.id===component.id));
   const labelFor=(id:string)=>{
-    const instance=definition.components.find(component=>component.id===id);
+    const instance=components.find(component=>component.id===id);
     return String(instance?.props?.title||instance?.props?.label||id);
   };
   const previewMinimumSizes=()=>{
@@ -552,7 +585,7 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
       for(const bp of ['desktop','mobile'] as const) {
         const boxes=next[bp];
         for(const box of boxes) {
-          const instance=definition.components.find(component=>component.id===box.id);
+          const instance=components.find(component=>component.id===box.id);
           if(!instance)throw new Error(`未知组件 ${box.id}`);
           const minimum=instance.minSize||[1,1];
           box.w=Math.max(box.w,bp==='desktop'?minimum[0]:1);
@@ -568,7 +601,7 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
           arranged.push(box);
         }
       }
-      validateLayout(next,definition.components);
+      validateLayout(next,components);
       updateDraft(next);setCompatible(true);setEditing(true);setError('');resetGrid();
       setNotice('已按最小尺寸生成布局预览，保存后生效。');
     } catch(cause) {rejectLayout(cause);}
@@ -589,6 +622,7 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
     </div>}
     {!editing&&<button type="button" className="btn-primary fixed bottom-6 right-6 z-30 flex h-12 w-12 items-center justify-center rounded-full p-0 shadow-sm" style={{bottom:'calc(1.5rem + env(safe-area-inset-bottom))'}} aria-label="编辑布局" title="编辑布局" disabled={!compatible} onClick={()=>{setEditing(true);setNotice('');}}><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="m16 3 5 5M4 15 15.5 3.5a3.5 3.5 0 0 1 5 5L9 20l-6 1 1-6Z" /></svg></button>}
     {notice&&<p role="status" className="mb-4 text-sm text-ok">{notice}</p>}
+    {dragHint&&<div role="status" className="pointer-events-none mb-3 rounded-card border border-accent bg-accent/5 px-3 py-2 text-sm text-accent">{dragHint}</div>}
     {repairedNote>0&&!error&&<p role="status" className="mb-4 text-sm text-dim">有 {repairedNote} 个组件的尺寸被调整到这个页面要求的最小值，拖到合适大小后保存即可固定。</p>}
     {error&&<div className="mb-4"><ErrorBox message={error} /><div className="mt-2 flex flex-wrap gap-2"><button className="btn" onClick={reloadLayout}>重新读取已保存布局</button>{!compatible&&error.includes('尺寸限制')&&<button className="btn" onClick={previewMinimumSizes}>按最小尺寸预览</button>}</div></div>}
     {dataError&&<div className="mb-4"><ErrorBox message={`页面数据不符合 Schema：${dataError}`} /></div>}
@@ -596,7 +630,7 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
     {useRegions&&mounted&&compatible&&visible.length>0?(
       <RegionsView
         regions={regionsRef.current[breakpoint]}
-        components={definition.components}
+        components={components}
         breakpoint={breakpoint}
         editing={editing}
         interacting={interacting}
@@ -616,23 +650,44 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
         if(!editing||!e.dataTransfer.types.includes(DRAG_MIME))return;
         e.preventDefault();
         e.dataTransfer.dropEffect='copy';
+        if(!dragHint)setDragHint('松手加到这里最下方');
+      }}
+      onDragLeave={e=>{
+        if(e.currentTarget.contains(e.relatedTarget as Node))return;
+        setDragHint('');
       }}
       onDrop={e=>{
         if(!editing)return;
         const type=e.dataTransfer.getData(DRAG_MIME);
         if(!type)return;
         e.preventDefault();
-        void addType(type);
+        setDragHint('');
+        addType(type);
       }}
     >
       {mounted&&compatible&&visible.length>0&&<GridLayout key={gridEpoch} width={width} layout={visible.flatMap(b=>{
-        const c=definition.components.find(c=>c.id===b.id);
+        const c=components.find(c=>c.id===b.id);
         // A box left behind by another page must not take the whole app down.
         if(!c) return [];
         return [{i:b.id,x:b.x,y:b.y,w:b.w,h:b.h,minW:breakpoint==='mobile'?1:c.minSize?.[0]||1,minH:c.minSize?.[1]||1,maxW:breakpoint==='mobile'?12:c.maxSize?.[0]||12,maxH:c.maxSize?.[1]||100}];
-      })} gridConfig={{cols:12,rowHeight:48,margin:[16,16],containerPadding:[0,0]}} dragConfig={{enabled:editing&&!busy,handle:'.widget-handle',allowMobileScroll:true}} resizeConfig={{enabled:editing&&!busy,handles:['e']}} compactor={editing&&interacting?verticalCompactor:noCompactor} onLayoutChange={change} onDragStart={()=>setInteracting(true)} onResizeStart={()=>setInteracting(true)} onDragStop={items=>{change(items);setInteracting(false);}} onResizeStop={items=>{change(items);setInteracting(false);}}>
+      })} gridConfig={{cols:12,rowHeight:48,margin:[16,16],containerPadding:[0,0]}} dragConfig={{enabled:editing&&!busy,handle:'.widget-handle',allowMobileScroll:true}} resizeConfig={{enabled:editing&&!busy,handles:['e','s','se']}}
+          compactor={noCompactor} onLayoutChange={change} onDragStart={()=>setInteracting(true)} onResizeStart={()=>setInteracting(true)}
+          // 拖到左边栏外面就当作删除。网格用的是鼠标事件，不是 HTML5 拖放，
+          // 所以只能从落点坐标判断。
+          onDragStop={(items,_old,_next,_ph,event)=>{
+            setInteracting(false);
+            const panel=document.querySelector('[data-component-panel]');
+            const x=(event as MouseEvent|undefined)?.clientX;
+            if(panel&&typeof x==='number'&&x<panel.getBoundingClientRect().right){
+              const dropped=items.find(it=>it.i===(_next as {i?:string})?.i);
+              const id=(_next as {i?:string})?.i ?? dropped?.i;
+              if(id){dropComponent(id);return;}
+            }
+            change(items);
+          }}
+          onResizeStop={items=>{change(items);setInteracting(false);}}>
         {visible.map(box=>{
-          const instance=definition.components.find(component=>component.id===box.id);
+          const instance=components.find(component=>component.id===box.id);
           if(!instance) return null;
           return renderWidget(instance,box);
         })}

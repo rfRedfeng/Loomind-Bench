@@ -404,7 +404,7 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
   const reloadLayout=async()=>{
     try {
       const latest=await readPage(page.id);
-      const raw=isStatic?JSON.parse(localStorage.getItem(storageKey)||JSON.stringify(latest.layout)):latest.layout;
+      const raw=latest.layout;
       const nextRegions={desktop:normalizeRegions(raw.desktop),mobile:normalizeRegions(raw.mobile)};
       const layout={revision:String(latest.layout_revision),desktop:flattenBoxes(nextRegions.desktop),mobile:flattenBoxes(nextRegions.mobile)} as PageLayout;
       validateLayout(layout,definition.components);
@@ -439,9 +439,8 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
         rev=serverRevision;
       }
       const next={...submitted,revision:String(rev)};
-      if(isStatic) localStorage.setItem(storageKey,JSON.stringify(next));
       setRevision(rev);setSaved(next);updateDraft(next);setEditing(false);setCompatible(true);
-      setNotice(isStatic?'布局已保存在此浏览器。':'布局已保存。');
+      setNotice('布局已保存。');
     } catch(e) {setError((e as Error).message);}
     finally {setBusy(false);}
   };

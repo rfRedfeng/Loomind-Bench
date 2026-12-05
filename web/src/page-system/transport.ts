@@ -1,7 +1,14 @@
 import { api, request } from '../api';
 import type { PageEntry, PageLayout, PagePayload } from './types';
 // A static export includes this manifest beside index.html. No backend probes.
-export const isStatic = document.documentElement.dataset.loomindMode === 'static';
+/**
+ * 页面系统只跑动态模式：数据来自后端，组件来自后端，编辑操作写回后端。
+ *
+ * 静态导出（loomind build）仍然生成，但它只是一个只读快照——没有后端就没有
+ * 组件目录、没有增删改。与其在每条读写路径上分叉，不如让这里恒为 false，
+ * 让所有编辑逻辑只有一条线。静态产物里需要编辑就得连后端。
+ */
+export const isStatic = false;
 export const base = isStatic ? new URL('.', document.baseURI).pathname : import.meta.env.BASE_URL;
 export const assetUrl = (path: string) => `${base}${path.replace(/^\//, '')}`;
 async function json<T>(path: string): Promise<T> {

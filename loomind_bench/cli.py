@@ -458,10 +458,14 @@ def cmd_component_build(args: argparse.Namespace) -> int:
     manifest=folder/'component.json'
     try:
         raw=json.loads(manifest.read_text(encoding='utf-8'))
-        if raw['id']!=args.id or not raw.get('dataSchema'):
-            raise ValueError('component manifest needs matching id and dataSchema')
+        if raw['id']!=args.id:
+            raise ValueError('component manifest id must match the folder name')
+        # 新版清单用 inputs 声明每个输入；旧版只有一个 dataSchema。
+        schema=raw.get('dataSchema') or (raw.get('inputs') or {}).get('data')
+        if not schema:
+            raise ValueError('component manifest needs inputs.data or dataSchema')
         import jsonschema
-        jsonschema.Draft202012Validator.check_schema(raw['dataSchema'])
+        jsonschema.Draft202012Validator.check_schema(schema)
         source.read_text(encoding='utf-8')
     except Exception as exc:
         print('error: '+str(exc),file=sys.stderr)

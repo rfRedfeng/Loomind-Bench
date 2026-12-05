@@ -7,6 +7,8 @@ from pathlib import Path
 import jsonschema
 from loomind_bench.core import page_files
 from loomind_bench.core.layout import auto_place, stack_layout, validate_or_raise
+from loomind_bench.core.component_registry import ComponentRegistry
+from loomind_bench.core import regions as region_layout
 from loomind_bench.core.page_runtime import BUILTIN_DIR, public_definition
 
 STANDARD = {'Metric','DataTable','BarChart','Timeline','Progress','StatusList','Markdown','Card','ProjectFocus','ProjectList','ProjectGroups','Decisions','IdeaBrowser','CalendarMonth'}
@@ -26,21 +28,39 @@ def pointer(data, path):
 def inspect_page(rec, data, layout, components_dir):
     jsonschema.Draft202012Validator.check_schema(rec['schema'])
     jsonschema.validate(data, rec['schema'])
-    validate_or_raise(rec['components'], layout)
+
+    # 布局可能是区域结构，也可能还是旧的平数组。两种都要能校验。
+    for bp in ('desktop', 'mobile'):
+        regions = region_layout.normalize({bp: layout.get(bp)})[bp]
+        problems = region_layout.check_regions(rec['components'], regions, bp)
+        if problems:
+            raise ValueError('%s 布局不合法：%s' % (bp, region_layout.format_problems(problems)))
+
+    # 组件 schema 从注册表拿，不再写死一张类型表——那张表一旦漏了某个类型，
+    # 绑定的数据就会被拿去和错误的 schema 比对。
+    registry = ComponentRegistry(components_dir=components_dir)
+    declare = registry.declared_inputs()
+    bindings = rec.get('bindings') or {}
+
     for instance in rec['components']:
-        bound = pointer(data, instance.get('bind',''))
-        if instance['type'] in STANDARD:
-            type = instance['type']
-            schema = {'Metric':{'type':['number','string','null']}, 'Markdown':{'type':'string'}, 'Progress':{'type':'number','minimum':0,'maximum':100},'ProjectFocus':{'type':['object','null']},'Card':{},'CalendarMonth':{'type':'object'}}.get(type,{'type':'array'})
-        else:
-            if not re.fullmatch(r'[A-Za-z][A-Za-z0-9_-]*',instance['type']):
-                raise ValueError('invalid component type')
-            folder = components_dir / instance['type']
-            manifest = json.loads((folder/'component.json').read_text(encoding='utf-8'))
-            if manifest['id'] != instance['type'] or not (folder/'index.js').exists():
-                raise ValueError('component must have matching id and compiled index.js')
-            schema = manifest['dataSchema']
-        jsonschema.validate(bound,schema)
+        cid = instance.get('id')
+        ctype = instance.get('type')
+        entry = registry.get(ctype)
+        if entry is None:
+            raise ValueError('组件类型没有注册：%s' % ctype)
+        if entry.get('source') == 'custom':
+            folder = components_dir / ctype
+            if not (folder / 'index.js').exists():
+                raise ValueError('自定义组件 %s 缺少编译产物 index.js' % ctype)
+
+        for input_name, path in (bindings.get(cid) or {}).items():
+            try:
+                bound = pointer(data, path)
+            except (KeyError, IndexError, ValueError):
+                raise ValueError('%s.%s 指向的路径不存在：%s' % (cid, input_name, path))
+            schema = declare.get(ctype, {}).get(input_name)
+            if schema:
+                jsonschema.validate(bound, schema)
 
 
 def static_build(workspace, out, selected=None, snapshots=None):
@@ -85,6 +105,7 @@ def static_build(workspace, out, selected=None, snapshots=None):
     html=(webdist/'index.html').read_text(encoding='utf-8')
     html=html.replace('<html', '<html data-loomind-mode="static"',1).replace('"/assets/','"./assets/')
     (out/'index.html').write_text(html,encoding='utf-8')
+    registry=ComponentRegistry(components_dir=workspace/'components')
     target=out/'workspace';target.mkdir()
     entries=[]
     for p in payloads:
@@ -96,10 +117,17 @@ def static_build(workspace, out, selected=None, snapshots=None):
             (source/(name+'.json')).write_text(json.dumps(value,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
         for instance in p['definition']['components']:
             type=instance['type']
-            if type not in STANDARD:
-                folder=out/'custom-components'/type;folder.mkdir(parents=True,exist_ok=True)
-                for name in ['component.json','index.js']:
-                    shutil.copyfile(workspace/'components'/type/name,folder/name)
+            # 标准组件已经打进主包里，只有自定义组件需要复制产物。
+            # 判断依据是注册表，不是一张手写的名单——名单会漏掉新组件。
+            entry=registry.get(type)
+            if entry is None or entry.get('source')=='standard':
+                continue
+            folder=out/'custom-components'/type
+            folder.mkdir(parents=True,exist_ok=True)
+            for name in ['component.json','index.js']:
+                src=workspace/'components'/type/name
+                if src.exists():
+                    shutil.copyfile(src,folder/name)
     (target/'pages.json').write_text(json.dumps(dict(pages=entries),ensure_ascii=False),encoding='utf-8')
     (target/'theme.json').write_text(json.dumps(read_theme(workspace/'theme.json')),encoding='utf-8')
     return entries

@@ -31,6 +31,12 @@ class RegistryError(Exception):
         return {"ok": False, "reason": self.reason, "message": self.message}
 
 
+def _default_web_src() -> Path:
+    """包目录往上两级就是仓库根，前端源码在 web/src/page-system。"""
+    root = Path(__file__).resolve().parents[2]
+    return root / "web" / "src" / "page-system"
+
+
 def _read(path: Path) -> Optional[Dict[str, Any]]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
@@ -62,8 +68,12 @@ def _normalize(entry: Dict[str, Any], source: str) -> Optional[Dict[str, Any]]:
 class ComponentRegistry:
     """标准组件 + 自定义组件的合并视图。"""
 
-    def __init__(self, web_src: Path, components_dir: Optional[Path] = None):
-        self.web_src = web_src
+    def __init__(
+        self,
+        web_src: Optional[Path] = None,
+        components_dir: Optional[Path] = None,
+    ):
+        self.web_src = web_src or _default_web_src()
         self.components_dir = components_dir
         self._cache: Optional[Dict[str, Dict[str, Any]]] = None
 
@@ -84,7 +94,7 @@ class ComponentRegistry:
                 entry = _read(d / "component.json")
                 if not entry:
                     continue
-                # component.json 里 id 必须和目录名一致，否则按目录名登记。
+                # component.json 里的 id 必须和目录名一致，否则按目录名登记。
                 if entry.get("id") != d.name:
                     entry = dict(entry, id=d.name)
                 norm = _normalize(entry, "custom")
@@ -111,7 +121,7 @@ class ComponentRegistry:
         return found
 
     def declared_inputs(self) -> Dict[str, Dict[str, Any]]:
-        """给 binding 校验用：{类型: {输入名: schema}}。"""
+        """给绑定校验用：{类型: {输入名: schema}}。"""
         return {cid: (e.get("inputs") or {}) for cid, e in self.all().items()}
 
     def listing(self) -> List[Dict[str, Any]]:

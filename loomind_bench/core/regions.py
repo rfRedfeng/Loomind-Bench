@@ -370,3 +370,11 @@ def remove_from_regions(
             ]
         out.append(region)
     return out
+
+
+def format_problems(problems: List[Dict[str, Any]]) -> str:
+    if not problems:
+        return ""
+    return "; ".join(
+        "[%s] %s" % (p.get("rule", "?"), p.get("message", "")) for p in problems
+    )

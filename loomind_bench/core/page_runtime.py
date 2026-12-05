@@ -2,7 +2,7 @@
 from __future__ import annotations
 import json
 from pathlib import Path
-from loomind_bench.core import page_files
+from loomind_bench.core import page_bindings, page_files
 from loomind_bench.i18n.messages import present_result
 from loomind_bench.web.viewmodels import build_calendar_viewmodel
 
@@ -40,6 +40,17 @@ def definitions(pages_dir):
         if base and not p.get('bindings'):
             p['bindings'] = base.get('bindings') or {}
         merged.append(p)
+
+    # 绑定可以单独覆盖：用户只改数据来源时不需要连页面定义一起接管。
+    # 三份文件各自独立判断，所以这里按 id 找 instance 版的 binding.json。
+    pages_root = Path(pages_dir)
+    for rec in merged:
+        override = pages_root / rec['id'] / page_bindings.BINDING_FILE
+        if override.exists():
+            try:
+                rec['bindings'] = page_bindings.load_binding(override)
+            except page_bindings.BindingError as exc:
+                raise page_files.PageFileError(str(exc))
 
     merged.sort(key=lambda r: (r.get('order', 100), r['id']))
     return merged

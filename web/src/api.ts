@@ -136,7 +136,7 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   const res = await fetch(path, { ...init, headers, credentials: "same-origin" });
 
   if (res.status === 401 || res.status === 403) {
-    throw new ApiError(res.status, "需要写权限令牌（右上角设置里填入）");
+    throw new ApiError(res.status, "需要访问令牌（read_token 只能看，write_token 能改）");
   }
   if (!res.ok) {
     let detail = res.statusText;

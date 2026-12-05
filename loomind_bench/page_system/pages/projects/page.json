@@ -34,7 +34,9 @@
         "meta": "days_left",
         "suffix": " 天",
         "subtitle": "doing",
-        "heading": "主攻项目"
+        "heading": "主攻项目",
+        "linkTo": "slug",
+        "linkPrefix": "/projects/"
       },
       "autoHeight": true,
       "defaultSize": [
@@ -62,7 +64,9 @@
         "suffix": " 天",
         "subtitle": "doing",
         "groupBy": "status",
-        "heading": "其他项目"
+        "heading": "其他项目",
+        "linkTo": "slug",
+        "linkPrefix": "/projects/"
       },
       "autoHeight": true,
       "defaultSize": [

@@ -64,7 +64,8 @@ type ListConfig = {
   tags?: string | string[];
   meta?: string;
   groupBy?: string;
-  linkTo?: string;      // field holding a path; wraps the title in a link
+  linkTo?: string;      // field holding the id/path; wraps the title in a link
+  linkPrefix?: string;  // prepended to linkTo, e.g. /projects/
   suffix?: string;      // appended to meta, e.g. "天"
 };
 
@@ -73,7 +74,12 @@ function ListRowView({ row, cfg }: { row: Row; cfg: ListConfig }) {
   const tagFields = keys(cfg.tags);
   const metaVal = cfg.meta ? row[cfg.meta] : undefined;
   const subtitle = cfg.subtitle ? str(row[cfg.subtitle]) : '';
-  const href = cfg.linkTo ? str(row[cfg.linkTo]) : '';
+  const rawHref = cfg.linkTo ? str(row[cfg.linkTo]) : '';
+  // 老版本的项目卡整张是链接，点进去看详情。这里用前缀拼出同样的路径，
+  // 只给有 slug 的行链接，其余保持纯文本。
+  const href = rawHref
+    ? (rawHref.startsWith('/') ? rawHref : (cfg.linkPrefix || '') + rawHref)
+    : '';
 
   return (
     <div className="border-b border-line py-2 last:border-0">

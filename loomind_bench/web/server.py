@@ -496,6 +496,8 @@ def create_app(
                     bindings=definition.get('bindings') or {},
                     layout=layout['layout'],
                     layout_revision=layout['revision'],
+                    layout_source=layout.get('source'),
+                    layout_based_on=layout.get('basedOn'),
                     capabilities=dict(writeData=writable, saveLayout=True),
                 )
             return dict(definition, data=rec['data'], source='file')

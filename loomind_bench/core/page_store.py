@@ -263,7 +263,12 @@ class PageStore:
             if default.exists() and default != path:
                 raw = json.loads(default.read_text(encoding='utf-8'))
                 raw['revision'] = '0'
-                return {"layout": region_layout.normalize(raw), "revision": 0}
+                return {
+                    "layout": region_layout.normalize(raw),
+                    "revision": 0,
+                    "source": "builtin",
+                    "builtinRevision": raw.get("revision", 0),
+                }
             from loomind_bench.core.layout import auto_place, stack_layout
             flat = dict(revision='0',
                         desktop=auto_place(rec['components']),
@@ -274,7 +279,12 @@ class PageStore:
         except json.JSONDecodeError as exc:
             raise PageError("bad_layout", "layout.json 不是合法 JSON：%s" % exc)
         # 磁盘上可能是旧的平结构；统一成区域结构再往上给。
-        return {"layout": region_layout.normalize(raw), "revision": int(raw.get("revision") or 0)}
+        return {
+            "layout": region_layout.normalize(raw),
+            "revision": int(raw.get("revision") or 0),
+            "source": "instance",
+            "basedOn": raw.get("basedOn"),
+        }
 
     def write_layout(self, page_id, layout, revision=None):
         self.get_def(page_id)
@@ -307,7 +317,9 @@ class PageStore:
         if not isinstance(layout, dict):
             raise PageError("bad_layout", "layout 必须是一个对象")
 
-        if set(layout) - {'revision', 'desktop', 'mobile'} or not all(k in layout for k in ('desktop', 'mobile')):
+        # basedOn records which packaged revision this layout started from, so a
+        # later upgrade can tell the user their arrangement is behind.
+        if set(layout) - {'revision', 'desktop', 'mobile', 'basedOn'} or not all(k in layout for k in ('desktop', 'mobile')):
             raise PageError('bad_layout', '布局必须包含 desktop 和 mobile，且只允许这两个断点')
         problems: List[Dict[str, Any]] = []
         checked = False
@@ -355,6 +367,20 @@ class PageStore:
         new_rev = current_rev + 1
         payload = dict(layout)
         payload["revision"] = str(new_rev)
+
+        # 第一次落到 instance 时记住内置那份的 revision。用户只是拖了布局，
+        # page.json 和 binding.json 仍然跟着框架走，改动内置布局时前端能据此
+        # 提示「你的布局基于旧版本」。
+        if not path.exists() and 'basedOn' not in payload:
+            builtin_layout = Path(rec['path']).parent / 'layout.json'
+            if builtin_layout.exists():
+                try:
+                    payload['basedOn'] = str(
+                        json.loads(builtin_layout.read_text(encoding='utf-8')).get('revision', 0)
+                    )
+                except (json.JSONDecodeError, OSError):
+                    pass
+
         # 只用了一个 grid 区域的页面，磁盘上保持旧的平结构，不因为一次保存
         # 就把文件形状换掉。
         on_disk = region_layout.flatten(region_layout.normalize(payload))

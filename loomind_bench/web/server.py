@@ -638,7 +638,13 @@ def create_app(
                 or path in ("/healthz", "/now.json", "/llms.txt")
             ):
                 return await call_next(request)
-            return HTMLResponse((webdist / "index.html").read_text(encoding="utf-8"))
+            # index.html 决定了加载哪个 JS 包。它被缓存住，用户就会一直跑旧
+            # 前端——接口已经改了，页面还在请求重构前的路径，表现出来是 404。
+            # 带 hash 的 assets 可以长缓存，这个壳必须每次回源。
+            return HTMLResponse(
+                (webdist / "index.html").read_text(encoding="utf-8"),
+                headers={"Cache-Control": "no-cache, must-revalidate"},
+            )
     else:
         import logging
         logging.getLogger(__name__).error(

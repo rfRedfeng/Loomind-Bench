@@ -37,7 +37,8 @@
       "maxSize": [
         12,
         24
-      ]
+      ],
+      "autoHeight": false
     },
     {
       "id": "next",
@@ -57,7 +58,8 @@
       "maxSize": [
         12,
         24
-      ]
+      ],
+      "autoHeight": false
     }
   ],
   "order": 3

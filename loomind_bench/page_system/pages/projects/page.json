@@ -41,7 +41,8 @@
       "maxSize": [
         12,
         24
-      ]
+      ],
+      "autoHeight": true
     },
     {
       "id": "all",
@@ -61,7 +62,8 @@
       "maxSize": [
         12,
         24
-      ]
+      ],
+      "autoHeight": true
     }
   ],
   "order": 1

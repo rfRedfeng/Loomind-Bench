@@ -3,14 +3,15 @@ import { createPortal } from 'react-dom';
 
 type Entry = { id: Key; content: ReactNode };
 /** Measure whole entries at the card's width, reserving room for the remainder. */
-export default function FitEntries({items,limit=5,role,label}:{items:Entry[];limit?:number;role?:'tablist'|'tabpanel';label?:string}) {
+export default function FitEntries({items,limit=5,fit=true,role,label}:{items:Entry[];limit?:number;fit?:boolean;role?:'tablist'|'tabpanel';label?:string}) {
   const container=useRef<HTMLDivElement>(null);
   const probe=useRef<HTMLDivElement>(null);
   const remainder=useRef<HTMLParagraphElement>(null);
   const [width,setWidth]=useState(0);
   const [count,setCount]=useState(0);
-  const candidates=items.slice(0,limit);
+  const candidates=fit?items.slice(0,limit):items;
   useLayoutEffect(()=>{
+    if(!fit){ setCount(items.length); return; }
     const root=container.current,measurement=probe.current;
     if(!root||!measurement)return;
     const measure=()=>{

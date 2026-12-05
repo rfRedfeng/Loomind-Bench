@@ -76,7 +76,8 @@
       "maxSize": [
         12,
         6
-      ]
+      ],
+      "autoHeight": false
     },
     {
       "id": "available-count",
@@ -96,7 +97,8 @@
       "maxSize": [
         12,
         6
-      ]
+      ],
+      "autoHeight": false
     },
     {
       "id": "claimed-count",
@@ -116,7 +118,8 @@
       "maxSize": [
         12,
         6
-      ]
+      ],
+      "autoHeight": false
     },
     {
       "id": "blocked-count",
@@ -136,7 +139,8 @@
       "maxSize": [
         12,
         6
-      ]
+      ],
+      "autoHeight": false
     },
     {
       "id": "focus",
@@ -156,7 +160,8 @@
       "maxSize": [
         12,
         24
-      ]
+      ],
+      "autoHeight": false
     },
     {
       "id": "decisions",
@@ -176,7 +181,8 @@
       "maxSize": [
         12,
         24
-      ]
+      ],
+      "autoHeight": false
     },
     {
       "id": "projects",
@@ -196,7 +202,8 @@
       "maxSize": [
         12,
         24
-      ]
+      ],
+      "autoHeight": true
     }
   ],
   "order": 0

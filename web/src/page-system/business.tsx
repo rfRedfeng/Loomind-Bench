@@ -7,31 +7,31 @@ import type { Project, Decision, TimelineItem, Idea, CalendarMonth as Month } fr
 import type { ComponentProps, ComponentRegistration } from './types';
 
 export function daysChip(p:Project) { return typeof p.days_left === 'number' ? <Chip tone={p.days_left<=7?'bad':'default'}>{p.days_left} 天</Chip> : null; }
-const ProjectFocus = ({data}:ComponentProps) => {
+const ProjectFocus = ({data,autoHeight}:ComponentProps) => {
   const p = data as Project | null;
   if(!p)return <Empty>还没有设置主攻项目。</Empty>;
   const items=[{id:'project',content:<div className="flex flex-wrap items-center gap-2"><Link to={`/projects/${p.slug}`} className="text-lg font-semibold text-accent">{p.name}</Link><Chip>{p.status}</Chip>{p.deadline&&<Chip>截止 {p.deadline}</Chip>}{daysChip(p)}</div>}];
   if(p.doing)items.push({id:'doing',content:<p className="text-dim">{p.doing}</p>});
   if(p.next)items.push({id:'next',content:<p><span className="text-dim">下一步：</span>{p.next}</p>});
-  return <FitEntries items={items} />;
+  return <FitEntries items={items} fit={!autoHeight} />;
 };
 function ProjectRow({project:p}:{project:Project}) {
   return <Link to={`/projects/${p.slug}`} className="block border-b border-line py-2 hover:bg-panel2"><div className="flex flex-wrap items-center gap-2"><span className="font-medium">{p.name}</span><Chip>{p.status}</Chip>{daysChip(p)}</div>{(p.doing||p.what)&&<p className="mt-2 text-sm text-dim">{p.doing||p.what}</p>}</Link>;
 }
-const ProjectList = ({data}:ComponentProps) => (data as Project[]).length ? <FitEntries items={(data as Project[]).map(p=>({id:p.slug,content:<ProjectRow project={p} />}))} /> : <Empty>暂无项目。</Empty>;
-const ProjectGroups = ({data}:ComponentProps) => {
+const ProjectList = ({data,autoHeight}:ComponentProps) => (data as Project[]).length ? <FitEntries items={(data as Project[]).map(p=>({id:p.slug,content:<ProjectRow project={p} />}))} fit={!autoHeight} /> : <Empty>暂无项目。</Empty>;
+const ProjectGroups = ({data,autoHeight}:ComponentProps) => {
   const projects=data as Project[];
   const groups=new Map<string,Project[]>();
   for(const p of projects){const key=p.status||'未分类';groups.set(key,[...(groups.get(key)||[]),p]);}
   const items=[...groups].flatMap(([status,list])=>list.map((p,index)=>({id:p.slug,content:<section>{index===0&&<h3 className="mb-2 text-sm font-medium">{status}（{list.length}）</h3>}<ProjectRow project={p} /></section>})));
-  return items.length?<FitEntries items={items} />:<Empty>暂无其他项目。</Empty>;
+  return items.length?<FitEntries items={items} fit={!autoHeight} />:<Empty>暂无其他项目。</Empty>;
 };
-const Decisions = ({data}:ComponentProps) => (data as Decision[]).length ? <FitEntries items={(data as Decision[]).map((d,i)=>({id:i,content:<div className="border-b border-line py-3"><p>{d.question}</p>{d.options&&<div className="mt-2 flex flex-wrap gap-1">{d.options.map(o=><Chip key={o}>{o}</Chip>)}</div>}</div>}))} /> : <Empty>没有待拍板事项。</Empty>;
-const Timeline = ({data}:ComponentProps) => {
+const Decisions = ({data,autoHeight}:ComponentProps) => (data as Decision[]).length ? <FitEntries items={(data as Decision[]).map((d,i)=>({id:i,content:<div className="border-b border-line py-3"><p>{d.question}</p>{d.options&&<div className="mt-2 flex flex-wrap gap-1">{d.options.map(o=><Chip key={o}>{o}</Chip>)}</div>}</div>}))} fit={!autoHeight} /> : <Empty>没有待拍板事项。</Empty>;
+const Timeline = ({data,autoHeight}:ComponentProps) => {
   const groups=new Map<string,TimelineItem[]>();
   for(const item of data as TimelineItem[]){const date=item.date||'—';groups.set(date,[...(groups.get(date)||[]),item]);}
   const items=[...groups].flatMap(([date,list])=>list.map((it,i)=>({id:`${date}-${i}`,content:<section>{i===0&&<h3 className="mb-2 text-sm font-medium">{date}</h3>}<div className="flex gap-3 border-b border-line py-3 text-sm"><span className="shrink-0 tabular-nums text-dim">{it.at}</span><div className="min-w-0"><span className="mr-2 text-accent">{it.kind}</span>{it.project_name&&<b className="mr-2">{it.project_name}</b>}{it.summary}{it.hash&&<code className="ml-2 text-dim">{it.hash}</code>}</div></div></section>})));
-  return items.length?<FitEntries items={items} />:<Empty>还没有动态。</Empty>;
+  return items.length?<FitEntries items={items} fit={!autoHeight} />:<Empty>还没有动态。</Empty>;
 };
 const IdeaBrowser = ({data}:ComponentProps) => {
   const ideas=data as Idea[];const [active,setActive]=useState('');

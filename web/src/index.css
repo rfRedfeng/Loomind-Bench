@@ -109,3 +109,10 @@
 :focus-visible { outline: 2px solid rgb(var(--c-accent)); outline-offset: 3px; }
 progress { accent-color: rgb(var(--c-accent)); }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
+
+/* Auto-height cards: the content layer must not be squeezed by the grid row
+   span, otherwise scrollHeight reports the squeezed height and the measurement
+   feeds back into itself. Height:auto + overflow:visible lets the content
+   report its natural size; the widget clips it until the grid catches up. */
+.dashboard-widget[data-auto-height] .widget-content { height: auto; overflow: visible; }
+.dashboard-widget[data-auto-height] { overflow: hidden; }

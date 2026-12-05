@@ -25,7 +25,7 @@ function Widget({instance, page, refresh, write}: {instance:ComponentInstance;pa
   const data=resolveBinding(page.data,instance.bind);
   validateData(entry.dataSchema,data);
   const View=entry.render;
-  return <View data={data} config={instance.props||{}} refresh={refresh} reload={refresh} writeData={write} />;
+  return <View data={data} config={instance.props||{}} autoHeight={instance.autoHeight} refresh={refresh} reload={refresh} writeData={write} />;
 }
 
 /**
@@ -106,7 +106,59 @@ function Dashboard({page,refresh}:{page:PagePayload;refresh:()=>void}) {
   const [notice,setNotice]=useState('');
   const [compatible,setCompatible]=useState(!initial.error);
   const [repairedNote,setRepairedNote]=useState(initial.repaired||0);
+  // Content height per component, in px, reported by Widget.
+  const [measured,setMeasured]=useState<Record<string,number>>({});
+  const rowStep=48+16; // rowHeight + vertical margin from gridConfig
   useEffect(()=>{ setRepairedNote(initial.repaired||0); },[initial]);
+  // Auto-height: only components that declare `autoHeight` follow their content.
+  // Everything else keeps the row span it was given — a metric that grows to
+  // fill a number is just a large empty box, and a chart needs a stable height.
+  //
+  // Measured from `.widget-content`'s scrollHeight, which reflects real content
+  // even while the box is clipped, so the value does not depend on the current
+  // row span (which would feed back into itself).
+  useEffect(()=>{
+    if(busy||!editing&&!mounted) return;
+    const id=window.setTimeout(()=>{
+      const next:Record<string,number>={};
+      document.querySelectorAll<HTMLElement>('.dashboard-widget[data-widget-id]').forEach(el=>{
+        const wid=el.dataset.widgetId;
+        const content=el.querySelector<HTMLElement>('.widget-content');
+        if(wid&&content) next[wid]=content.scrollHeight;
+      });
+      setMeasured(prev=>{
+        const keys=Object.keys(next);
+        if(!keys.length) return prev;
+        const same=keys.every(k=>prev[k]===next[k]);
+        return same?prev:next;
+      });
+    },60);
+    return ()=>window.clearTimeout(id);
+  },[page.data,breakpoint,mounted,page.revision]);
+
+  useEffect(()=>{
+    if(busy||!Object.keys(measured).length) return;
+    let changed=false;
+    const next={...draftRef.current};
+    for(const bp of ['desktop','mobile'] as const) {
+      const boxes=next[bp]||[];
+      next[bp]=boxes.map(box=>{
+        const comp=definition.components.find(c=>c.id===box.id);
+        if(!comp?.autoHeight) return box;
+        const px=measured[box.id];
+        if(!px) return box;
+        const min=comp.minSize||[1,1], max=comp.maxSize||[12,100];
+        // widget-content has 16px padding top and bottom.
+        const want=Math.max(min[1], Math.min(max[1], Math.ceil((px+16)/rowStep)));
+        if(want===box.h) return box;
+        changed=true;
+        return {...box, h:want};
+      });
+    }
+    if(!changed) return;
+    try { validateLayout(next, definition.components); updateDraft(next); }
+    catch { /* grew into another card — keep the previous layout */ }
+  },[measured, definition.components]);
   const [imported,setImported]=useState<PageLayout|null>(null);
   const input=useRef<HTMLInputElement>(null);
   const [dataRevision,setDataRevision]=useState(page.revision);
@@ -294,11 +346,11 @@ function Dashboard({page,refresh}:{page:PagePayload;refresh:()=>void}) {
         // A box left behind by another page must not take the whole app down.
         if(!c) return [];
         return [{i:b.id,x:b.x,y:b.y,w:b.w,h:b.h,minW:breakpoint==='mobile'?1:c.minSize?.[0]||1,minH:c.minSize?.[1]||1,maxW:breakpoint==='mobile'?12:c.maxSize?.[0]||12,maxH:c.maxSize?.[1]||100}];
-      })} gridConfig={{cols:12,rowHeight:48,margin:[16,16],containerPadding:[0,0]}} dragConfig={{enabled:editing&&!busy,handle:'.widget-handle',allowMobileScroll:true}} resizeConfig={{enabled:editing&&!busy,handles:['se']}} compactor={editing&&interacting?verticalCompactor:noCompactor} onLayoutChange={change} onDragStart={()=>setInteracting(true)} onResizeStart={()=>setInteracting(true)} onDragStop={items=>{change(items);setInteracting(false);}} onResizeStop={items=>{change(items);setInteracting(false);}}>
+      })} gridConfig={{cols:12,rowHeight:48,margin:[16,16],containerPadding:[0,0]}} dragConfig={{enabled:editing&&!busy,handle:'.widget-handle',allowMobileScroll:true}} resizeConfig={{enabled:editing&&!busy,handles:['e']}} compactor={editing&&interacting?verticalCompactor:noCompactor} onLayoutChange={change} onDragStart={()=>setInteracting(true)} onResizeStart={()=>setInteracting(true)} onDragStop={items=>{change(items);setInteracting(false);}} onResizeStop={items=>{change(items);setInteracting(false);}}>
         {visible.map(box=>{
           const instance=definition.components.find(component=>component.id===box.id);
           if(!instance) return null;
-          return <section key={instance.id} className={`dashboard-widget ${instance.type==='Metric'?'widget-metric':''}`} aria-label={String(instance.props?.title||instance.props?.label||instance.id)}>
+          return <section key={instance.id} data-widget-id={instance.id} data-auto-height={instance.autoHeight?'1':undefined} className={`dashboard-widget ${instance.type==='Metric'?'widget-metric':''}`} aria-label={String(instance.props?.title||instance.props?.label||instance.id)}>
           {(instance.type!=='Metric'||editing)&&<div className={`widget-heading ${editing?'widget-handle':''}`}><h2 className="truncate text-sm font-medium">{editing&&<span aria-hidden="true" className="mr-2 text-accent">⠿</span>}{String(instance.props?.title||instance.props?.label||instance.id)}</h2>{editing&&<span className="text-xs text-dim">{draft[breakpoint].find(b=>b.id===instance.id)?.w} × {draft[breakpoint].find(b=>b.id===instance.id)?.h}</span>}</div>}
           <div className="widget-content"><ComponentBoundary resetKey={`${instance.type}:${instance.bind}:${page.revision}:${JSON.stringify(page.data)}`}><Widget instance={instance} page={page} refresh={refresh} write={!isStatic&&page.capabilities.writeData?updateData:undefined} /></ComponentBoundary></div>
         </section>;})}

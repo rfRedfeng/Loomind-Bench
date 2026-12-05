@@ -130,7 +130,8 @@
       "maxSize": [
         12,
         24
-      ]
+      ],
+      "autoHeight": false
     },
     {
       "id": "sources",
@@ -174,7 +175,8 @@
       "maxSize": [
         12,
         24
-      ]
+      ],
+      "autoHeight": false
     }
   ],
   "order": 5

@@ -5,6 +5,7 @@
 | [页面系统需求](requirements-page-system.md) | 数据通道、TSX、JSON 定义、固定网格与独立布局的设计目标 |
 | [页面系统接口](page-system.md) | 当前文件格式、模块位置、API、SDK、检查与静态构建命令 |
 | [业务信息系统需求](requirements-business-system.md) | Agent 整体上下文、业务维护时机和协作策略 |
+| [AI 通道与数据链路审计（2026-12-05）](ai-channel-audit-2026-12-05.md) | 对照 AI 通道设计扫描接口、存储、上下文、权限及展示，附隔离复现证据 |
 
 当前六个业务页使用统一 PageHost，后端注册表同时提供路由和导航；连接与设置保留管理页。业务数据、页面定义和用户布局分别维护。新页面采用目录式 page.json、data.json、layout.json，旧单文件 JSON / JSX 整页保留过渡兼容。
 

@@ -1,175 +1,72 @@
 {
-  "formatVersion": 1,
-  "schemaVersion": 1,
-  "revision": "1",
   "id": "usage",
-  "route": "/usage",
   "label": "用量",
-  "purpose": "查看模型用量趋势及来源明细",
-  "when": "业务数据更新后刷新",
-  "schema": {
-    "type": "object",
-    "required": [
-      "totals",
-      "trend",
-      "sources"
-    ],
-    "properties": {
-      "totals": {
-        "type": "object"
-      },
-      "trend": {
-        "type": "array"
-      },
-      "sources": {
-        "type": "array"
-      }
-    }
-  },
+  "purpose": "各 AI 工具的 token 消耗与花费。",
+  "when": "看今天用了多少、这一周比上周多还是少、是哪个工具在烧。",
+  "route": "/usage",
+  "icon": "chart",
   "components": [
     {
-      "id": "tokens",
-      "type": "Metric",
+      "id": "tiles",
+      "type": "Tiles",
       "props": {
-        "label": "Token",
-        "format": "compact",
-        "heading": "Token"
-      },
-      "defaultSize": [
-        3,
-        2
-      ],
-      "minSize": [
-        2,
-        2
-      ],
-      "maxSize": [
-        12,
-        6
-      ]
+        "heading": "概览"
+      }
     },
     {
-      "id": "cost",
-      "type": "Metric",
+      "id": "progress",
+      "type": "Progress",
       "props": {
-        "label": "花费",
-        "format": "currency",
-        "heading": "花费"
-      },
-      "defaultSize": [
-        3,
-        2
-      ],
-      "minSize": [
-        2,
-        2
-      ],
-      "maxSize": [
-        12,
-        6
-      ]
+        "heading": "今日进度"
+      }
     },
     {
-      "id": "input",
-      "type": "Metric",
+      "id": "heat",
+      "type": "Heatmap",
       "props": {
-        "label": "输入",
-        "format": "compact",
-        "heading": "输入"
-      },
-      "defaultSize": [
-        3,
-        2
-      ],
-      "minSize": [
-        2,
-        2
-      ],
-      "maxSize": [
-        12,
-        6
-      ]
+        "heading": "每日用量"
+      }
     },
     {
-      "id": "output",
-      "type": "Metric",
+      "id": "bars",
+      "type": "StackedBars",
       "props": {
-        "label": "输出",
-        "format": "compact",
-        "heading": "输出"
-      },
-      "defaultSize": [
-        3,
-        2
-      ],
-      "minSize": [
-        2,
-        2
-      ],
-      "maxSize": [
-        12,
-        6
-      ]
-    },
-    {
-      "id": "trend",
-      "type": "BarChart",
-      "props": {
-        "title": "近 14 天",
         "heading": "趋势"
-      },
-      "defaultSize": [
-        12,
-        5
-      ],
-      "minSize": [
-        4,
-        3
-      ],
-      "maxSize": [
-        12,
-        20
-      ]
+      }
     },
     {
       "id": "sources",
       "type": "DataTable",
       "props": {
+        "heading": "来源",
         "columns": [
           {
             "key": "name",
             "label": "来源"
           },
           {
+            "key": "today",
+            "label": "今日"
+          },
+          {
+            "key": "w7",
+            "label": "近 7 天"
+          },
+          {
             "key": "tokens",
-            "label": "Token",
-            "format": "compact"
+            "label": "累计 Token"
           },
           {
             "key": "cost",
-            "label": "花费",
-            "format": "currency"
+            "label": "花费"
           },
           {
-            "key": "days",
-            "label": "活跃天数"
+            "key": "share",
+            "label": "占比",
+            "format": "percent"
           }
-        ],
-        "heading": "来源"
-      },
-      "defaultSize": [
-        12,
-        6
-      ],
-      "minSize": [
-        4,
-        4
-      ],
-      "maxSize": [
-        12,
-        30
-      ]
+        ]
+      }
     }
-  ],
-  "order": 5
+  ]
 }

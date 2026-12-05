@@ -1,18 +1,15 @@
 {
-  "tokens": {
-    "data": "/totals/tokens"
+  "tiles": {
+    "data": "/tiles"
   },
-  "cost": {
-    "data": "/totals/cost"
+  "progress": {
+    "data": "/progress"
   },
-  "input": {
-    "data": "/totals/input"
+  "heat": {
+    "data": "/heat"
   },
-  "output": {
-    "data": "/totals/output"
-  },
-  "trend": {
-    "data": "/trend"
+  "bars": {
+    "data": "/bars"
   },
   "sources": {
     "data": "/sources"

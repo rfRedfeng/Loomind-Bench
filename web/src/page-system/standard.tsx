@@ -33,7 +33,33 @@ const BarChart = ({data,config}:ComponentProps) => {
   },[]);
   return <div ref={container} className="h-full min-h-0">{(data as unknown[]).length?<Bars data={data as {label:string;value:number}[]} height={Math.max(24,Math.min(Number(config.height||150),height-24))} format={n=>formatValue(n,config.format)} />:<Empty>暂无趋势数据。</Empty>}</div>;
 };
-const Progress = ({data,config}:ComponentProps) => <div><div className="mb-3 flex justify-between gap-3"><span>{String(config.label || '进度')}</span><span className="tabular-nums">{String(data)}%</span></div><progress className="w-full" max={100} value={Number(data)} /></div>;
+// 进度条。两种输入：一个 0–100 的数，或者 {label,right,pct,tone,note}。
+// 老版用量页的「今天已用 / 近 7 天日均」就是后者——光给数字看不到对比。
+const Progress = ({ data, config }: ComponentProps) => {
+  const obj = data && typeof data === 'object' ? (data as Record<string, unknown>) : null;
+  const pct = Math.max(0, Math.min(100, Number(obj ? (obj.pct ?? 0) : (data ?? 0))));
+  const tone = String(obj?.tone || '');
+  const color =
+    tone === 'bad' ? 'rgb(var(--c-bad))'
+    : tone === 'warn' ? 'rgb(var(--c-warn))'
+    : 'rgb(var(--c-ok))';
+  const label = String(obj?.label ?? config.label ?? '进度');
+  const right = obj?.right ? String(obj.right) : `${pct}%`;
+  const note = obj?.note ? String(obj.note) : '';
+
+  return (
+    <div className="flex h-full flex-col justify-center gap-2">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <span className="text-sm">{label}</span>
+        <span className="text-xs tabular-nums text-dim">{right}</span>
+      </div>
+      <div className="h-2 w-full overflow-hidden rounded-full bg-panel2">
+        <div className="h-full rounded-full transition-[width]" style={{ width: `${pct}%`, background: color }} />
+      </div>
+      {note && <span className="text-xs text-faint">{note}</span>}
+    </div>
+  );
+};
 const StatusList = ({data}:ComponentProps) => <ul className="divide-y divide-line">{(data as {label:string;status:string}[]).map((item,i)=><li key={i} className="flex justify-between gap-3 py-3"><span>{item.label}</span><span className="text-dim">{item.status}</span></li>)}</ul>;
 const Card = ({data}:ComponentProps) => data == null
   ? <p className="text-sm text-dim">空白卡片。</p>
@@ -75,32 +101,45 @@ function ListRowView({ row, cfg }: { row: Row; cfg: ListConfig }) {
   const metaVal = cfg.meta ? row[cfg.meta] : undefined;
   const subtitle = cfg.subtitle ? str(row[cfg.subtitle]) : '';
   const rawHref = cfg.linkTo ? str(row[cfg.linkTo]) : '';
-  // 老版本的项目卡整张是链接，点进去看详情。这里用前缀拼出同样的路径，
-  // 只给有 slug 的行链接，其余保持纯文本。
   const href = rawHref
     ? (rawHref.startsWith('/') ? rawHref : (cfg.linkPrefix || '') + rawHref)
     : '';
 
-  return (
-    <div className="border-b border-line py-2 last:border-0">
-      <div className="flex flex-wrap items-center gap-2">
-        {href ? (
-          <a href={href} className="font-medium text-accent hover:underline">{title}</a>
-        ) : (
-          <span className="font-medium">{title}</span>
-        )}
-        {tagFields.map((f) =>
-          row[f] !== undefined && row[f] !== '' ? <Chip key={f}>{str(row[f])}</Chip> : null
-        )}
-        {metaVal !== undefined && metaVal !== '' && (
-          <span className="ml-auto shrink-0 text-xs tabular-nums text-dim">
-            {str(metaVal)}{cfg.suffix || ''}
-          </span>
-        )}
-      </div>
-      {subtitle && <p className="mt-1 text-sm text-dim">{subtitle}</p>}
-    </div>
+  const head = (
+    <>
+      <span className="font-medium">{title}</span>
+      {tagFields.map((f) =>
+        row[f] !== undefined && row[f] !== '' ? <Chip key={f}>{str(row[f])}</Chip> : null
+      )}
+      {metaVal !== undefined && metaVal !== '' && (
+        <span className="ml-auto shrink-0 text-xs tabular-nums text-dim">
+          {str(metaVal)}{cfg.suffix || ''}
+        </span>
+      )}
+    </>
   );
+
+  const body = (
+    <>
+      <div className="flex flex-wrap items-center gap-2">{head}</div>
+      {subtitle && <p className="mt-1 text-sm text-dim">{subtitle}</p>}
+    </>
+  );
+
+  // 有链接时整张卡可点：老版本的项目卡外面就是 <a class="proj-card">，
+  // 点标题以外的空白处也能进去。只把标题做成链接的话，可点面积太小。
+  if (href) {
+    return (
+      <a
+        href={href}
+        className="block rounded-card border border-line bg-panel2/40 px-3 py-2 transition-colors last:border-b hover:border-accent hover:bg-panel2"
+      >
+        {body}
+      </a>
+    );
+  }
+
+  return <div className="border-b border-line px-1 py-2 last:border-0">{body}</div>;
 }
 
 const List = ({ data, config }: ComponentProps) => {
@@ -128,7 +167,11 @@ const List = ({ data, config }: ComponentProps) => {
     );
   }
 
-  return <div>{rows.map((r, i) => <ListRowView key={i} row={r} cfg={cfg} />)}</div>;
+  return (
+    <div className={cfg.linkTo ? "flex flex-col gap-2" : ""}>
+      {rows.map((r, i) => <ListRowView key={i} row={r} cfg={cfg} />)}
+    </div>
+  );
 };
 
 // ── Timeline ─────────────────────────────────────────────────────────────────
@@ -287,9 +330,13 @@ const MasterDetail = ({ data, config }: ComponentProps) => {
   const summary = cfg.detailSummary ? str(current[cfg.detailSummary]) : '';
 
   return (
-    <div className="flex h-full min-h-0 flex-col gap-3">
-      <div className="shrink-0" style={{ maxHeight: 160 }}>
-        <div className="flex flex-col gap-1 overflow-y-auto">
+    // 左列表、右正文，各自滚动。
+    //
+    // 之前是上下叠、列表给 maxHeight:160，但父元素没有 overflow，
+    // 24 条按钮撑开后不滚动，直接画到下面的正文上——看起来两张卡叠在一起。
+    <div className="flex h-full min-h-0 gap-4">
+      <div className="w-56 shrink-0 overflow-y-auto border-r border-line pr-2">
+        <div className="flex flex-col gap-1">
           {rows.map((r, i) => {
             const k = keyOf(r, i);
             return (
@@ -306,7 +353,7 @@ const MasterDetail = ({ data, config }: ComponentProps) => {
           })}
         </div>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto pl-1">
         <h3 className="text-lg font-semibold">{str(current[cfg.detailTitle || 'title'])}</h3>
         <div className="mt-2 flex flex-wrap gap-1">
           {keys(cfg.detailTags).map((f) =>
@@ -325,12 +372,150 @@ const MasterDetail = ({ data, config }: ComponentProps) => {
   );
 };
 
+// ── Heatmap ──────────────────────────────────────────────────────────────────
+// 日历热力图：列是周、行是星期几，色阶 0–4。每格 title 带当天明细。
+type HeatCell = { date?: string; level?: number; title?: string };
+type HeatData = { title?: string; hint?: string; cells?: HeatCell[] };
+
+const HEAT_LEVELS = ['bg-panel2', 'bg-accent/20', 'bg-accent/40', 'bg-accent/65', 'bg-accent/90'];
+
+const Heatmap = ({ data }: ComponentProps) => {
+  const d = (data || {}) as HeatData;
+  const cells = d.cells || [];
+  if (!cells.length) return <Empty>暂无用量记录。</Empty>;
+
+  const first = cells[0]?.date ? new Date(cells[0].date) : null;
+  const offset = first ? (first.getDay() + 6) % 7 : 0;
+  const padded: (HeatCell | null)[] = [...Array(offset).fill(null), ...cells];
+  const weeks: (HeatCell | null)[][] = [];
+  for (let i = 0; i < padded.length; i += 7) weeks.push(padded.slice(i, i + 7));
+
+  return (
+    <div className="flex h-full flex-col gap-2 overflow-hidden">
+      <div className="flex shrink-0 items-baseline justify-between gap-2">
+        <span className="text-sm font-medium">{d.title || '每日用量'}</span>
+        <span className="text-xs text-faint">{d.hint || ''}</span>
+      </div>
+      <div className="flex min-h-0 flex-1 gap-1 overflow-hidden">
+        {weeks.map((week, wi) => (
+          <div key={wi} className="flex min-w-0 flex-1 flex-col gap-1">
+            {week.map((cell, di) => (
+              <div
+                key={di}
+                title={cell?.title || ''}
+                className={`min-h-[8px] flex-1 rounded-sm ${cell ? HEAT_LEVELS[Math.min(4, Math.max(0, cell.level ?? 0))] : ''}`}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+      <div className="flex shrink-0 items-center justify-end gap-1 text-xs text-faint">
+        <span className="mr-1">少</span>
+        {HEAT_LEVELS.map((c, i) => <span key={i} className={`h-2.5 w-2.5 rounded-sm ${c}`} />)}
+        <span className="ml-1">多</span>
+      </div>
+    </div>
+  );
+};
+
+// ── StackedBars ──────────────────────────────────────────────────────────────
+// 按 agent 分层的柱图：一根柱子由几段堆起来，底下配图例。
+type BarSeg = { name?: string; color?: string; value?: number; height?: number; title?: string };
+type BarCol = { label?: string; total?: string; segs?: BarSeg[] };
+type StackedBarsData = { title?: string; hint?: string; cols?: BarCol[]; legend?: { name?: string; color?: string }[] };
+
+const StackedBars = ({ data }: ComponentProps) => {
+  const d = (data || {}) as StackedBarsData;
+  const cols = d.cols || [];
+  if (!cols.length) return <Empty>暂无趋势数据。</Empty>;
+
+  return (
+    <div className="flex h-full flex-col gap-3 overflow-hidden">
+      <div className="flex shrink-0 items-baseline justify-between gap-2">
+        <span className="text-sm font-medium">{d.title || '趋势'}</span>
+        <span className="text-xs text-faint">{d.hint || ''}</span>
+      </div>
+      {/* items-end 会让每列高度收缩成内容高度，列里的 flex-1 就成了 0，
+                柱子全塌到 min-height 2px。让列自己撑满即可。 */}
+      <div className="flex min-h-0 flex-1 gap-1.5">
+        {cols.map((col, i) => (
+          <div key={i} className="flex min-w-0 flex-1 flex-col items-center gap-1" title={col.total || ''}>
+            <span className="text-[10px] tabular-nums text-faint">{col.total || ''}</span>
+            <div className="flex min-h-0 w-full flex-1 flex-col justify-end gap-px">
+              {[...(col.segs || [])].reverse().map((seg, si) => (
+                <div
+                  key={si}
+                  title={seg.title || ''}
+                  className="w-full rounded-sm"
+                  style={{
+                    // 用 flexGrow 按比例撑开，不用 height:%——父元素高度来自
+                    // flex，百分比高度解析为 0，柱子就整根消失。
+                    flexGrow: Math.max(0.5, seg.height ?? 0),
+                    flexBasis: 0,
+                    minHeight: 2,
+                    background: seg.color || 'rgb(var(--c-accent))',
+                  }}
+                />
+              ))}
+            </div>
+            <span className="shrink-0 text-[10px] text-faint">{col.label || ''}</span>
+          </div>
+        ))}
+      </div>
+      {(d.legend || []).length > 0 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-t border-line pt-2 text-xs text-dim">
+          {(d.legend || []).map((item, i) => (
+            <span key={i} className="inline-flex items-center gap-1.5">
+              <span className="h-2 w-2 rounded-sm" style={{ background: item.color || '#666' }} />
+              {item.name}
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
+
+// ── Tiles ────────────────────────────────────────────────────────────────────
+// 一排指标卡：每个卡片有标签、大数字、涨跌、脚注。
+// 老版用量页顶部就是这五块（今日/昨日/近7天/累计/日均），单个 Metric 只能
+// 显示一个数，拼五个组件会各自占一条网格线，宽度还对不齐。
+type Tile = { label?: string; value?: string | number; delta?: string; tone?: string; note?: string };
+
+const Tiles = ({ data }: ComponentProps) => {
+  const tiles = (data as Tile[]) || [];
+  if (!tiles.length) return <Empty>暂无指标。</Empty>;
+
+  const toneClass = (tone?: string) =>
+    tone === 'up' ? 'text-ok'
+    : tone === 'down' ? 'text-bad'
+    : 'text-dim';
+
+  return (
+    <div className="grid h-full grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-5">
+      {tiles.map((t, i) => (
+        <div key={i} className="flex min-w-0 flex-col justify-center rounded-card border border-line bg-panel2/40 px-3 py-2">
+          <span className="text-xs text-dim">{t.label}</span>
+          <span className="mt-1 flex items-baseline gap-1.5">
+            <span className="truncate text-lg font-semibold tabular-nums">{String(t.value ?? '')}</span>
+            {t.delta && <span className={`shrink-0 text-xs ${toneClass(t.tone)}`}>{t.delta}</span>}
+          </span>
+          {t.note && <span className="mt-0.5 truncate text-[11px] text-faint">{t.note}</span>}
+        </div>
+      ))}
+    </div>
+  );
+};
+
 export const standard: ComponentRegistration[] = [
   {id:'Metric', dataSchema:{type:['number','string','null']}, minSize:[2,2], render:Metric},
+  {id:'Tiles',dataSchema:{type:'array',items:{type:'object'}},minSize:[6,2],render:Tiles},
   {id:'Markdown',dataSchema:{type:'string'},render:Markdown},
   {id:'DataTable',dataSchema:{type:'array',items:{type:'object'}},render:DataTable},
   {id:'BarChart',dataSchema:{type:'array',items:{type:'object',required:['label','value'],properties:{label:{type:'string'},value:{type:'number',minimum:0}}}},render:BarChart},
-  {id:'Progress',dataSchema:{type:'number',minimum:0,maximum:100},render:Progress},
+  {id:'Progress',dataSchema:{type:['number','object','null']},render:Progress},
+  {id:'Heatmap',dataSchema:{type:['object','null']},render:Heatmap},
+  {id:'StackedBars',dataSchema:{type:['object','null']},render:StackedBars},
   {id:'StatusList',dataSchema:{type:'array',items:{type:'object',required:['label','status'],properties:{label:{type:'string'},status:{type:'string'}}}},render:StatusList},
   {id:'Card',dataSchema:{},render:Card},
   {id:'List',        dataSchema:{type:'array',items:{type:'object'}}, minSize:[3,4], render:List},

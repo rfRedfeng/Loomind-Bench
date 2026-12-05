@@ -14,7 +14,11 @@ from __future__ import annotations
 
 import json
 
+import re
+
 from . import page_bindings, page_txn
+
+ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 import shutil
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -101,6 +105,8 @@ def add_component(
     size: Optional[List[int]] = None,
     binding: Optional[Dict[str, str]] = None,
     region: Optional[str] = None,
+    component_id: Optional[str] = None,
+    note: Optional[str] = None,
 ) -> Dict[str, Any]:
     """加一个组件实例，同时给出它在布局里的位置。
 
@@ -125,8 +131,22 @@ def add_component(
         page = json.loads(json.dumps(page))
 
         components = page.setdefault("components", [])
-        cid = _next_id(components, type_name)
+        if component_id:
+            if not ID_RE.fullmatch(component_id):
+                raise page_txn.TxnError(
+                    "invalid_id",
+                    "组件 id 必须以字母开头，只含小写字母、数字、- 和 _",
+                )
+            if any(c.get("id") == component_id for c in components):
+                raise page_txn.TxnError(
+                    "duplicate_id", "页面里已经有组件 %r" % component_id
+                )
+            cid = component_id
+        else:
+            cid = _next_id(components, type_name)
         inst: Dict[str, Any] = {"id": cid, "type": type_name}
+        if note:
+            inst["note"] = note
         if props:
             inst["props"] = props
         w, h = (4, 3)
@@ -260,3 +280,109 @@ def remove_component(pages_dir: Path, page_id: str, component_id: str) -> Dict[s
         "id": component_id,
         "components": holder.get("components", 0),
     }
+
+
+def update_component(
+    pages_dir: Path,
+    page_id: str,
+    component_id: str,
+    props: Optional[Dict[str, Any]] = None,
+    note: Optional[str] = None,
+    binding: Optional[Dict[str, str]] = None,
+    layout: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """改一个组件的静态参数、绑定或位置。传了哪个改哪个。
+
+    `binding` 传空字典表示清掉绑定（组件回到空白状态）；传 None 表示不动。
+
+    `layout` 只改这个组件自己的位置，不重排别的组件：
+        {"x": 0, "y": 4, "w": 6, "h": 3}   改 grid 区域里的坐标
+        {"h": "auto"}                      改 columns 区域里的高度
+    整页重排走 loomind_page_layout。
+    """
+    import loomind_bench.core.regions as region_layout
+
+    def apply_layout(layout_doc: Dict[str, Any], bp: str) -> None:
+        if not layout or not isinstance(layout, dict):
+            return
+        regions = region_layout.normalize({bp: layout_doc.get(bp)})[bp]
+        for region in regions:
+            if region.get("mode") == "columns":
+                for col in region.get("columns") or []:
+                    for item in col.get("items") or []:
+                        if item.get("id") != component_id:
+                            continue
+                        if "h" in layout:
+                            item["h"] = layout["h"]
+            else:
+                for box in region.get("items") or []:
+                    if box.get("id") != component_id:
+                        continue
+                    for key in ("x", "y", "w", "h"):
+                        if key in layout:
+                            box[key] = layout[key]
+        layout_doc[bp] = regions
+
+    def mutate(state: Dict[str, Optional[Dict[str, Any]]]):
+        page = state.get("page.json")
+        if page is None:
+            builtin = _builtin_path(page_id)
+            if builtin is None:
+                raise page_txn.TxnError("not_found", "页面 %r 不存在" % page_id)
+            page = _read_json(builtin)
+        page = json.loads(json.dumps(page))
+
+        target = next(
+            (c for c in (page.get("components") or []) if c.get("id") == component_id),
+            None,
+        )
+        if target is None:
+            raise page_txn.TxnError("not_found", "页面里没有组件 %r" % component_id)
+
+        if props is not None:
+            target["props"] = props
+        if note is not None:
+            target["note"] = note
+
+        bindings = dict(state.get("binding.json") or {})
+        if not bindings:
+            builtin = _builtin_path(page_id)
+            src = builtin.parent / page_bindings.BINDING_FILE if builtin else None
+            if src and src.exists():
+                bindings = dict(page_bindings.load_binding(src))
+        if binding is not None:
+            if binding:
+                bindings[component_id] = dict(binding)
+            else:
+                bindings.pop(component_id, None)
+
+        layout_doc = state.get("layout.json")
+        if layout_doc is None:
+            builtin = _builtin_path(page_id)
+            src = builtin.parent / "layout.json" if builtin else None
+            layout_doc = _read_json(src) if src and src.exists() else {}
+        layout_doc = json.loads(json.dumps(layout_doc))
+        layout_doc.setdefault("revision", "1")
+        for bp in ("desktop", "mobile"):
+            apply_layout(layout_doc, bp)
+
+        return {
+            "page.json": page,
+            "binding.json": (bindings or None),
+            "layout.json": layout_doc,
+        }
+
+    def validate(state):
+        page = state.get("page.json") or {}
+        ids = {c.get("id") for c in (page.get("components") or [])}
+        comp_ids = {c.get("id"): c.get("type") for c in (page.get("components") or [])}
+        for key, inputs in (state.get("binding.json") or {}).items():
+            if key not in ids:
+                raise page_txn.TxnError(
+                    "invalid_config", "binding 里的 %r 没有对应组件" % key
+                )
+        if component_id not in ids:
+            raise page_txn.TxnError("not_found", "组件 %r 不存在" % component_id)
+
+    page_txn.mutate(pages_dir, page_id, mutate, validate)
+    return {"ok": True, "page": page_id, "id": component_id}

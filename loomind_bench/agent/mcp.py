@@ -179,6 +179,163 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
             "layout_revision": layout.get("revision"),
         }
 
+    def _registry():
+        from pathlib import Path
+
+        from loomind_bench.core.component_registry import ComponentRegistry
+
+        cfg = getattr(db, "config", config)
+        cfg_path = getattr(cfg, "config_file", None)
+        base = Path(cfg_path).parent if cfg_path else Path("instance")
+        root = Path(__file__).resolve().parents[2]
+        return ComponentRegistry(
+            web_src=root / "web" / "src" / "page-system",
+            components_dir=base / "components",
+        )
+
+    @mcp.tool()
+    def loomind_components() -> Dict[str, Any]:
+        """List every component type you can put on a page.
+
+        Standard components ship with the app; custom ones live in
+        `instance/components/`. Each entry tells you what inputs it expects, so
+        you know how to write its binding.
+
+        Call this before adding a component — the `id` you pass as `type` must
+        be one of these.
+        """
+        try:
+            reg = _registry()
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "reason": "registry_failed", "message": str(exc)}
+        items = reg.listing()
+        return {
+            "components": items,
+            "count": len(items),
+            "standard": sum(1 for c in items if c["source"] == "standard"),
+            "custom": sum(1 for c in items if c["source"] == "custom"),
+        }
+
+    @mcp.tool()
+    def loomind_page_component(
+        page_id: str,
+        action: str,
+        component: Optional[Dict[str, Any]] = None,
+        binding: Optional[Dict[str, str]] = None,
+        layout: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Add, change or remove one component on a page.
+
+        This is the only way to change a page's structure. It writes page.json,
+        binding.json and layout.json together — a component with no box, or a
+        box pointing at a missing component, never reaches the user.
+
+        action="add"
+            component: {"id": "fund-1", "type": "List", "props": {"heading": "基金"}}
+              `type` must exist in loomind_components(). `id` is optional; one is
+              generated if you leave it out.
+            binding: {"data": "/funds"}  — paths only, relative to page data.
+              Omit it and the component stays blank on purpose.
+            layout: {"region": "main"} — region id to append into; defaults to
+              the first region.
+
+        action="update"
+            component: {"id": "fund-1", "props": {...}} — only the fields you pass
+              change. binding={} clears the binding. layout={"h": "auto"} sets
+              height inside a columns region; {"x","y","w","h"} moves it in a
+              grid region.
+
+        action="remove"
+            component: {"id": "fund-1"}
+
+        Read the page first with loomind_page() to get its component ids.
+        """
+        _require_write()
+        from pathlib import Path
+
+        from loomind_bench.core import page_components
+        from loomind_bench.core.page_txn import TxnError
+
+        cfg = getattr(db, "config", config)
+        cfg_path = getattr(cfg, "config_file", None)
+        base = Path(cfg_path).parent if cfg_path else Path("instance")
+        pages_dir = base / "pages"
+
+        if not isinstance(component, dict):
+            return {
+                "ok": False,
+                "reason": "missing_component",
+                "message": "component is required: {\"id\": ..., \"type\": ...}",
+            }
+
+        try:
+            if action == "add":
+                type_name = component.get("type")
+                if not isinstance(type_name, str) or not type_name:
+                    return {
+                        "ok": False,
+                        "reason": "missing_type",
+                        "message": "add needs component.type",
+                    }
+                # 类型必须在注册表里，否则前端加载不到这个组件。
+                _registry().require(type_name)
+                return page_components.add_component(
+                    pages_dir,
+                    page_id,
+                    type_name,
+                    props=component.get("props"),
+                    size=component.get("defaultSize"),
+                    binding=binding,
+                    region=(layout or {}).get("region"),
+                    component_id=component.get("id"),
+                    note=component.get("note"),
+                )
+
+            if action == "update":
+                cid = component.get("id")
+                if not isinstance(cid, str) or not cid:
+                    return {
+                        "ok": False,
+                        "reason": "missing_id",
+                        "message": "update needs component.id",
+                    }
+                return page_components.update_component(
+                    pages_dir,
+                    page_id,
+                    cid,
+                    props=component.get("props"),
+                    note=component.get("note"),
+                    binding=binding,
+                    layout=layout,
+                )
+
+            if action == "remove":
+                cid = component.get("id")
+                if not isinstance(cid, str) or not cid:
+                    return {
+                        "ok": False,
+                        "reason": "missing_id",
+                        "message": "remove needs component.id",
+                    }
+                return page_components.remove_component(pages_dir, page_id, cid)
+
+            return {
+                "ok": False,
+                "reason": "unknown_action",
+                "message": "action must be add, update or remove",
+            }
+        except TxnError as exc:
+            return exc.as_dict()
+        except page_components.ComponentError as exc:
+            return exc.as_dict()
+        except Exception as exc:
+            # RegistryError 等也走这里，保留它自己的 reason
+            if hasattr(exc, "as_dict"):
+                return exc.as_dict()
+            raise
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "reason": "write_failed", "message": str(exc)}
+
     @mcp.tool()
     def loomind_page_write(
         page_id: str,

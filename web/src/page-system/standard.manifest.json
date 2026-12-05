@@ -1,0 +1,277 @@
+{
+  "version": 1,
+  "components": [
+    {
+      "id": "Metric",
+      "dataSchema": {
+        "type": [
+          "number",
+          "string",
+          "null"
+        ]
+      },
+      "minSize": [
+        2,
+        2
+      ],
+      "inputs": {
+        "data": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    {
+      "id": "Markdown",
+      "dataSchema": {
+        "type": "string"
+      },
+      "inputs": {
+        "data": {
+          "type": "string"
+        }
+      }
+    },
+    {
+      "id": "DataTable",
+      "dataSchema": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      },
+      "inputs": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "id": "BarChart",
+      "dataSchema": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "label",
+            "value"
+          ],
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "value": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "inputs": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "label",
+              "value"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "Progress",
+      "dataSchema": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 100
+      },
+      "inputs": {
+        "data": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      }
+    },
+    {
+      "id": "StatusList",
+      "dataSchema": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "label",
+            "status"
+          ],
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "inputs": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "label",
+              "status"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "Card",
+      "dataSchema": {},
+      "inputs": {
+        "data": {}
+      }
+    },
+    {
+      "id": "List",
+      "dataSchema": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      },
+      "minSize": [
+        3,
+        4
+      ],
+      "inputs": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "id": "Timeline",
+      "dataSchema": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      },
+      "minSize": [
+        3,
+        4
+      ],
+      "inputs": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    },
+    {
+      "id": "Calendar",
+      "dataSchema": {
+        "type": "object",
+        "required": [
+          "cells"
+        ],
+        "properties": {
+          "cells": {
+            "type": "array"
+          }
+        }
+      },
+      "minSize": [
+        4,
+        6
+      ],
+      "inputs": {
+        "data": {
+          "type": "object",
+          "required": [
+            "cells"
+          ],
+          "properties": {
+            "cells": {
+              "type": "array"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "Detail",
+      "dataSchema": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "minSize": [
+        3,
+        2
+      ],
+      "inputs": {
+        "data": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      }
+    },
+    {
+      "id": "MasterDetail",
+      "dataSchema": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      },
+      "minSize": [
+        4,
+        6
+      ],
+      "inputs": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -576,6 +576,25 @@ def create_app(
         except ComponentError as exc:
             raise HTTPException(status_code=404, detail=exc.as_dict())
 
+    @app.get('/api/v1/components')
+    async def api_components(request: Request):
+        """组件目录：标准组件 + instance/components/ 里的自定义组件。
+
+        编辑模式的侧栏读这个接口。清单写死在前端意味着新加的组件在界面上
+        永远看不到——用户只能靠 MCP 或手改配置，而界面才是他真正在用的地方。
+        """
+        _api_guard(request, 'read')
+        from loomind_bench.core.component_registry import ComponentRegistry
+
+        registry = ComponentRegistry(components_dir=page_dir.parent / 'components')
+        items = registry.listing()
+        return dict(
+            components=items,
+            standard=[c for c in items if c.get('source') == 'standard'],
+            custom=[c for c in items if c.get('source') == 'custom'],
+            count=len(items),
+        )
+
     @app.get('/api/v1/pages/{page_id}/layout')
     async def api_page_layout(request: Request, page_id: str):
         _api_guard(request, 'read')

@@ -15,7 +15,7 @@ import {
 } from './regions';
 import { loadComponent } from './components';
 import ComponentBoundary from './ComponentBoundary';
-import ComponentPanel from './ComponentPanel';
+import ComponentPanel, { DRAG_MIME } from './ComponentPanel';
 
 
 /**
@@ -610,7 +610,22 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
         renderWidget={renderWidget}
       />
     ):(
-    <div ref={containerRef as RefObject<HTMLDivElement>} className={`dashboard-grid ${editing?'is-editing':''}`}>
+    <div
+      ref={containerRef as RefObject<HTMLDivElement>}
+      className={`dashboard-grid ${editing?'is-editing':''}`}
+      onDragOver={e=>{
+        if(!editing||!e.dataTransfer.types.includes(DRAG_MIME))return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect='copy';
+      }}
+      onDrop={e=>{
+        if(!editing)return;
+        const type=e.dataTransfer.getData(DRAG_MIME);
+        if(!type)return;
+        e.preventDefault();
+        void addType(type);
+      }}
+    >
       {mounted&&compatible&&visible.length>0&&<GridLayout key={gridEpoch} width={width} layout={visible.flatMap(b=>{
         const c=definition.components.find(c=>c.id===b.id);
         // A box left behind by another page must not take the whole app down.

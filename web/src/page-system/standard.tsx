@@ -35,7 +35,9 @@ const BarChart = ({data,config}:ComponentProps) => {
 };
 const Progress = ({data,config}:ComponentProps) => <div><div className="mb-3 flex justify-between gap-3"><span>{String(config.label || '进度')}</span><span className="tabular-nums">{String(data)}%</span></div><progress className="w-full" max={100} value={Number(data)} /></div>;
 const StatusList = ({data}:ComponentProps) => <ul className="divide-y divide-line">{(data as {label:string;status:string}[]).map((item,i)=><li key={i} className="flex justify-between gap-3 py-3"><span>{item.label}</span><span className="text-dim">{item.status}</span></li>)}</ul>;
-const Card = ({data}:ComponentProps) => <div className="whitespace-pre-wrap">{typeof data === 'string' ? data : JSON.stringify(data,null,2)}</div>;
+const Card = ({data}:ComponentProps) => data == null
+  ? <p className="text-sm text-dim">空白卡片。</p>
+  : <div className="whitespace-pre-wrap">{typeof data === 'string' ? data : JSON.stringify(data,null,2)}</div>;
 
 // ── 通用展示组件 ──────────────────────────────────────────────────
 

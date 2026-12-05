@@ -33,6 +33,22 @@ export function readTheme(): Promise<{version:number; colors:import('../theme').
   });
 }
 
+export type ComponentCatalogEntry = {
+  id: string;
+  name?: string;
+  description?: string;
+  source?: string;
+  inputs?: Record<string, unknown>;
+  minSize?: [number, number];
+  maxSize?: [number, number];
+};
+
+/** 组件目录：标准 + 自定义。静态版本没有后端，退回内置清单。 */
+export function readComponents(): Promise<{components: ComponentCatalogEntry[]}> {
+  if (isStatic) return Promise.resolve({ components: [] });
+  return request("/api/v1/components");
+}
+
 export async function addComponent(id: string, type: string): Promise<{ id: string }> {
   if (isStatic) throw new Error('静态版本不能新增组件');
   return request(`/api/v1/pages/${encodeURIComponent(id)}/components`, {

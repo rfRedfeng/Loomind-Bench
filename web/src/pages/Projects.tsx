@@ -6,7 +6,8 @@ import ListRow from "../components/ListRow";
 import PageHeader from "../components/PageHeader";
 import { Async, Empty } from "../components/States";
 import { useProjects, useProject } from "../hooks/useData";
-import { daysChip } from "../page-system/business";
+const daysChip = (p: { days_left?: number }) =>
+  typeof p.days_left === "number" ? <Chip tone={p.days_left <= 7 ? "bad" : "default"}>{p.days_left} 天</Chip> : null;
 import PageHost from "../page-system/PageHost";
 import type { Project } from "../api";
 

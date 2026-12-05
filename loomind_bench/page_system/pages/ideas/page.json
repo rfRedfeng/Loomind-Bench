@@ -21,24 +21,32 @@
   "components": [
     {
       "id": "ideas",
-      "type": "IdeaBrowser",
+      "type": "MasterDetail",
       "bind": "/ideas",
       "props": {
-        "title": "想法清单"
+        "listTitle": "title",
+        "detailTitle": "title",
+        "detailTags": [
+          "type",
+          "stage",
+          "updated_at"
+        ],
+        "detailSummary": "summary",
+        "detailBody": "body",
+        "heading": "想法"
       },
       "defaultSize": [
         12,
         11
       ],
       "minSize": [
-        3,
-        4
+        4,
+        6
       ],
       "maxSize": [
         12,
-        24
-      ],
-      "autoHeight": false
+        40
+      ]
     }
   ],
   "order": 2

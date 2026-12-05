@@ -1,6 +1,6 @@
 import type { ComponentInstance, GridBox } from './types';
 import { standard } from './standard';
-import { business } from './business';
+import { generic } from './generic';
 
 /**
  * Edit-mode sidebar: the component catalogue, not the page's current contents.
@@ -28,21 +28,21 @@ const LABELS: Record<string, string> = {
   Decisions: '待拍板',
   Timeline: '时间线',
   IdeaBrowser: '想法浏览',
-  CalendarMonth: '月历',
+  List: '列表',
+  Calendar: '月历',
+  Detail: '详情',
+  MasterDetail: '主从列表',
 };
 
-const GROUPS: { title: string; hint: string; items: { id: string; label: string }[] }[] = [
-  {
-    title: '基础',
-    hint: '需要指定显示哪份数据',
-    items: standard.map((c) => ({ id: c.id, label: LABELS[c.id] || c.id })),
-  },
-  {
-    title: '业务',
-    hint: '已经知道要读哪类数据',
-    items: business.map((c) => ({ id: c.id, label: LABELS[c.id] || c.id })),
-  },
-];
+// Only the standard catalogue. Business components (project list, calendar
+// month, …) belong to specific pages and are written into those pages'
+// definitions — offering them here would let someone drop a calendar into the
+// activity page, where the data it expects does not exist.
+const GROUP = {
+  title: '组件',
+  hint: '加进来是空的，之后再指定显示哪份数据',
+  items: [...standard, ...generic].map((c) => ({ id: c.id, label: LABELS[c.id] || c.id })),
+};
 
 export default function ComponentPanel({
   components,
@@ -69,14 +69,11 @@ export default function ComponentPanel({
 
   return (
     <div className="flex h-full flex-col gap-5 pb-2 text-sm">
-      {GROUPS.map((group) => (
-        <section key={group.title}>
-          <h2 className="mb-1 px-2 text-xs uppercase tracking-wide text-faint">
-            {group.title}
-          </h2>
-          <p className="mb-2 px-2 text-[11px] leading-tight text-faint">{group.hint}</p>
-          <ul className="flex flex-col gap-1">
-            {group.items.map((item) => (
+      <section>
+        <h2 className="mb-1 px-2 text-xs uppercase tracking-wide text-faint">{GROUP.title}</h2>
+        <p className="mb-2 px-2 text-[11px] leading-tight text-faint">{GROUP.hint}</p>
+        <ul className="flex flex-col gap-1">
+          {GROUP.items.map((item) => (
               <li key={item.id}>
                 <button
                   type="button"
@@ -88,11 +85,10 @@ export default function ComponentPanel({
                   <span className="min-w-0 truncate">{item.label}</span>
                   <span aria-hidden="true" className="ml-2 shrink-0 text-accent">＋</span>
                 </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      ))}
+            </li>
+          ))}
+        </ul>
+      </section>
 
       <section>
         <h2 className="mb-2 px-2 text-xs uppercase tracking-wide text-faint">

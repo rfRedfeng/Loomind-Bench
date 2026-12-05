@@ -32,8 +32,9 @@
       "type": "Metric",
       "bind": "/totals/tokens",
       "props": {
-        "label": "累计 tokens",
-        "format": "compact"
+        "label": "Token",
+        "format": "compact",
+        "heading": "Token"
       },
       "defaultSize": [
         3,
@@ -53,8 +54,9 @@
       "type": "Metric",
       "bind": "/totals/cost",
       "props": {
-        "label": "累计成本",
-        "format": "currency"
+        "label": "花费",
+        "format": "currency",
+        "heading": "花费"
       },
       "defaultSize": [
         3,
@@ -75,7 +77,8 @@
       "bind": "/totals/input",
       "props": {
         "label": "输入",
-        "format": "compact"
+        "format": "compact",
+        "heading": "输入"
       },
       "defaultSize": [
         3,
@@ -96,7 +99,8 @@
       "bind": "/totals/output",
       "props": {
         "label": "输出",
-        "format": "compact"
+        "format": "compact",
+        "heading": "输出"
       },
       "defaultSize": [
         3,
@@ -117,7 +121,7 @@
       "bind": "/trend",
       "props": {
         "title": "近 14 天",
-        "format": "compact"
+        "heading": "趋势"
       },
       "defaultSize": [
         12,
@@ -129,40 +133,35 @@
       ],
       "maxSize": [
         12,
-        24
-      ],
-      "autoHeight": false
+        20
+      ]
     },
     {
       "id": "sources",
       "type": "DataTable",
       "bind": "/sources",
       "props": {
-        "title": "各来源",
         "columns": [
           {
             "key": "name",
             "label": "来源"
           },
           {
-            "key": "host",
-            "label": "位置"
-          },
-          {
             "key": "tokens",
-            "label": "tokens",
+            "label": "Token",
             "format": "compact"
           },
           {
             "key": "cost",
-            "label": "成本",
+            "label": "花费",
             "format": "currency"
           },
           {
-            "key": "last_day",
-            "label": "最后"
+            "key": "days",
+            "label": "活跃天数"
           }
-        ]
+        ],
+        "heading": "来源"
       },
       "defaultSize": [
         12,
@@ -174,9 +173,8 @@
       ],
       "maxSize": [
         12,
-        24
-      ],
-      "autoHeight": false
+        30
+      ]
     }
   ],
   "order": 5

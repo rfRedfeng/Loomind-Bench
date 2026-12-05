@@ -1,8 +1,8 @@
 import { standard } from './standard';
-import { business } from './business';
+import { generic } from './generic';
 import { assetUrl } from './transport';
 import type { ComponentRegistration } from './types';
-const registry = new Map([...standard,...business].map(c=>[c.id,c]));
+const registry = new Map([...standard,...generic].map(c=>[c.id,c]));
 const pending = new Map<string,Promise<ComponentRegistration>>();
 export async function loadComponent(type:string): Promise<ComponentRegistration> {
   const known = registry.get(type);

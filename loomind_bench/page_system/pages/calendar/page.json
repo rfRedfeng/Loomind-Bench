@@ -21,10 +21,11 @@
   "components": [
     {
       "id": "current",
-      "type": "CalendarMonth",
+      "type": "Calendar",
       "bind": "/months/0",
       "props": {
-        "title": "本月"
+        "title": "本月",
+        "heading": "本月"
       },
       "defaultSize": [
         6,
@@ -37,15 +38,15 @@
       "maxSize": [
         12,
         24
-      ],
-      "autoHeight": false
+      ]
     },
     {
       "id": "next",
-      "type": "CalendarMonth",
+      "type": "Calendar",
       "bind": "/months/1",
       "props": {
-        "title": "下月"
+        "title": "下月",
+        "heading": "下月"
       },
       "defaultSize": [
         6,
@@ -58,8 +59,7 @@
       "maxSize": [
         12,
         24
-      ],
-      "autoHeight": false
+      ]
     }
   ],
   "order": 3

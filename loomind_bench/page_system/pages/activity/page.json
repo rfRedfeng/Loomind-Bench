@@ -24,21 +24,26 @@
       "type": "Timeline",
       "bind": "/items",
       "props": {
-        "title": "近 14 天"
+        "date": "date",
+        "time": "at",
+        "title": "summary",
+        "kind": "kind",
+        "meta": "project_name",
+        "code": "hash",
+        "heading": "近 14 天动态"
       },
       "defaultSize": [
         12,
         12
       ],
       "minSize": [
-        3,
-        4
+        4,
+        6
       ],
       "maxSize": [
         12,
-        24
-      ],
-      "autoHeight": false
+        60
+      ]
     }
   ],
   "order": 4

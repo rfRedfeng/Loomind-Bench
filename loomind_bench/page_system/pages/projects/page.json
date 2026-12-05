@@ -25,11 +25,19 @@
   "components": [
     {
       "id": "main",
-      "type": "ProjectList",
+      "type": "List",
       "bind": "/main",
       "props": {
-        "title": "主攻项目"
+        "title": "name",
+        "tags": [
+          "status"
+        ],
+        "meta": "days_left",
+        "suffix": " 天",
+        "subtitle": "doing",
+        "heading": "主攻项目"
       },
+      "autoHeight": true,
       "defaultSize": [
         12,
         5
@@ -40,17 +48,25 @@
       ],
       "maxSize": [
         12,
-        24
-      ],
-      "autoHeight": true
+        40
+      ]
     },
     {
       "id": "all",
-      "type": "ProjectGroups",
+      "type": "List",
       "bind": "/others",
       "props": {
-        "title": "其他项目"
+        "title": "name",
+        "tags": [
+          "status"
+        ],
+        "meta": "days_left",
+        "suffix": " 天",
+        "subtitle": "doing",
+        "groupBy": "status",
+        "heading": "其他项目"
       },
+      "autoHeight": true,
       "defaultSize": [
         12,
         9
@@ -61,9 +77,8 @@
       ],
       "maxSize": [
         12,
-        24
-      ],
-      "autoHeight": true
+        60
+      ]
     }
   ],
   "order": 1

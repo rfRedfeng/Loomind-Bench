@@ -411,8 +411,8 @@ function Dashboard({page,refresh,onSidebar}:{page:PagePayload;refresh:()=>void;o
         {visible.map(box=>{
           const instance=definition.components.find(component=>component.id===box.id);
           if(!instance) return null;
-          return <section key={instance.id} data-widget-id={instance.id} data-auto-height={instance.autoHeight?'1':undefined} className={`dashboard-widget ${instance.type==='Metric'?'widget-metric':''}`} aria-label={String(instance.props?.title||instance.props?.label||instance.id)}>
-          {(instance.type!=='Metric'||editing)&&<div className={`widget-heading ${editing?'widget-handle':''}`}><h2 className="truncate text-sm font-medium">{editing&&<span aria-hidden="true" className="mr-2 text-accent">⠿</span>}{String(instance.props?.title||instance.props?.label||instance.id)}</h2>{editing&&<span className="text-xs text-dim">{draft[breakpoint].find(b=>b.id===instance.id)?.w} × {draft[breakpoint].find(b=>b.id===instance.id)?.h}</span>}</div>}
+          return <section key={instance.id} data-widget-id={instance.id} data-auto-height={instance.autoHeight?'1':undefined} className={`dashboard-widget ${instance.type==='Metric'?'widget-metric':''}`} aria-label={String(instance.props?.heading||instance.props?.label||instance.id)}>
+          {(instance.type!=='Metric'||editing)&&<div className={`widget-heading ${editing?'widget-handle':''}`}><h2 className="truncate text-sm font-medium">{editing&&<span aria-hidden="true" className="mr-2 text-accent">⠿</span>}{String(instance.props?.heading||instance.props?.label||instance.id)}</h2>{editing&&<span className="text-xs text-dim">{draft[breakpoint].find(b=>b.id===instance.id)?.w} × {draft[breakpoint].find(b=>b.id===instance.id)?.h}</span>}</div>}
           <div className="widget-content"><ComponentBoundary resetKey={`${instance.type}:${instance.bind}:${page.revision}:${JSON.stringify(page.data)}`}><Widget instance={instance} page={page} refresh={refresh} write={!isStatic&&page.capabilities.writeData?updateData:undefined} /></ComponentBoundary></div>
         </section>;})}
       </GridLayout>}

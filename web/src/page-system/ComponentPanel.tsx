@@ -1,6 +1,5 @@
 import type { ComponentInstance, GridBox } from './types';
 import { standard } from './standard';
-import { generic } from './generic';
 
 /**
  * Edit-mode sidebar: the component catalogue, not the page's current contents.
@@ -41,7 +40,7 @@ const LABELS: Record<string, string> = {
 const GROUP = {
   title: '组件',
   hint: '加进来是空的，之后再指定显示哪份数据',
-  items: [...standard, ...generic].map((c) => ({ id: c.id, label: LABELS[c.id] || c.id })),
+  items: standard.map((c) => ({ id: c.id, label: LABELS[c.id] || c.id })),
 };
 
 export default function ComponentPanel({

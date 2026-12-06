@@ -1,0 +1,38 @@
+#!/bin/sh
+# 提交前拦一道：真实数据、数据库、令牌不许进仓库。
+#
+# 这个仓库要开源，而本机同时跑着用真实数据测试的实例（instance-real/）。
+# .gitignore 挡的是「默认路径」，一旦有人把目录改名、或者用 git add -f，
+# 数据就上去了。提交前再查一次，漏不掉。
+#
+# 令牌不是写死在这里的——这个文件本身会进仓库。真实串放在
+# .githooks/secrets.txt（已被忽略），一行一个。
+
+set -e
+
+blocked=$(git diff --cached --name-only --diff-filter=ACM | grep -E \
+  '(^|/)(instance|instance-real|instance-play|data|uploads)/|\.db$|\.db-wal$|\.db-shm$|\.sqlite3?$|(^|/)\.env($|\.)|(^|/)secrets\.txt$' || true)
+
+if [ -n "$blocked" ]; then
+  echo "✗ 拒绝提交：这些文件可能是真实数据或凭据" >&2
+  echo "$blocked" | sed 's/^/    /' >&2
+  echo "" >&2
+  echo "  确认要提交：git commit --no-verify" >&2
+  exit 1
+fi
+
+secrets_file="$(git rev-parse --show-toplevel)/.githooks/secrets.txt"
+if [ -f "$secrets_file" ]; then
+  diff_text=$(git diff --cached -U0 || true)
+  while IFS= read -r secret; do
+    [ -z "$secret" ] && continue
+    case "$secret" in \#*) continue ;; esac
+    if printf '%s' "$diff_text" | grep -qF "$secret"; then
+      echo "✗ 拒绝提交：内容里出现访问令牌" >&2
+      echo "  把它移到 instance/site.json（已被忽略），或用 git commit --no-verify 强制" >&2
+      exit 1
+    fi
+  done < "$secrets_file"
+fi
+
+exit 0

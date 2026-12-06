@@ -21,3 +21,6 @@ AGENT-MOUMENT.md
 
 # 真实数据副本，不入库
 instance-real/
+
+# 本地令牌，绝不入库
+.githooks/secrets.txt

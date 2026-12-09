@@ -6,6 +6,7 @@ import json
 import re
 import sqlite3
 import time
+import uuid
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -15,7 +16,7 @@ from loomind_bench.config import SiteConfig
 from loomind_bench.i18n.messages import N_
 from loomind_bench.core.domain_codes import add_codes, legacy_stage, project_code, stage_code as normalize_stage_code
 from loomind_bench.core.validator import issue, StyleValidationError
-from loomind_bench.core.connections import ConnectionsMixin, validate_plugin_id
+from loomind_bench.core.connections import ConnectionConflict, ConnectionsMixin, validate_plugin_id
 from loomind_bench.core.schemas import IngestRequest
 from loomind_bench.core.events import EventBus
 from loomind_bench.core.validator import (
@@ -152,7 +153,8 @@ class LoomindDB(ConnectionsMixin):
                     resources_json TEXT DEFAULT '[]',
                     progress_json TEXT DEFAULT '[]',
                     extra_json TEXT DEFAULT '{}',
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    revision INTEGER NOT NULL DEFAULT 1
                 );
 
                 CREATE TABLE IF NOT EXISTS claims (
@@ -161,7 +163,13 @@ class LoomindDB(ConnectionsMixin):
                     note TEXT DEFAULT '',
                     claimed_at TEXT NOT NULL,
                     expires_at REAL NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    principal_id TEXT NOT NULL DEFAULT '',
+                    revision INTEGER NOT NULL DEFAULT 1
+                );
+                CREATE TABLE IF NOT EXISTS claim_revisions (
+                    slug TEXT PRIMARY KEY REFERENCES projects(slug) ON DELETE CASCADE,
+                    revision INTEGER NOT NULL DEFAULT 0
                 );
 
                 CREATE TABLE IF NOT EXISTS events (
@@ -174,7 +182,9 @@ class LoomindDB(ConnectionsMixin):
                     created_at TEXT NOT NULL,
                     created_ts REAL NOT NULL,
                     message_code TEXT,
-                    message_params_json TEXT
+                    message_params_json TEXT,
+                    source TEXT NOT NULL DEFAULT '',
+                    actor_label TEXT NOT NULL DEFAULT ''
                 );
                 CREATE INDEX IF NOT EXISTS idx_events_slug_ts ON events(slug, created_ts DESC);
                 CREATE INDEX IF NOT EXISTS idx_events_ts ON events(created_ts DESC);
@@ -190,8 +200,10 @@ class LoomindDB(ConnectionsMixin):
                     blocking INTEGER DEFAULT 0,
                     status TEXT DEFAULT 'open',
                     resolution TEXT DEFAULT '',
+                    resolution_evidence TEXT DEFAULT '',
                     created_at TEXT NOT NULL,
-                    closed_at TEXT DEFAULT ''
+                    closed_at TEXT DEFAULT '',
+                    revision INTEGER NOT NULL DEFAULT 1
                 );
 
                 CREATE TABLE IF NOT EXISTS ideas (
@@ -204,8 +216,10 @@ class LoomindDB(ConnectionsMixin):
                     body TEXT DEFAULT '',
                     shelved INTEGER DEFAULT 0,
                     source TEXT DEFAULT 'mcp',
+                    summary_source TEXT NOT NULL DEFAULT 'user',
                     created_at TEXT NOT NULL,
-                    updated_at TEXT NOT NULL
+                    updated_at TEXT NOT NULL,
+                    revision INTEGER NOT NULL DEFAULT 1
                 );
 
                 CREATE TABLE IF NOT EXISTS idea_notes (
@@ -213,7 +227,8 @@ class LoomindDB(ConnectionsMixin):
                     idea_slug TEXT NOT NULL REFERENCES ideas(slug) ON DELETE CASCADE,
                     date TEXT NOT NULL,
                     text TEXT NOT NULL,
-                    source TEXT NOT NULL
+                    source TEXT NOT NULL,
+                    revision INTEGER NOT NULL DEFAULT 1
                 );
 
                 CREATE TABLE IF NOT EXISTS actions (
@@ -224,7 +239,8 @@ class LoomindDB(ConnectionsMixin):
                     why TEXT DEFAULT '',
                     source TEXT DEFAULT '',
                     status TEXT DEFAULT 'open',
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    revision INTEGER NOT NULL DEFAULT 1
                 );
 
                 CREATE TABLE IF NOT EXISTS plugin_data (
@@ -274,15 +290,44 @@ class LoomindDB(ConnectionsMixin):
                     received_at TEXT NOT NULL,
                     collected_at TEXT,
                     source_results_json TEXT NOT NULL,
+                    request_hash TEXT NOT NULL DEFAULT '',
                     UNIQUE(plugin_id, report_id)
                 );
                 CREATE INDEX IF NOT EXISTS idx_plugin_reports_history ON plugin_reports(plugin_id, id DESC);
+
+                CREATE TABLE IF NOT EXISTS collector_receipts (
+                    plugin_id TEXT NOT NULL,
+                    report_id TEXT NOT NULL,
+                    request_hash TEXT NOT NULL,
+                    principal_id TEXT NOT NULL DEFAULT '',
+                    result_json TEXT NOT NULL,
+                    committed_at TEXT NOT NULL,
+                    expires_at REAL NOT NULL,
+                    PRIMARY KEY(plugin_id, report_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_collector_receipts_expiry ON collector_receipts(expires_at);
 
                 CREATE TABLE IF NOT EXISTS site_kv (
                     key TEXT PRIMARY KEY,
                     value_json TEXT NOT NULL,
                     updated_at TEXT NOT NULL,
                     revision INTEGER NOT NULL DEFAULT 1
+                );
+
+                CREATE TABLE IF NOT EXISTS operation_receipts (
+                    principal_id TEXT NOT NULL,
+                    request_id TEXT NOT NULL,
+                    request_hash TEXT NOT NULL,
+                    result_json TEXT NOT NULL,
+                    committed_at TEXT NOT NULL,
+                    expires_at REAL NOT NULL,
+                    PRIMARY KEY (principal_id, request_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_operation_receipts_expiry ON operation_receipts(expires_at);
+
+                CREATE TABLE IF NOT EXISTS resource_sequences (
+                    resource_id TEXT PRIMARY KEY,
+                    next_value INTEGER NOT NULL
                 );
                 """
             )
@@ -292,8 +337,100 @@ class LoomindDB(ConnectionsMixin):
                 kv_cols = {r["name"] for r in conn.execute("PRAGMA table_info(site_kv)")}
                 if "revision" not in kv_cols:
                     conn.execute("ALTER TABLE site_kv ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+                project_cols = {r["name"] for r in conn.execute("PRAGMA table_info(projects)")}
+                if "revision" not in project_cols:
+                    conn.execute("ALTER TABLE projects ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+                claim_cols = {r["name"] for r in conn.execute("PRAGMA table_info(claims)")}
+                if "principal_id" not in claim_cols:
+                    conn.execute("ALTER TABLE claims ADD COLUMN principal_id TEXT NOT NULL DEFAULT ''")
+                if "revision" not in claim_cols:
+                    conn.execute("ALTER TABLE claims ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+                for table in ("decisions", "ideas", "idea_notes", "actions"):
+                    cols = {r["name"] for r in conn.execute("PRAGMA table_info(" + table + ")")}
+                    if "revision" not in cols:
+                        conn.execute("ALTER TABLE " + table + " ADD COLUMN revision INTEGER NOT NULL DEFAULT 1")
+                idea_cols = {r["name"] for r in conn.execute("PRAGMA table_info(ideas)")}
+                if "summary_source" not in idea_cols:
+                    conn.execute("ALTER TABLE ideas ADD COLUMN summary_source TEXT NOT NULL DEFAULT 'legacy'")
+                decision_cols = {r["name"] for r in conn.execute("PRAGMA table_info(decisions)")}
+                if "resolution_evidence" not in decision_cols:
+                    conn.execute("ALTER TABLE decisions ADD COLUMN resolution_evidence TEXT NOT NULL DEFAULT ''")
+                report_cols = {r["name"] for r in conn.execute("PRAGMA table_info(plugin_reports)")}
+                if "request_hash" not in report_cols:
+                    conn.execute("ALTER TABLE plugin_reports ADD COLUMN request_hash TEXT NOT NULL DEFAULT ''")
+                # Backfill a stable ID once for old schedule entries. Keep duplicate
+                # date/title pairs as separate records; list order is the tie breaker.
+                schedule = conn.execute("SELECT value_json FROM site_kv WHERE key='schedule'").fetchone()
+                if schedule:
+                    try:
+                        schedule_data = json.loads(schedule["value_json"])
+                        schedule_items = schedule_data.get("items") or []
+                        max_schedule_id = 0
+                        for item in schedule_items:
+                            raw_id = str(item.get("id") or "") if isinstance(item, dict) else ""
+                            if raw_id.startswith("schedule-") and raw_id[9:].isdigit():
+                                max_schedule_id = max(max_schedule_id, int(raw_id[9:]))
+                        changed_schedule = False
+                        for item in schedule_items:
+                            if not isinstance(item, dict):
+                                continue
+                            if not item.get("id"):
+                                max_schedule_id += 1
+                                item["id"] = "schedule-%04d" % max_schedule_id
+                                changed_schedule = True
+                            if "status" not in item:
+                                item["status"] = "scheduled"
+                                changed_schedule = True
+                            if "source" not in item:
+                                item["source"] = "legacy"
+                                changed_schedule = True
+                        if changed_schedule:
+                            conn.execute(
+                                "UPDATE site_kv SET value_json=?, revision=revision+1 WHERE key='schedule'",
+                                (json.dumps(schedule_data, ensure_ascii=False),),
+                            )
+                        conn.execute(
+                            "INSERT INTO resource_sequences(resource_id,next_value) VALUES('schedules',?) "
+                            "ON CONFLICT(resource_id) DO UPDATE SET next_value=MAX(next_value,excluded.next_value)",
+                            (max_schedule_id + 1,),
+                        )
+                    except (TypeError, json.JSONDecodeError, AttributeError):
+                        # Leave corrupt legacy payloads untouched for explicit repair.
+                        pass
+                conn.execute(
+                    "INSERT OR IGNORE INTO claim_revisions(slug, revision) SELECT slug, revision FROM claims"
+                )
+                for project_row in conn.execute("SELECT slug,issues_json,resources_json FROM projects").fetchall():
+                    detail_changed = False
+                    migrated = {}
+                    for field, prefix in (("issues_json", "issue"), ("resources_json", "resource")):
+                        try:
+                            items = json.loads(project_row[field] or "[]")
+                        except (TypeError, json.JSONDecodeError):
+                            continue
+                        if not isinstance(items, list):
+                            continue
+                        largest = 0
+                        for item in items:
+                            item_id = str(item.get("id") or "") if isinstance(item, dict) else ""
+                            if item_id.startswith(prefix + "-") and item_id[len(prefix) + 1:].isdigit():
+                                largest = max(largest, int(item_id[len(prefix) + 1:]))
+                        field_changed = False
+                        for item in items:
+                            if isinstance(item, dict) and not item.get("id"):
+                                largest += 1
+                                item["id"] = "%s-%04d" % (prefix, largest)
+                                field_changed = True
+                        if field_changed:
+                            migrated[field] = json.dumps(items, ensure_ascii=False)
+                            detail_changed = True
+                    if detail_changed:
+                        conn.execute(
+                            "UPDATE projects SET issues_json=COALESCE(?,issues_json),resources_json=COALESCE(?,resources_json),revision=revision+1 WHERE slug=?",
+                            (migrated.get("issues_json"), migrated.get("resources_json"), project_row["slug"]),
+                        )
                 columns = {r["name"] for r in conn.execute("PRAGMA table_info(events)")}
-                for name in ("message_code", "message_params_json"):
+                for name in ("message_code", "message_params_json", "source", "actor_label"):
                     if name not in columns:
                         conn.execute("ALTER TABLE events ADD COLUMN " + name + " TEXT")
                 conn.execute("COMMIT")
@@ -305,6 +442,15 @@ class LoomindDB(ConnectionsMixin):
     def _system_event(self, conn, code: str, params: dict) -> None:
         conn.execute("UPDATE events SET message_code=?, message_params_json=? WHERE id=last_insert_rowid()",
                      (code, json.dumps(params, ensure_ascii=False)))
+
+    @staticmethod
+    def _bump_claim_revision(conn: sqlite3.Connection, slug: str) -> int:
+        conn.execute(
+            "INSERT INTO claim_revisions(slug,revision) VALUES(?,1) "
+            "ON CONFLICT(slug) DO UPDATE SET revision=claim_revisions.revision+1",
+            (slug,),
+        )
+        return int(conn.execute("SELECT revision FROM claim_revisions WHERE slug=?", (slug,)).fetchone()[0])
 
     def _publish(self, event_type: str, payload: Dict[str, Any]) -> None:
         if self.event_bus is not None:
@@ -393,7 +539,11 @@ class LoomindDB(ConnectionsMixin):
         focus = None
         available: List[Dict[str, Any]] = []
         for p in proj_rows:
-            if p["is_main"] and focus is None:
+            try:
+                archived = bool(json.loads(p["extra_json"] or "{}").get("archived"))
+            except (TypeError, json.JSONDecodeError, AttributeError):
+                archived = False
+            if p["is_main"] and focus is None and not archived:
                 focus = {
                     "slug": p["slug"],
                     "name": p["name"],
@@ -405,6 +555,7 @@ class LoomindDB(ConnectionsMixin):
                 }
             if (
                 not p["parent"]
+                and not archived
                 and project_code(p["status"]) not in (None, "paused")
                 and bool(p["agent_claimable"])
                 and bool((p["next"] or "").strip())
@@ -493,6 +644,7 @@ class LoomindDB(ConnectionsMixin):
         by: str = "agent",
         ttl_min: Optional[int] = None,
         now_ts: Optional[float] = None,
+        principal_id: str = "",
     ) -> Dict[str, Any]:
         ts = now_ts if now_ts is not None else now_ts_val()
         ttl = int(ttl_min) if (ttl_min is not None and int(ttl_min) > 0) else self.config.claim_ttl_minutes
@@ -550,11 +702,17 @@ class LoomindDB(ConnectionsMixin):
 
                 existing = conn.execute("SELECT * FROM claims WHERE slug = ?", (slug,)).fetchone()
                 if existing:
-                    if existing["claimed_by"] == actor:
+                    same_owner = (
+                        existing["principal_id"] == principal_id
+                        if principal_id
+                        else not existing["principal_id"] and existing["claimed_by"] == actor
+                    )
+                    if same_owner:
                         new_note = clean_note or existing["note"]
+                        claim_revision = self._bump_claim_revision(conn, slug)
                         conn.execute(
-                            "UPDATE claims SET note = ?, expires_at = ?, updated_at = ? WHERE slug = ?",
-                            (new_note, expires_at, now_iso, slug),
+                            "UPDATE claims SET claimed_by = ?, principal_id = ?, note = ?, expires_at = ?, updated_at = ?, revision = ? WHERE slug = ?",
+                            (actor, principal_id, new_note, expires_at, now_iso, claim_revision, slug),
                         )
                         conn.execute("COMMIT")
                         res = {
@@ -584,9 +742,10 @@ class LoomindDB(ConnectionsMixin):
                         "message_code": "operation.already_claimed",
                     }
 
+                claim_revision = self._bump_claim_revision(conn, slug)
                 conn.execute(
-                    "INSERT INTO claims (slug, claimed_by, note, claimed_at, expires_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-                    (slug, actor, clean_note, now_iso, expires_at, now_iso),
+                    "INSERT INTO claims (slug, claimed_by, note, claimed_at, expires_at, updated_at, principal_id, revision) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (slug, actor, clean_note, now_iso, expires_at, now_iso, principal_id, claim_revision),
                 )
                 ev_summary = clean_note or ("认领：" + _first_action(proj["next"]))
                 conn.execute(
@@ -621,6 +780,7 @@ class LoomindDB(ConnectionsMixin):
         by: str = "",
         force: bool = False,
         now_ts: Optional[float] = None,
+        principal_id: str = "",
     ) -> Dict[str, Any]:
         ts = now_ts if now_ts is not None else now_ts_val()
         now_iso = iso_from_ts(ts)
@@ -634,7 +794,12 @@ class LoomindDB(ConnectionsMixin):
                 if not existing:
                     conn.execute("ROLLBACK")
                     return {"ok": False, "reason": "not_claimed", "slug": slug, "message_code": "operation.not_claimed"}
-                if not force and actor and existing["claimed_by"] != actor:
+                owner_matches = (
+                    existing["principal_id"] == principal_id
+                    if principal_id
+                    else not actor or existing["claimed_by"] == actor
+                )
+                if not force and not owner_matches:
                     conn.execute("ROLLBACK")
                     return {
                         "ok": False,
@@ -644,6 +809,7 @@ class LoomindDB(ConnectionsMixin):
                         "message_code": "operation.held_by_other",
                     }
 
+                self._bump_claim_revision(conn, slug)
                 conn.execute("DELETE FROM claims WHERE slug = ?", (slug,))
                 ev_actor = actor or existing["claimed_by"]
                 ev_summary = "管理员释放锁定" if force else "归还任务"
@@ -672,6 +838,7 @@ class LoomindDB(ConnectionsMixin):
         by: str = "agent",
         release: bool = False,
         now_ts: Optional[float] = None,
+        principal_id: str = "",
     ) -> Dict[str, Any]:
         validate_progress_text(text, self.config, next_step)
         ts = now_ts if now_ts is not None else now_ts_val()
@@ -688,14 +855,33 @@ class LoomindDB(ConnectionsMixin):
                     conn.execute("ROLLBACK")
                     return {"ok": False, "reason": "not_found", "slug": slug, "message_code": "operation.not_found"}
 
+                if principal_id:
+                    conn.execute("DELETE FROM claims WHERE expires_at <= ?", (ts,))
+                    claim = conn.execute("SELECT * FROM claims WHERE slug = ?", (slug,)).fetchone()
+                    if claim:
+                        owner = claim["principal_id"] or claim["claimed_by"]
+                        legacy_human_claim = (
+                            principal_id == "human:workspace"
+                            and not claim["principal_id"]
+                            and claim["claimed_by"] in ("web", "workspace-user")
+                        )
+                        if owner != principal_id and not legacy_human_claim:
+                            conn.execute("ROLLBACK")
+                            return {
+                                "ok": False,
+                                "reason": "held_by_other",
+                                "slug": slug,
+                                "message_code": "operation.held_by_other",
+                            }
+
                 if clean_next is not None:
                     conn.execute(
-                        "UPDATE projects SET doing = ?, next = ?, updated_at = ? WHERE slug = ?",
+                        "UPDATE projects SET doing = ?, next = ?, updated_at = ?, revision = revision + 1 WHERE slug = ?",
                         (clean_text, clean_next, now_iso, slug),
                     )
                 else:
                     conn.execute(
-                        "UPDATE projects SET doing = ?, updated_at = ? WHERE slug = ?",
+                        "UPDATE projects SET doing = ?, updated_at = ?, revision = revision + 1 WHERE slug = ?",
                         (clean_text, now_iso, slug),
                     )
 
@@ -708,7 +894,15 @@ class LoomindDB(ConnectionsMixin):
                 if release:
                     conn.execute("DELETE FROM claims WHERE expires_at <= ?", (ts,))
                     existing = conn.execute("SELECT * FROM claims WHERE slug = ?", (slug,)).fetchone()
-                    if existing and (not actor or existing["claimed_by"] == actor or actor == "web"):
+                    owner_matches = False
+                    if existing:
+                        owner_matches = (
+                            existing["principal_id"] == principal_id
+                            if principal_id
+                            else not actor or existing["claimed_by"] == actor or actor == "web"
+                        )
+                    if existing and owner_matches:
+                        self._bump_claim_revision(conn, slug)
                         conn.execute("DELETE FROM claims WHERE slug = ?", (slug,))
                         conn.execute(
                             "INSERT INTO events (slug, kind, actor, summary, detail, created_at, created_ts) VALUES (?, ?, ?, ?, ?, ?, ?)",
@@ -1102,13 +1296,18 @@ class LoomindDB(ConnectionsMixin):
         collected_at: Optional[str] = None,
         data_at: Optional[str] = None,
         source_results: Optional[List[Dict[str, Any]]] = None,
+        principal_id: str = "legacy:writer",
     ) -> Dict[str, Any]:
         ts = now_ts if now_ts is not None else now_ts_val()
         now_iso = iso_from_ts(ts)
         pid = validate_plugin_id(plugin_id)
-        report = IngestRequest.model_validate(dict(schema_version=schema_version, report_id=report_id,
+        report = IngestRequest.model_validate(dict(schema_version=schema_version,
+            report_id=report_id or str(uuid.uuid4()),
             collected_at=collected_at, data_at=data_at, source_results=source_results or [],
             status=status, error=error, payload=payload))
+        report_doc = report.model_dump(mode="json")
+        report_hash = hashlib.sha256(json.dumps(report_doc, ensure_ascii=False, sort_keys=True,
+                                                separators=(",", ":")).encode("utf-8")).hexdigest()
 
         if status in ("ok", "partial") and payload.get("kind") == "ideas":
             for item in payload.get("items") or []:
@@ -1120,8 +1319,28 @@ class LoomindDB(ConnectionsMixin):
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
-                res, duplicate = self._record_plugin_report(conn, pid, report, ts)
+                prior = conn.execute(
+                    "SELECT request_hash,result_json,expires_at FROM collector_receipts WHERE plugin_id=? AND report_id=?",
+                    (pid, report.report_id),
+                ).fetchone()
+                if prior and float(prior["expires_at"]) > ts:
+                    if prior["request_hash"] != report_hash:
+                        raise ConnectionConflict("report_id was already used with different content")
+                    result = json.loads(prior["result_json"])
+                    result["duplicate"] = True
+                    conn.execute("ROLLBACK")
+                    return result
+                if prior:
+                    conn.execute("DELETE FROM collector_receipts WHERE plugin_id=? AND report_id=?",
+                                 (pid, report.report_id))
+                res, duplicate = self._record_plugin_report(conn, pid, report, ts, report_hash)
                 if duplicate:
+                    conn.execute(
+                        "INSERT INTO collector_receipts(plugin_id,report_id,request_hash,principal_id,result_json,committed_at,expires_at) "
+                        "VALUES(?,?,?,?,?,?,?)",
+                        (pid, report.report_id, report_hash, principal_id, json.dumps(res, ensure_ascii=False),
+                         now_iso, ts + 30 * 24 * 60 * 60),
+                    )
                     conn.execute("COMMIT")
                     return res
                 if status in ("ok", "partial"):
@@ -1147,13 +1366,18 @@ class LoomindDB(ConnectionsMixin):
                         proj_slug = self.resolve_project_slug(conn, it.get("project") or "") if it.get("project") else ""
                         conn.execute(
                             """
-                            INSERT INTO ideas (slug, title, type, stage, project_slug, summary, body, shelved, source, created_at, updated_at)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            INSERT INTO ideas (slug, title, type, stage, project_slug, summary, body, shelved, source, summary_source, created_at, updated_at, revision)
+                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'plugin', ?, ?, 1)
                             ON CONFLICT(slug) DO UPDATE SET
                                 title = excluded.title,
                                 body = CASE WHEN excluded.body != '' THEN excluded.body ELSE ideas.body END,
                                 summary = CASE WHEN ideas.summary = '' THEN excluded.summary ELSE ideas.summary END,
-                                updated_at = excluded.updated_at
+                                summary_source = CASE WHEN ideas.summary = '' AND excluded.summary != '' THEN 'plugin' ELSE ideas.summary_source END,
+                                updated_at = excluded.updated_at,
+                                revision = ideas.revision + 1
+                            WHERE ideas.title != excluded.title
+                               OR (excluded.body != '' AND ideas.body != excluded.body)
+                               OR (ideas.summary = '' AND excluded.summary != '')
                             """,
                             (
                                 islug,
@@ -1170,6 +1394,15 @@ class LoomindDB(ConnectionsMixin):
                             ),
                         )
 
+                conn.execute(
+                    "DELETE FROM collector_receipts WHERE expires_at<=?", (ts,)
+                )
+                conn.execute(
+                    "INSERT INTO collector_receipts(plugin_id,report_id,request_hash,principal_id,result_json,committed_at,expires_at) "
+                    "VALUES(?,?,?,?,?,?,?)",
+                    (pid, report.report_id, report_hash, principal_id, json.dumps(res, ensure_ascii=False),
+                     now_iso, ts + 30 * 24 * 60 * 60),
+                )
                 conn.execute("COMMIT")
             except Exception:
                 try:
@@ -1210,15 +1443,26 @@ class LoomindDB(ConnectionsMixin):
                 return p
         return None
 
-    def list_decisions(self, status: Optional[str] = None) -> List[Dict[str, Any]]:
+    def list_decisions(
+        self,
+        status: Optional[str] = None,
+        *,
+        project_slug: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        filters = []
+        params: list[str] = []
+        if status:
+            filters.append("status = ?")
+            params.append(status)
+        if project_slug:
+            filters.append("project_slug = ?")
+            params.append(project_slug)
+        where = (" WHERE " + " AND ".join(filters)) if filters else ""
         with self._connect() as conn:
-            if status:
-                rows = conn.execute(
-                    "SELECT * FROM decisions WHERE status = ? ORDER BY blocking DESC, created_at DESC",
-                    (status,),
-                ).fetchall()
-            else:
-                rows = conn.execute("SELECT * FROM decisions ORDER BY status ASC, blocking DESC, created_at DESC").fetchall()
+            rows = conn.execute(
+                "SELECT * FROM decisions" + where + " ORDER BY status ASC, blocking DESC, created_at DESC",
+                params,
+            ).fetchall()
         out = []
         for r in rows:
             d = dict(r)
@@ -1300,9 +1544,10 @@ class LoomindDB(ConnectionsMixin):
                     value = {**value, "sources": list(merged.values())}
                 conn.execute(
                     """
-                    INSERT INTO site_kv (key, value_json, updated_at)
-                    VALUES (?, ?, ?)
-                    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at
+                    INSERT INTO site_kv (key, value_json, updated_at, revision)
+                    VALUES (?, ?, ?, 1)
+                    ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at,
+                        revision = site_kv.revision + 1
                     """,
                     (key, json.dumps(value, ensure_ascii=False), now_iso),
                 )
@@ -1400,7 +1645,7 @@ class LoomindDB(ConnectionsMixin):
                 if isinstance(resources, list):
                     cur_res = resources + [i for i in cur_res if i not in resources]
 
-                sets = ["blocks_json=?", "issues_json=?", "resources_json=?", "updated_at=?"]
+                sets = ["blocks_json=?", "issues_json=?", "resources_json=?", "updated_at=?", "revision=revision+1"]
                 vals = [json.dumps(cur_blocks, ensure_ascii=False),
                         json.dumps(cur_issues, ensure_ascii=False),
                         json.dumps(cur_res, ensure_ascii=False), now_iso]

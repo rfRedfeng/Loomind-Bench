@@ -161,6 +161,7 @@ def commit_state(
         for name in FILES:
             payload = new_state.get(name)
             if payload is None:
+                (d / name).unlink(missing_ok=True)
                 continue
             _atomic_write(
                 d / name,

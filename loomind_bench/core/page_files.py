@@ -112,7 +112,7 @@ def load_page_file(path: Path) -> Dict[str, Any]:
                 manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
                 if manifest.get('id') != comp['type']:
                     raise ValueError('component id mismatch')
-                for key in ('defaultSize','minSize','maxSize'):
+                for key in ('defaultSize','minSize','maxSize','autoMaxHeight'):
                     if key in manifest and key not in comp:
                         comp[key] = manifest[key]
             except (OSError, ValueError, AttributeError) as exc:
@@ -133,8 +133,11 @@ def load_page_file(path: Path) -> Dict[str, Any]:
             raise PageFileError('%s: invalid component type' % path.name)
         for key in ('defaultSize', 'minSize', 'maxSize'):
             value = comp.get(key)
-            if value is not None and (not isinstance(value, list) or len(value) != 2 or any(type(v) is not int or v < 1 for v in value)):
+            if value is not None and (not isinstance(value, list) or len(value) != 2 or any((v is not None or key != 'maxSize' or i != 1) and (type(v) is not int or v < 1) for i, v in enumerate(value))):
                 raise PageFileError('%s: %s requires two positive integers' % (path.name, key))
+        auto_max = comp.get('autoMaxHeight')
+        if auto_max is not None and (type(auto_max) is not int or auto_max < 1):
+            raise PageFileError('%s: autoMaxHeight requires a positive integer or null' % path.name)
         if comp["id"] in ids:
             raise PageFileError("%s: duplicate component id %s" % (path.name, comp["id"]))
         ids.add(comp["id"])

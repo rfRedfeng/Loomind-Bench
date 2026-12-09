@@ -5,12 +5,12 @@
     这个页面的某个组件类型存在吗？
     它的输入叫什么、尺寸限制是多少？
 
-答案来自数据文件，不来自执行 TSX。标准组件的能力从
-`web/src/page-system/standard.manifest.json` 读，自定义组件从
+答案来自数据文件，不来自执行 TSX。标准组件的能力从随 Python 包分发的
+`page_system/component-manifest.json` 读取，自定义组件从
 `instance/components/<Name>/component.json` 读——两处同构。
 
-清单由 `scripts/gen_manifest.py` 从 standard.tsx 生成，保证不会和真实组件
-实现脱节。
+前端和后端共用同一份包内清单。前端源码目录保留的兼容副本由构建检查逐项
+比对，并检查 renderer 与清单 ID 一一对应。
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 STANDARD_MANIFEST = "standard.manifest.json"
+PACKAGE_MANIFEST = Path(__file__).resolve().parents[1] / "page_system" / "component-manifest.json"
 
 
 class RegistryError(Exception):
@@ -29,12 +30,6 @@ class RegistryError(Exception):
 
     def as_dict(self) -> Dict[str, Any]:
         return {"ok": False, "reason": self.reason, "message": self.message}
-
-
-def _default_web_src() -> Path:
-    """包目录往上两级就是仓库根，前端源码在 web/src/page-system。"""
-    root = Path(__file__).resolve().parents[2]
-    return root / "web" / "src" / "page-system"
 
 
 def _read(path: Path) -> Optional[Dict[str, Any]]:
@@ -59,7 +54,7 @@ def _normalize(entry: Dict[str, Any], source: str) -> Optional[Dict[str, Any]]:
         out["inputs"] = inputs
     else:
         out["inputs"] = {"data": entry.get("dataSchema") or {}}
-    for key in ("dataSchema", "minSize", "maxSize", "defaultSize"):
+    for key in ("dataSchema", "minSize", "maxSize", "defaultSize", "heightModes", "defaultHeightMode", "autoMaxHeight", "configFields", "inputAlternatives"):
         if key in entry:
             out[key] = entry[key]
     return out
@@ -73,14 +68,18 @@ class ComponentRegistry:
         web_src: Optional[Path] = None,
         components_dir: Optional[Path] = None,
     ):
-        self.web_src = web_src or _default_web_src()
+        self.web_src = Path(web_src) if web_src is not None else None
         self.components_dir = components_dir
         self._cache: Optional[Dict[str, Dict[str, Any]]] = None
 
     def _load(self) -> Dict[str, Dict[str, Any]]:
         out: Dict[str, Dict[str, Any]] = {}
 
-        manifest = _read(self.web_src / STANDARD_MANIFEST)
+        # Installed wheels do not contain web/src. Keep an explicitly supplied
+        # source tree useful for compatibility tests, then fall back to the
+        # manifest shipped beside the Python runtime.
+        manifest = _read(self.web_src / STANDARD_MANIFEST) if self.web_src else None
+        manifest = manifest or _read(PACKAGE_MANIFEST)
         if manifest:
             for entry in manifest.get("components") or []:
                 norm = _normalize(entry, "standard")

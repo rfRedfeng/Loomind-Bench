@@ -5,6 +5,7 @@ import importlib.metadata as importlib_metadata
 import inspect
 import json
 import os
+import uuid
 from contextvars import ContextVar
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -15,9 +16,10 @@ from loomind_bench import __version__
 from loomind_bench.config import SiteConfig
 from loomind_bench.core.domain_codes import IdeaStageCode
 from loomind_bench.core.db import LoomindDB
-from loomind_bench.core.validator import StyleValidationError
+from loomind_bench.core.identity import Principal, principal_for_role
+from loomind_bench.core.operations import OperationService
 from loomind_bench.i18n import LocaleContext
-from loomind_bench.i18n.messages import operation_response, validation_response, present_result
+from loomind_bench.i18n.messages import present_result
 
 try:
     from mcp.server import MCPServer as _MCPServerCls
@@ -30,6 +32,7 @@ except ImportError:  # pragma: no cover - fallback for mcp 1.x environments
 
 auth_role_var: ContextVar[str] = ContextVar("loomind_role", default="write")
 auth_actor_var: ContextVar[str] = ContextVar("loomind_actor", default="")
+auth_principal_var: ContextVar[Optional[Principal]] = ContextVar("loomind_principal", default=None)
 
 
 def _require_write() -> None:
@@ -39,6 +42,16 @@ def _require_write() -> None:
 
 def _resolve_actor(by: str = "") -> str:
     return (by or "").strip() or auth_actor_var.get() or os.environ.get("LOOMIND_ACTOR") or "agent"
+
+
+def _current_principal(config: SiteConfig) -> Principal:
+    principal = auth_principal_var.get()
+    if principal is not None:
+        return principal
+    source = "open" if not config.auth.enabled else "bearer"
+    return principal_for_role(auth_role_var.get(), source, auth_actor_var.get()) or Principal(
+        "legacy:writer", "agent", frozenset({"read", "write"}), frozenset({"*"}), source, "agent"
+    )
 
 
 def _build_security_settings(config: SiteConfig) -> TransportSecuritySettings:
@@ -97,7 +110,9 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     """Build an MCPServer (v2) or FastMCP (v1 fallback) bound to LoomindDB and SiteConfig."""
     instructions = (
         "Loomind collaborative workspace MCP server. "
-        "Call loomind_status before picking up work, loomind_claim to lock a project "
+        "Read loomind://context before changing workspace data. Then read the exact "
+        "resource record and revision, submit one declared operation, and read back "
+        "the committed result. Call loomind_status before picking up work, loomind_claim to lock a project "
         "(30-minute lease by default), loomind_progress to record validated status updates, "
         "and loomind_release when finished."
     )
@@ -155,7 +170,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
 
         try:
             rec = store.get_def(page_id)
-            data = store.read_data(page_id)
+            data = store.read_data(page_id, locale=lc)
             layout = store.read_layout(page_id)
         except PageError as exc:
             return exc.as_dict()
@@ -407,6 +422,40 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         return present_result(db.get_status(), lc)
 
     @mcp.tool()
+    def loomind_data(
+        resource_id: str,
+        operation: str,
+        collection: Optional[str] = None,
+        id: Optional[str] = None,
+        expected_revision: Optional[int] = None,
+        request_id: Optional[str] = None,
+        data: Optional[Dict[str, Any]] = None,
+        slug: Optional[str] = None,
+        status: Optional[str] = None,
+        project_slug: Optional[str] = None,
+        text: Optional[str] = None,
+        next_step: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Read or change one registered business resource using its declared operation schema.
+
+        Read loomind://context or GET /api/v1/context first. Call with resource_id="*" and operation="list" to discover resources.
+        Use operation="describe" to inspect a resource, "read" to fetch it,
+        and the resource-specific write operation for changes. Writes return
+        the committed revision and an idempotent receipt.
+        """
+        request = {
+            "operation": operation, "collection": collection, "id": id,
+            "expected_revision": expected_revision, "request_id": request_id,
+            "data": data, "slug": slug, "status": status, "project_slug": project_slug,
+            "text": text, "next_step": next_step,
+        }
+        principal = _current_principal(config)
+        service = OperationService(db, _page_store())
+        if resource_id == "*" and operation == "list":
+            return service.definitions(principal)
+        return service.execute(resource_id, request, principal, source="mcp")
+
+    @mcp.tool()
     def loomind_claim(
         slug: str,
         note: str = "",
@@ -415,7 +464,11 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     ) -> Dict[str, Any]:
         """Claim a project slug atomically so concurrent agents do not collide."""
         _require_write()
-        return operation_response(db.claim(slug=slug, note=note, by=_resolve_actor(by), ttl_min=ttl_min), lc)
+        principal = _current_principal(config)
+        from loomind_bench.core.legacy_operations import execute_compat
+        return execute_compat(db, principal, "claims", "claim", slug=slug,
+                              data={"note": note, "ttl_min": ttl_min}, source="mcp",
+                              actor_label=_resolve_actor(by))
 
     @mcp.tool()
     def loomind_release(
@@ -425,7 +478,12 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     ) -> Dict[str, Any]:
         """Release an active project claim."""
         _require_write()
-        return operation_response(db.release(slug=slug, by=_resolve_actor(by), force=force), lc)
+        principal = _current_principal(config)
+        if force and "admin" not in principal.permissions:
+            return {"ok": False, "reason": "forbidden", "status": 403}
+        from loomind_bench.core.legacy_operations import execute_compat
+        return execute_compat(db, principal, "claims", "override_release" if force else "release",
+                              slug=slug, source="mcp", actor_label=_resolve_actor(by))
 
     @mcp.tool()
     def loomind_progress(
@@ -434,19 +492,24 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         next: Optional[str] = None,
         by: str = "",
         release: bool = False,
+        expected_revision: Optional[int] = None,
+        request_id: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Record validated project progress (updates projects.doing and appends an event)."""
         _require_write()
-        try:
-            return operation_response(db.record_progress(
-                slug=slug,
-                text=text,
-                next_step=next,
-                by=_resolve_actor(by),
-                release=release,
-            ), lc)
-        except StyleValidationError as exc:
-            return validation_response(exc.error_details, lc)
+        principal = _current_principal(config)
+        if principal.kind == "agent":
+            if release:
+                return {"ok": False, "reason": "invalid_operation", "status": 422,
+                        "message": "Release the claim with loomind_release as a separate operation."}
+            return OperationService(db).execute("projects", {
+                "operation": "progress", "slug": slug, "text": text, "next_step": next,
+                "expected_revision": expected_revision, "request_id": request_id,
+            }, principal, source="mcp", actor_label=_resolve_actor(by))
+        from loomind_bench.core.legacy_operations import execute_progress_compat
+        return execute_progress_compat(db, principal, slug, text, next_step=next,
+                                       release=release, source="mcp",
+                                       actor_label=_resolve_actor(by))
 
     @mcp.tool()
     def loomind_timeline(slug: str = "", days: int = 7) -> Dict[str, Any]:
@@ -466,19 +529,25 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     ) -> Dict[str, Any]:
         """Create or update an idea. Prefer stage_code: idea, developing, proposal, drafted, untriaged. Legacy Chinese stage values remain accepted."""
         _require_write()
-        try:
-            return db.upsert_idea(
-                title=title,
-                type=type,
-                stage=stage,
-                stage_code=stage_code,
-                body=body,
-                project=project,
-                summary=summary,
-                by=_resolve_actor(by),
-            )
-        except StyleValidationError as exc:
-            return validation_response(exc.error_details, lc)
+        from loomind_bench.core.db import _slugify
+        principal = _current_principal(config)
+        slug = _slugify(title, "idea")
+        with db._connect() as conn:
+            row = conn.execute("SELECT revision FROM ideas WHERE slug=?", (slug,)).fetchone()
+        fields = {"title": title}
+        for key, value in (("type", type), ("stage", stage), ("stage_code", stage_code),
+                           ("body", body), ("project_slug", project), ("summary", summary)):
+            if value not in (None, ""):
+                fields[key] = value
+        if row:
+            from loomind_bench.core.legacy_operations import execute_compat
+            result = execute_compat(db, principal, "ideas", "update", id=slug, data=fields,
+                                    source="mcp", actor_label=_resolve_actor(by))
+        else:
+            result = OperationService(db).execute("ideas", {
+                "operation": "create", "request_id": str(uuid.uuid4()), "data": fields,
+            }, principal, source="mcp", actor_label=_resolve_actor(by))
+        return result
 
     @mcp.tool()
     def loomind_decision(
@@ -492,18 +561,12 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     ) -> Dict[str, Any]:
         """Register an open decision with explicit options, evidence, and optional project blocking."""
         _require_write()
-        try:
-            return db.create_decision(
-                question=question,
-                options=options,
-                project=project,
-                evidence=evidence,
-                impact=impact,
-                blocking=blocking,
-                by=_resolve_actor(by),
-            )
-        except StyleValidationError as exc:
-            return validation_response(exc.error_details, lc)
+        principal = _current_principal(config)
+        return OperationService(db).execute("decisions", {
+            "operation": "create", "request_id": str(uuid.uuid4()),
+            "data": {"question": question, "options": options, "project_slug": project,
+                     "evidence": evidence, "impact": impact, "blocking": blocking},
+        }, principal, source="mcp", actor_label=_resolve_actor(by))
 
     @mcp.tool()
     def loomind_connections() -> Dict[str, Any]:
@@ -520,12 +583,22 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     ) -> Dict[str, Any]:
         """Add or update a confirmed schedule entry (date YYYY-MM-DD + title)."""
         _require_write()
-        try:
-            return db.append_schedule(date=date, title=title, time=time, note=note,
-                                      by=_resolve_actor(by))
-        except Exception as exc:
-            return {"ok": False, "reason": "schedule_failed",
-                    "message_code": "operation.schedule_failed", "error": str(exc)}
+        principal = _current_principal(config)
+        service = OperationService(db)
+        current = service.execute("schedules", {"operation": "read"}, principal)
+        items = current.get("data", {}).get("items", [])
+        matches = [item for item in items if item.get("date") == date and item.get("title") == title
+                   and item.get("status", "scheduled") == "scheduled"]
+        if len(matches) > 1:
+            return {"ok": False, "reason": "ambiguous_schedule", "status": 409,
+                    "matches": [item.get("id") for item in matches]}
+        request = {"request_id": str(uuid.uuid4()), "expected_revision": current.get("revision", 0),
+                   "data": {"date": date, "title": title, "time": time, "note": note}}
+        if matches:
+            request.update({"operation": "update", "id": matches[0]["id"]})
+        else:
+            request["operation"] = "create"
+        return service.execute("schedules", request, principal, source="mcp", actor_label=_resolve_actor(by))
 
     @mcp.tool()
     def loomind_project_detail(
@@ -538,14 +611,24 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     ) -> Dict[str, Any]:
         """Merge project detail blocks (modules / issues / resources) and optionally update next step."""
         _require_write()
-        try:
-            return db.upsert_project_detail(
-                slug=slug, blocks=blocks, issues=issues, resources=resources,
-                next_step=next_step, by=_resolve_actor(by),
-            )
-        except Exception as exc:
-            return {"ok": False, "reason": "detail_failed",
-                    "message_code": "operation.detail_failed", "error": str(exc)}
+        principal = _current_principal(config)
+        service = OperationService(db)
+        current = service.execute("projects", {"operation": "read", "slug": slug}, principal)
+        if not current.get("ok"):
+            return current
+        data = {}
+        if blocks is not None:
+            data["blocks"] = blocks
+        if issues is not None:
+            data["issues"] = issues
+        if resources is not None:
+            data["resources"] = resources
+        if next_step is not None:
+            data["next"] = next_step
+        return service.execute("projects", {
+            "operation": "detail_update", "slug": slug,
+            "expected_revision": current["revision"], "request_id": str(uuid.uuid4()), "data": data,
+        }, principal, source="mcp", actor_label=_resolve_actor(by))
 
     @mcp.resource("loomind://now")
     def resource_now() -> str:
@@ -559,8 +642,19 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
 
     @mcp.resource("loomind://llms.txt")
     def resource_llms() -> str:
-        """Full plain-text export of workspace knowledge and live state."""
-        return db.render_llms_txt()
+        """Permission-filtered full plain-text context with explicit omissions."""
+        from loomind_bench.core.context_snapshot import build_context, render_context_text
+        principal = _current_principal(config)
+        context = build_context(db, _page_store(), principal, mode="full", locale=lc.locale)
+        return render_context_text(context, config.site_title, full=True)
+
+    @mcp.resource("loomind://context")
+    def resource_context() -> str:
+        """Permission-filtered JSON snapshot with source revisions and pagination."""
+        from loomind_bench.core.context_snapshot import build_context
+        principal = _current_principal(config)
+        context = build_context(db, _page_store(), principal, mode="full", locale=lc.locale)
+        return json.dumps(context, ensure_ascii=False, indent=2)
 
     return mcp
 
@@ -588,6 +682,10 @@ def build_mcp_http_app(mcp_server: Any, config: SiteConfig) -> Tuple[Any, Any]:
 def run_stdio(db: LoomindDB, config: SiteConfig) -> None:
     """Run the Loomind MCP server over stdio."""
     auth_role_var.set("write")
-    auth_actor_var.set(os.environ.get("LOOMIND_ACTOR", "mcp-stdio"))
+    actor = os.environ.get("LOOMIND_ACTOR", "mcp-stdio")
+    auth_actor_var.set(actor)
+    auth_principal_var.set(principal_for_role(
+        "write", "open" if not config.auth.enabled else "bearer", actor
+    ))
     mcp = create_mcp_server(db, config)
     mcp.run(transport="stdio")

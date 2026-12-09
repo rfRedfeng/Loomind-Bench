@@ -1,0 +1,70 @@
+{
+  "formatVersion": 1,
+  "id": "studio",
+  "name": "Studio",
+  "description": "清晰的中性色、靛蓝强调色与轻量表面。",
+  "version": "1.0.0",
+  "author": "Loomind",
+  "schemes": {
+    "light": {
+      "colors": {
+        "bg": "#f5f6fa",
+        "panel": "#ffffff",
+        "panel2": "#eef0f6",
+        "line": "#dce0ea",
+        "ink": "#182033",
+        "dim": "#505b70",
+        "faint": "#58647a",
+        "accent": "#4f46e5",
+        "accent2": "#4338ca",
+        "onAccent": "#ffffff",
+        "ok": "#207443",
+        "warn": "#8d5c0b",
+        "bad": "#b9364a"
+      },
+      "typography": {
+        "font": "system",
+        "scale": 1
+      },
+      "shape": {
+        "radius": 14
+      },
+      "effects": {
+        "shadow": "subtle"
+      },
+      "background": {
+        "type": "solid"
+      }
+    },
+    "dark": {
+      "colors": {
+        "bg": "#10131a",
+        "panel": "#181d27",
+        "panel2": "#232b3a",
+        "line": "#364156",
+        "ink": "#eef2fa",
+        "dim": "#b3bfd2",
+        "faint": "#a8b5cb",
+        "accent": "#a5b4fc",
+        "accent2": "#c7d2fe",
+        "onAccent": "#151a29",
+        "ok": "#88d7ab",
+        "warn": "#edc77a",
+        "bad": "#f4a1ac"
+      },
+      "typography": {
+        "font": "system",
+        "scale": 1
+      },
+      "shape": {
+        "radius": 14
+      },
+      "effects": {
+        "shadow": "subtle"
+      },
+      "background": {
+        "type": "solid"
+      }
+    }
+  }
+}

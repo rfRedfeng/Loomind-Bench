@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Tuple
 
-from .layout import COLUMNS, DEFAULT_SIZE, check_layout
+from .layout import COLUMNS, DEFAULT_SIZE, check_layout, mobile_min_width
 
 DEFAULT_REGION_ID = "default"
 MODES = ("grid", "columns")
@@ -128,6 +128,7 @@ def check_regions(
     errors: List[Dict[str, Any]] = []
     sizes = {c.get("id"): (c.get("minSize"), c.get("maxSize")) for c in components}
     declared = {c.get("id") for c in components if c.get("id")}
+    by_id = {c.get("id"): c for c in components}
     seen_ids: Dict[str, str] = {}
     seen_regions: set = set()
 
@@ -200,15 +201,27 @@ def check_regions(
             })
             continue
 
+        if breakpoint == "mobile" and (
+            len(cols) > 2 or any(type(c.get("width")) is not int or c.get("width", 0) < 6 for c in cols if isinstance(c, dict))
+        ):
+            errors.append({
+                "rule": "mobile-columns",
+                "message": "%s 窄屏分列区域仅支持单列（12）或等宽双列（6, 6）" % where,
+                "fix": "use [{\"width\": 12, ...}] or [{\"width\": 6, ...}, {\"width\": 6, ...}]",
+            })
+
         total = 0
+        valid_widths = True
         for ci, col in enumerate(cols):
             cwhere = "%s.columns[%d]" % (where, ci)
             if not isinstance(col, dict):
                 errors.append({"rule": "bad-column", "message": "%s must be an object" % cwhere})
+                valid_widths = False
                 continue
 
             width = col.get("width")
             if type(width) is not int or width <= 0:
+                valid_widths = False
                 errors.append({
                     "rule": "column-width-positive",
                     "message": "%s.width must be a positive integer, got %r" % (cwhere, width),
@@ -231,6 +244,12 @@ def check_regions(
                     errors.append({"rule": "bad-box", "message": "%s must be an object" % iwhere})
                     continue
 
+                if "hidden" in item and type(item["hidden"]) is not bool:
+                    errors.append({"rule": "bad-hidden", "message": "%s.hidden must be a boolean" % iwhere})
+
+                if "align" in item and item["align"] is not None and item["align"] not in ("start", "center", "end"):
+                    errors.append({"rule": "bad-align", "message": "%s.align must be start, center or end" % iwhere})
+
                 cid = item.get("id")
                 if not cid:
                     errors.append({
@@ -247,9 +266,39 @@ def check_regions(
                     })
                 _note_seen(seen_ids, str(cid), rid, iwhere, errors)
 
+                comp = by_id.get(cid, {})
+                minimum, maximum = sizes.get(cid, (None, None))
+
+                item_w = item.get("w")
+                effective_w = width
+                if "w" in item and item_w is not None:
+                    if type(item_w) is not int or item_w < 1 or (type(width) is int and item_w > width):
+                        errors.append({
+                            "rule": "invalid-width",
+                            "message": "%s.w 必须是 1–%s 之间的整数" % (iwhere, width if type(width) is int else COLUMNS),
+                        })
+                    else:
+                        effective_w = item_w
+
+                if type(effective_w) is int:
+                    if breakpoint == 'desktop':
+                        if minimum and effective_w < minimum[0] or maximum and effective_w > maximum[0]:
+                            errors.append({'rule': 'column-component-width', 'message': '%s 宽度 %s 不符合组件宽度约束' % (iwhere, effective_w)})
+                    else:
+                        min_mob = mobile_min_width(minimum[0]) if minimum else 6
+                        if effective_w < min_mob:
+                            errors.append({'rule': 'column-component-width', 'message': '%s 窄屏宽度 %s 低于最小要求 %s' % (iwhere, effective_w, min_mob)})
+
+                limit = item.get('maxH')
+                if limit is not None:
+                    if type(limit) is not int or limit < 1:
+                        errors.append({'rule': 'invalid-auto-limit', 'message': '%s.maxH 必须是正整数或 null' % iwhere})
+                    else:
+                        _check_auto_limit(iwhere, limit, comp, minimum, errors)
                 h = item.get("h")
                 if h == "auto":
-                    pass
+                    if 'auto' not in comp.get('heightModes', ['fixed', 'auto']):
+                        errors.append({'rule': 'unsupported-height-mode', 'message': '%s 不支持自然高度' % cid})
                 elif type(h) is not int or h <= 0:
                     errors.append({
                         "rule": "invalid-height",
@@ -260,11 +309,11 @@ def check_regions(
                 else:
                     _check_height(iwhere, h, sizes.get(cid), errors)
 
-        if total > COLUMNS:
+        if valid_widths and total != COLUMNS:
             errors.append({
                 "rule": "column-width-sum",
-                "message": "%s column widths total %d, more than %d" % (where, total, COLUMNS),
-                "fix": "reduce widths so they add up to %d or less" % COLUMNS,
+                "message": "%s column widths total %d, expected %d" % (where, total, COLUMNS),
+                "fix": "adjust widths so they add up to %d" % COLUMNS,
             })
 
     return errors
@@ -300,13 +349,86 @@ def _check_height(where: str, h: int, size: Optional[Tuple[Any, Any]],
                        % (where, h, min_size[1]),
             "fix": "raise h to at least %d" % min_size[1],
         })
-    if isinstance(max_size, list) and len(max_size) == 2 and h > max_size[1]:
+    if isinstance(max_size, list) and len(max_size) == 2 and max_size[1] is not None and h > max_size[1]:
         errors.append({
             "rule": "above-max-size",
             "message": "%s.h = %d is above the component maximum height %d"
                        % (where, h, max_size[1]),
             "fix": "lower h to at most %d" % max_size[1],
         })
+
+
+def _check_auto_limit(
+    where: str,
+    limit: int,
+    comp: Dict[str, Any],
+    min_size: Any,
+    errors: List[Dict[str, Any]],
+) -> None:
+    """Validate optional auto-height cap separately from fixed maxSize[1]."""
+    min_h = int(min_size[1]) if isinstance(min_size, (list, tuple)) and len(min_size) == 2 else 1
+    if limit < min_h:
+        errors.append({
+            "rule": "below-min-size",
+            "message": "%s.maxH = %d is below the component minimum height %d" % (where, limit, min_h),
+            "fix": "raise maxH to at least %d" % min_h,
+        })
+    auto_max = comp.get("autoMaxHeight")
+    if isinstance(auto_max, int) and limit > auto_max:
+        errors.append({
+            "rule": "above-max-size",
+            "message": "%s.maxH = %d exceeds autoMaxHeight %d" % (where, limit, auto_max),
+            "fix": "lower maxH to at most %d" % auto_max,
+        })
+
+
+def derive_mobile_regions(desktop_regions: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Deterministically generate a readable single-column mobile layout from desktop."""
+    out: List[Dict[str, Any]] = []
+    for region in desktop_regions or []:
+        if not isinstance(region, dict):
+            continue
+        rid = str(region.get("id") or DEFAULT_REGION_ID)
+        mode = region.get("mode")
+        if mode == "grid":
+            items = sorted(
+                (dict(b) for b in (region.get("items") or []) if isinstance(b, dict)),
+                key=lambda b: (int(b.get("y", 0)), int(b.get("x", 0))),
+            )
+            y = 0
+            mobile_items: List[Dict[str, Any]] = []
+            for box in items:
+                h = int(box.get("h") or DEFAULT_SIZE[1])
+                entry: Dict[str, Any] = {"id": box["id"], "x": 0, "y": y, "w": COLUMNS, "h": h}
+                if box.get("hidden"):
+                    entry["hidden"] = True
+                else:
+                    y += h
+                mobile_items.append(entry)
+            out.append({"id": rid, "mode": "grid", "items": mobile_items})
+        elif mode == "columns":
+            collected: List[Dict[str, Any]] = []
+            for col in region.get("columns") or []:
+                if not isinstance(col, dict):
+                    continue
+                for item in col.get("items") or []:
+                    if not isinstance(item, dict) or not item.get("id"):
+                        continue
+                    entry = {"id": item["id"], "h": item.get("h", "auto")}
+                    if "maxH" in item and item["maxH"] is not None:
+                        entry["maxH"] = item["maxH"]
+                    if item.get("hidden"):
+                        entry["hidden"] = True
+                    collected.append(entry)
+            new_region: Dict[str, Any] = {
+                "id": rid,
+                "mode": "columns",
+                "columns": [{"width": COLUMNS, "items": collected}],
+            }
+            if region.get("placement") == "header":
+                new_region["placement"] = "header"
+            out.append(new_region)
+    return out
 
 
 # ── 编辑辅助 ─────────────────────────────────────────────────────────────────

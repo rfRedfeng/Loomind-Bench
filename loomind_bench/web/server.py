@@ -4,12 +4,14 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
@@ -18,12 +20,16 @@ from starlette.routing import Route
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from loomind_bench import __version__
-from loomind_bench.web.auth import MCPAuthASGIApp, check_csrf, extract_role_from_request, resolve_token_role
+from loomind_bench.web.auth import (MCPAuthASGIApp, check_csrf, collector_principal_from_request,
+                                    extract_role_from_request, principal_from_request)
+from loomind_bench.web.data_api import create_data_router
+from loomind_bench.web.context_api import create_context_router
+from loomind_bench.web.user_session import RENEWAL_WINDOW, issue_user_session, session_expiry, user_token_matches
 from loomind_bench.config import SiteConfig, load_config
 from loomind_bench.core.connections import ConnectionConflict
 from loomind_bench.core import page_files
 from loomind_bench.core.page_store import PageStore, PageError
-from loomind_bench.core.page_runtime import definitions, business_data, public_definition, BUILTIN_DIR, SYSTEM_PAGES
+from loomind_bench.core.page_runtime import definitions, business_data, has_business_view, public_definition, SYSTEM_PAGES
 from loomind_bench.core.layout import LayoutError
 from loomind_bench.core.db import LoomindDB
 from loomind_bench.core.events import EventBus
@@ -37,6 +43,7 @@ from loomind_bench.web.viewmodels import (
     build_calendar_viewmodel,
     build_usage_viewmodel,
 )
+from loomind_bench.web.private_assets import register_private_asset_routes
 
 BASE_DIR = Path(__file__).resolve().parent
 
@@ -53,6 +60,20 @@ def create_app(
     db: Optional[LoomindDB] = None,
 ) -> FastAPI:
     cfg = config or load_config()
+    if cfg.auth.enabled and cfg.auth.user_token and cfg.auth.user_token in (cfg.auth.read_token, cfg.auth.write_token):
+        raise ValueError("auth.user_token must be different from the AI read and write tokens")
+    if cfg.auth.enabled:
+        from loomind_bench.core.connections import validate_plugin_id
+        collector_values = []
+        for plugin_id, token in cfg.auth.collector_tokens.items():
+            validate_plugin_id(plugin_id)
+            if not token:
+                raise ValueError("collector token for %s must not be empty" % plugin_id)
+            if token in {cfg.auth.user_token, cfg.auth.read_token, cfg.auth.write_token}:
+                raise ValueError("collector tokens must be separate from workspace and AI tokens")
+            collector_values.append(token)
+        if len(collector_values) != len(set(collector_values)):
+            raise ValueError("collector tokens must be unique per plugin")
     page_dir = Path(cfg.config_file).parent / "pages" if cfg.config_file else Path("instance/pages")
     event_bus = EventBus()
     store = db or LoomindDB(cfg.resolved_db_path(), cfg, event_bus=event_bus)
@@ -87,6 +108,8 @@ def create_app(
     app.state.db = store
     app.state.event_bus = event_bus
     app.state.mcp_info = mcp_info
+    app.include_router(create_data_router(store, cfg, pages))
+    app.include_router(create_context_router(store, pages, cfg))
 
     # CORS for local dev tools & MCP Inspector (credentials disabled to keep cookie auth strictly same-origin)
     cors_origins = [
@@ -130,12 +153,12 @@ def create_app(
     @app.middleware("http")
     async def locale_middleware(request: Request, call_next):
         path = request.url.path
-        api = (path.startswith("/api/") or path in ("/now.json", "/llms.txt")
+        api = (path.startswith("/api/") or path in ("/now.json", "/llms.txt", "/llms-full.txt")
                or request.headers.get("x-requested-with") == "fetch")
         locale = cfg.agent_locale if path == "/mcp" else request_locale(request, cfg, api=api)
         request.state.locale_context = LocaleContext(locale, cfg.display_time_zone, str(cfg.resolved_extra_locales_dir() or ""))
         response = await call_next(request)
-        if not path.startswith(("/static/", "/custom-static/")):
+        if not path.startswith(("/static/", "/assets/")):
             response.headers.setdefault("Content-Language", locale)
             response.headers["Cache-Control"] = "private, no-store"
         return response
@@ -196,24 +219,15 @@ def create_app(
 
     @app.post("/api/v1/login")
     async def api_login(request: Request, body: LoginRequest):
-        """Exchange a token for a session cookie. The SPA calls this."""
-        role = resolve_token_role(body.token, cfg)
-        if role is None:
-            raise HTTPException(
-                status_code=401,
-                detail=request.state.locale_context.t(
-                    "Invalid token. Check your read or write token."
-                ),
-            )
-        resp = JSONResponse({"ok": True, "role": role})
-        resp.set_cookie(
-            cfg.auth.cookie_name,
-            (body.token or "").strip(),
-            httponly=True,
-            samesite="lax",
-            secure=request.url.scheme == "https",
-            max_age=31536000,
-        )
+        """Exchange the user token for a signed browser session."""
+        resp = JSONResponse({"ok": True, "role": "write"}, headers={"Cache-Control": "no-store"})
+        if not cfg.auth.enabled:
+            return resp
+        if not cfg.auth.user_token:
+            raise HTTPException(status_code=503, detail="请先配置浏览器用户令牌 auth.user_token")
+        if not user_token_matches(body.token, cfg.auth):
+            raise HTTPException(status_code=401, detail="用户令牌无效")
+        issue_user_session(request, resp, cfg.auth)
         return resp
 
     @app.get("/api/v1/session")
@@ -227,7 +241,8 @@ def create_app(
                 "site_subtitle": cfg.site_subtitle}
 
     @app.post("/api/v1/logout")
-    async def api_logout():
+    async def api_logout(request: Request):
+        check_csrf(request, "cookie")
         resp = JSONResponse({"ok": True})
         resp.delete_cookie(cfg.auth.cookie_name)
         return resp
@@ -250,11 +265,6 @@ def create_app(
     async def get_now_json(request: Request) -> Dict[str, Any]:
         _api_guard(request, "read")
         return present_result(store.get_status(), request.state.locale_context)
-
-    @app.get("/llms.txt", response_class=PlainTextResponse)
-    async def get_llms_txt(request: Request) -> PlainTextResponse:
-        _api_guard(request, "read")
-        return PlainTextResponse(store.render_llms_txt(locale=request.state.locale_context.locale), media_type="text/plain; charset=utf-8")
 
     @app.get("/api/v1/status")
     async def api_status(request: Request) -> Dict[str, Any]:
@@ -294,84 +304,104 @@ def create_app(
     @app.post("/api/v1/claim")
     async def api_claim(request: Request, body: ClaimRequest):
         _api_guard(request, "write")
-        res = store.claim(slug=body.slug, note=body.note, by=body.by, ttl_min=body.ttl_min)
-        if not res.get("ok"):
-            code = 404 if res.get("reason") == "not_found" else 409
-            return JSONResponse(status_code=code, content=operation_response(res, request.state.locale_context))
-        return operation_response(res, request.state.locale_context)
+        principal = principal_from_request(request, cfg)
+        from loomind_bench.core.legacy_operations import execute_compat
+        res = execute_compat(store, principal, "claims", "claim", slug=body.slug,
+                             data={"note": body.note, "ttl_min": body.ttl_min or cfg.claim_ttl_minutes},
+                             source="http", actor_label=body.by)
+        status = int(res.pop("status", 200))
+        return JSONResponse(status_code=status, content=res)
 
     @app.post("/api/v1/release")
     async def api_release(request: Request, body: ReleaseRequest):
         _api_guard(request, "write")
-        res = store.release(slug=body.slug, by=body.by, force=body.force)
-        if not res.get("ok"):
-            return JSONResponse(status_code=409, content=operation_response(res, request.state.locale_context))
-        return operation_response(res, request.state.locale_context)
+        principal = principal_from_request(request, cfg)
+        if body.force and "admin" not in principal.permissions:
+            raise HTTPException(status_code=403, detail="Administrator permission required")
+        from loomind_bench.core.legacy_operations import execute_compat
+        res = execute_compat(store, principal, "claims",
+                             "override_release" if body.force else "release",
+                             slug=body.slug, source="http", actor_label=body.by)
+        status = int(res.pop("status", 200))
+        return JSONResponse(status_code=status, content=res)
 
     @app.post("/api/v1/progress")
     async def api_progress(request: Request, body: ProgressRequest):
         _api_guard(request, "write")
-        try:
-            res = store.record_progress(
-                slug=body.slug,
-                text=body.text,
-                next_step=body.next,
-                by=body.by,
-                release=body.release,
-            )
-        except StyleValidationError as exc:
-            return JSONResponse(
-                status_code=422,
-                content=validation_response(exc.error_details, request.state.locale_context),
-            )
-        if not res.get("ok"):
-            return JSONResponse(status_code=404, content=operation_response(res, request.state.locale_context))
-        return operation_response(res, request.state.locale_context)
+        principal = principal_from_request(request, cfg)
+        if principal.kind == "agent":
+            if body.release:
+                return JSONResponse(status_code=422, content={
+                    "ok": False, "reason": "invalid_operation",
+                    "message": "Release the claim through /api/v1/release as a separate operation.",
+                })
+            from loomind_bench.core.operations import OperationService
+
+            result = OperationService(store).execute("projects", {
+                "operation": "progress", "slug": body.slug, "text": body.text,
+                "next_step": body.next, "expected_revision": body.expected_revision,
+                "request_id": body.request_id,
+            }, principal, source="http", actor_label=body.by)
+            status = int(result.pop("status", 200))
+            return JSONResponse(status_code=status, content=result)
+        from loomind_bench.core.legacy_operations import execute_progress_compat
+        res = execute_progress_compat(store, principal, body.slug, body.text,
+                                      next_step=body.next, release=body.release,
+                                      source="http", actor_label=body.by)
+        status = int(res.pop("status", 200))
+        return JSONResponse(status_code=status, content=res)
 
     @app.post("/api/v1/ideas")
     async def api_ideas(request: Request, body: IdeaRequest):
         _api_guard(request, "write")
-        try:
-            return store.upsert_idea(
-                title=body.title,
-                type=body.type,
-                stage=body.stage,
-                stage_code=body.stage_code,
-                body=body.body,
-                project=body.project,
-                summary=body.summary,
-                by=body.by,
-            )
-        except StyleValidationError as exc:
-            return JSONResponse(
-                status_code=422,
-                content=validation_response(exc.error_details, request.state.locale_context),
-            )
+        from loomind_bench.core.db import _slugify
+        from loomind_bench.core.legacy_operations import execute_compat
+        from loomind_bench.core.operations import OperationService
+        principal = principal_from_request(request, cfg)
+        slug = _slugify(body.title, "idea")
+        with store._connect() as conn:
+            existing = conn.execute("SELECT 1 FROM ideas WHERE slug=?", (slug,)).fetchone()
+        data = {"title": body.title}
+        for key, value in (("type", body.type), ("stage", body.stage),
+                           ("stage_code", body.stage_code), ("body", body.body),
+                           ("project_slug", body.project), ("summary", body.summary)):
+            if value not in (None, ""):
+                data[key] = value
+        if existing:
+            res = execute_compat(store, principal, "ideas", "update", id=slug, data=data,
+                                 source="http", actor_label=body.by)
+        else:
+            res = OperationService(store).execute("ideas", {
+                "operation": "create", "request_id": str(uuid.uuid4()), "data": data,
+            }, principal, source="http", actor_label=body.by)
+        status = int(res.pop("status", 200))
+        return JSONResponse(status_code=status, content=res)
 
     @app.post("/api/v1/decisions")
     async def api_decisions(request: Request, body: DecisionRequest):
         _api_guard(request, "write")
-        try:
-            return store.create_decision(
-                question=body.question,
-                options=body.options,
-                project=body.project,
-                evidence=body.evidence,
-                impact=body.impact,
-                blocking=body.blocking,
-                by=body.by,
-            )
-        except StyleValidationError as exc:
-            return JSONResponse(
-                status_code=422,
-                content=validation_response(exc.error_details, request.state.locale_context),
-            )
+        from loomind_bench.core.operations import OperationService
+        principal = principal_from_request(request, cfg)
+        res = OperationService(store).execute("decisions", {
+            "operation": "create", "request_id": str(uuid.uuid4()),
+            "data": {"question": body.question, "options": body.options,
+                     "project_slug": body.project, "evidence": body.evidence,
+                     "impact": body.impact, "blocking": body.blocking},
+        }, principal, source="http", actor_label=body.by)
+        status = int(res.pop("status", 200))
+        return JSONResponse(status_code=status, content=res)
 
     @app.post("/api/v1/ingest/{plugin_id}")
     async def api_ingest(request: Request, plugin_id: str, body: IngestRequest):
-        _api_guard(request, "write")
+        principal = collector_principal_from_request(request, cfg, plugin_id)
+        if principal.kind == "collector":
+            if not principal.allows("collector.report", "collector_snapshots:" + plugin_id):
+                raise HTTPException(status_code=403, detail="Collector is not authorized for this plugin")
+        else:
+            _api_guard(request, "write")
         try:
-            return store.ingest_plugin(plugin_id=plugin_id, **body.model_dump(mode="json"))
+            return store.ingest_plugin(plugin_id=plugin_id, principal_id=principal.principal_id,
+                                       **body.model_dump(mode="json"))
         except ConnectionConflict as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         except ValueError as exc:
@@ -410,15 +440,36 @@ def create_app(
 
     @app.get("/api/v1/projects/{slug}")
     async def api_project_detail(request: Request, slug: str):
-        _api_guard(request, "read")
+        role = _api_guard(request, "read")
         proj = store.get_project(slug)
         if not proj:
             raise HTTPException(status_code=404, detail="project not found")
+        all_projs = store.list_projects(include_children=True)
+        parent_slug = proj.get("parent") or ""
+        parent_proj = (
+            next((p for p in all_projs if p.get("slug") == parent_slug), None)
+            if parent_slug
+            else None
+        )
+        children = [p for p in all_projs if p.get("parent") == slug]
+        status_data = store.get_status()
+        active_claim = next(
+            (c for c in (status_data.get("claimed") or []) if c.get("slug") == slug),
+            None,
+        )
         return {
             "project": proj,
+            "parent": (
+                {"slug": parent_proj["slug"], "name": parent_proj["name"]}
+                if parent_proj
+                else None
+            ),
+            "children": children,
+            "active_claim": active_claim,
+            "can_write": role == "write",
             "timeline": store.get_timeline(slug=slug, days=30)['items'],
             "actions": store.list_actions(slug),
-            "decisions": store.list_decisions(slug),
+            "decisions": store.list_decisions(project_slug=slug),
         }
 
     @app.get("/api/v1/ideas")
@@ -456,20 +507,36 @@ def create_app(
     @app.get('/api/v1/theme')
     async def api_theme(request: Request):
         _api_guard(request, 'read')
-        from loomind_bench.page_system.theme import read_theme
+        from loomind_bench.page_system.theme_store import read_appearance
         try:
-            return read_theme(page_dir.parent/'theme.json')
+            return read_appearance(page_dir.parent/'theme.json')
         except (ValueError, OSError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    @app.put('/api/v1/theme')
+    async def api_save_theme(request: Request):
+        _api_guard(request, 'write')
+        from loomind_bench.page_system.theme_store import save_appearance
+        import jsonschema
+        try:
+            return save_appearance(page_dir.parent/'theme.json', await request.json())
+        except FileExistsError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        except (ValueError, OSError, jsonschema.ValidationError) as exc:
+            raise HTTPException(status_code=422, detail=getattr(exc, 'message', str(exc))) from exc
+
     @app.get('/api/v1/pages')
-    async def api_custom_pages(request: Request):
+    async def api_custom_pages(request: Request, response: Response):
         _api_guard(request, 'read')
+        expires = session_expiry(request, cfg.auth) if cfg.auth.enabled else None
+        if expires is not None and expires - time.time() < RENEWAL_WINDOW:
+            issue_user_session(request, response, cfg.auth)
+            response.headers["Cache-Control"] = "no-store"
         locale = request.state.locale_context.locale
         out = []
         for rec in definitions(page_dir):
             if not rec['hidden'] and cfg.modules.get(rec['id'], True):
-                out.append(dict(id=rec['id'], label=page_files.label_for(rec, locale), route=rec['route'], kind='dashboard' if rec['components'] else 'legacy'))
+                out.append(dict(id=rec['id'], label=page_files.label_for(rec, locale), route=rec['route'], kind='dashboard' if rec['components'] or rec.get('schema') else 'legacy'))
         seen = {p['id'] for p in out}
         routes = {p['route'] for p in out}
         for cp in cfg.custom_pages:
@@ -484,36 +551,39 @@ def create_app(
         if not cfg.modules.get(page_id, True):
             raise HTTPException(status_code=404, detail='page disabled')
         locale = request.state.locale_context.locale
-        rec = next((r for r in definitions(page_dir) if r['id'] == page_id), None)
-        if rec:
-            definition = public_definition(rec, locale)
-            if rec['components']:
-                # Where the definition file lives says nothing about where the
-                # data comes from. Built-in pages compute their data from the
-                # business tables; only pages without a handler read site_kv.
-                # Letting the file location decide meant editing a page once
-                # (which writes an instance copy) silently emptied its data.
-                try:
-                    computed = business_data(page_id, store, cfg, request.state.locale_context)
-                    payload = dict(data=computed, revision=0)
-                    writable = False
-                except KeyError:
-                    payload = pages.read_data(page_id)
-                    writable = True
-                layout = pages.read_layout(page_id)
-                return dict(
-                    definition=definition,
-                    **{k: definition[k] for k in ('id', 'label', 'route')},
-                    data=payload['data'],
-                    revision=payload['revision'],
-                    bindings=definition.get('bindings') or {},
-                    layout=layout['layout'],
-                    layout_revision=layout['revision'],
-                    layout_source=layout.get('source'),
-                    layout_based_on=layout.get('basedOn'),
-                    capabilities=dict(writeData=writable, saveLayout=True),
-                )
-            return dict(definition, data=rec['data'], source='file')
+        from loomind_bench.core import page_editor, page_txn
+        if not page_files.ID_RE.fullmatch(page_id):
+            raise HTTPException(status_code=404, detail='无效页面 ID')
+        with page_txn.page_lock(page_dir, page_id):
+            rec = next((r for r in definitions(page_dir) if r['id'] == page_id), None)
+            if rec:
+                definition = public_definition(rec, locale)
+                if has_business_view(page_id) or rec['components'] or rec.get('schema'):
+                    # View identity is registered by page id. Definition overrides
+                    # may change presentation but cannot change the source or make
+                    # a read-only projection writable.
+                    if has_business_view(page_id):
+                        computed = business_data(page_id, store, cfg, request.state.locale_context)
+                        payload = dict(data=computed, revision=0)
+                        writable = False
+                    else:
+                        payload = pages.read_data(page_id)
+                        writable = True
+                    layout = pages.read_layout(page_id)
+                    return dict(
+                        definition=definition,
+                        **{k: definition[k] for k in ('id', 'label', 'route')},
+                        data=payload['data'],
+                        revision=payload['revision'],
+                        bindings=definition.get('bindings') or {},
+                        layout=layout['layout'],
+                        layout_revision=layout['revision'],
+                        config_revision=page_editor.revision(page_dir, page_id),
+                        layout_source=layout.get('source'),
+                        layout_based_on=layout.get('basedOn'),
+                        capabilities=dict(writeData=writable, saveLayout=True),
+                    )
+                return dict(definition, data=rec['data'], source='file')
         cp = next((p for p in cfg.custom_pages if p.id == page_id), None)
         if cp:
             return dict(id=cp.id, label=cp.label_for(locale), route=cp.route, data=store.get_kv(cp.kv_key, {}) if cp.kv_key else {})
@@ -531,6 +601,7 @@ def create_app(
         if not isinstance(body, dict) or 'data' not in body:
             raise HTTPException(status_code=422, detail='data and revision required')
         result = pages.write_data(page_id, body['data'], body.get('revision'))
+        event_bus.publish('page_data', {'page_id': page_id})
         return result
 
 
@@ -543,79 +614,25 @@ def create_app(
         失败整体回滚。
         """
         _api_guard(request, 'write')
-        from loomind_bench.core import page_components, page_txn, regions as region_layout
-        from loomind_bench.core.component_registry import ComponentRegistry
-
+        from loomind_bench.core import page_editor, page_txn
         body = await request.json()
         if not isinstance(body, dict):
             raise HTTPException(status_code=422, detail='需要一个对象')
 
-        components = body.get('components')
-        layout = body.get('layout')
-        bindings = body.get('bindings') or {}
-
-        if not isinstance(components, list) or not components:
-            raise HTTPException(status_code=422, detail='components 必须是非空数组')
-        if not isinstance(layout, dict) or not isinstance(bindings, dict):
-            raise HTTPException(status_code=422, detail='layout 和 bindings 必须是对象')
-
-        registry = ComponentRegistry(components_dir=page_dir.parent / 'components')
-        declare = registry.declared_inputs()
-
-        def validate(new_state):
-            page_doc = new_state.get('page.json') or {}
-            comps = page_doc.get('components') or []
-            if len({c.get('id') for c in comps}) != len(comps):
-                raise page_txn.TxnError('invalid_config', '组件 id 重复')
-            comp_ids = {c.get('id') for c in comps}
-            types = {c.get('id'): c.get('type') for c in comps}
-
-            for comp in comps:
-                if registry.get(comp.get('type')) is None:
-                    raise page_txn.TxnError(
-                        'unknown_component', '组件类型没有注册：%s' % comp.get('type')
-                    )
-
-            for cid, inputs in (new_state.get('binding.json') or {}).items():
-                if cid not in comp_ids:
-                    raise page_txn.TxnError('invalid_config', '%r 有绑定但没有对应组件' % cid)
-                declared = set((declare.get(types.get(cid)) or {}).keys())
-                for name in inputs:
-                    if declared and name not in declared:
-                        raise page_txn.TxnError(
-                            'invalid_binding',
-                            '%s 没有输入 %r，它声明的是 %s'
-                            % (types.get(cid), name, sorted(declared)),
-                        )
-
-            lay = new_state.get('layout.json') or {}
-            for bp in ('desktop', 'mobile'):
-                regions = region_layout.normalize({bp: lay.get(bp)})[bp]
-                problems = region_layout.check_regions(comps, regions, bp)
-                if problems:
-                    raise page_txn.TxnError('invalid_layout', '%s 布局不合法' % bp, problems)
-
-        def mutate(current):
-            # 前端只负责组件清单、绑定和布局；route / purpose / schema 属于
-            # 页面定义本身，由后端读现值，不让编辑流程碰到。
-            page_doc = current.get('page.json')
-            if page_doc is None:
-                target = page_components._builtin_path(page_id)
-                if target is None:
-                    raise page_txn.TxnError('not_found', '页面 %r 不存在' % page_id)
-                page_doc = json.loads(target.read_text(encoding='utf-8'))
-            return {
-                'page.json': dict(page_doc, components=components),
-                'binding.json': (bindings or None),
-                'layout.json': layout,
-            }
+        def read_edit_data():
+            definition = next(r for r in definitions(page_dir) if r['id'] == page_id)
+            if has_business_view(page_id):
+                data = business_data(page_id, store, cfg, request.state.locale_context)
+            else:
+                data = pages.read_data(page_id)['data']
+            return data, definition.get('schema', {})
 
         try:
-            result = page_txn.mutate(page_dir, page_id, mutate, validate)
-        except page_txn.TxnError as exc:
-            raise HTTPException(status_code=422, detail=exc.as_dict())
-
-        return dict(result, components=len(components))
+            return page_editor.save_edit(page_dir, page_id, body, read_edit_data)
+        except (page_txn.TxnError, ValueError, TypeError) as exc:
+            detail = exc.as_dict() if isinstance(exc, page_txn.TxnError) else str(exc)
+            status = {'conflict': 409, 'not_found': 404}.get(getattr(exc, 'reason', ''), 422)
+            raise HTTPException(status_code=status, detail=detail)
 
     @app.post('/api/v1/pages/{page_id}/components')
     async def api_add_component(request: Request, page_id: str, body: dict):
@@ -625,11 +642,7 @@ def create_app(
         someone points it at data. Guessing a path would show the wrong value
         under the right label, which is harder to notice than an empty card.
         """
-        role = _current_role(request)
-        if not cfg.auth.enabled or role == 'write':
-            pass
-        else:
-            raise HTTPException(status_code=403, detail='write token required')
+        _api_guard(request, 'write')
 
         from loomind_bench.core.page_components import ComponentError, add_component
         page_dir = Path(getattr(cfg, 'config_file', 'instance/site.json')).parent / 'pages'
@@ -647,11 +660,7 @@ def create_app(
     @app.delete('/api/v1/pages/{page_id}/components/{component_id}')
     async def api_remove_component(request: Request, page_id: str, component_id: str):
         """Remove a component instance and its boxes from every breakpoint."""
-        role = _current_role(request)
-        if not cfg.auth.enabled or role == 'write':
-            pass
-        else:
-            raise HTTPException(status_code=403, detail='write token required')
+        _api_guard(request, 'write')
 
         from loomind_bench.core.page_components import ComponentError, remove_component
         page_dir = Path(getattr(cfg, 'config_file', 'instance/site.json')).parent / 'pages'
@@ -693,19 +702,24 @@ def create_app(
         return pages.write_layout(page_id, body['layout'], body.get('revision'))
 
     # ── Static assets and instance extensions ───────────────────────────────
+    # HTTP MCP is an exact route so the child transport sees its configured
+    # ``/mcp`` path. Mounting it would strip the prefix before FastMCP routing.
+    app.add_route(
+        "/mcp",
+        MCPAuthASGIApp(mcp_sub_app, cfg),
+        methods=["GET", "POST", "DELETE", "OPTIONS"],
+        name="mcp-http",
+    )
+
     app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
 
-    extra_static = cfg.resolved_extra_static_dir()
-    if extra_static is not None and extra_static.exists():
-        app.mount("/custom-static", StaticFiles(directory=str(extra_static)), name="custom-static")
-
-    # Page components written by an agent: instance/pages/<id>.js
+    # Publish only registered executable artifacts and safe visual assets. The
+    # underlying page/component/static directories contain private definitions,
+    # JSON data and source files, so they must not be mounted wholesale.
     page_dir.mkdir(parents=True, exist_ok=True)
-    app.mount("/custom-pages", StaticFiles(directory=str(page_dir)), name="custom-pages")
-
     component_dir = page_dir.parent / "components"
     component_dir.mkdir(parents=True, exist_ok=True)
-    app.mount("/custom-components", StaticFiles(directory=str(component_dir)), name="custom-components")
+    register_private_asset_routes(app, cfg, page_dir, lambda request: _api_guard(request, "read"))
 
     # ── SPA ────────────────────────────────────────────────────────────────
     # The React client is the only UI. Templates are gone; anything that is not

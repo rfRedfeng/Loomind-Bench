@@ -90,6 +90,7 @@ def _next_id(components: List[Dict[str, Any]], type_name: str) -> str:
     base = "".join(
         ("-" + ch.lower()) if ch.isupper() else ch for ch in type_name
     ).lstrip("-") or "component"
+    base = base[:30]
     existing = {c.get("id") for c in components}
     n = 1
     while "%s-%d" % (base, n) in existing:
@@ -149,14 +150,16 @@ def add_component(
             inst["note"] = note
         if props:
             inst["props"] = props
-        w, h = (4, 3)
+        from .component_registry import ComponentRegistry
+        entry = ComponentRegistry(components_dir=pages_dir.parent / 'components').require(type_name)
+        w, h = entry.get('defaultSize', [4, 3])
         if size and len(size) == 2:
             w, h = int(size[0]), int(size[1])
             inst["defaultSize"] = [w, h]
         components.append(inst)
 
         bindings = dict(state.get("binding.json") or {})
-        if not bindings:
+        if state.get("binding.json") is None:
             # 内置页面的绑定在包里。一份都不带过来，页面会整体失去数据。
             builtin = _builtin_path(page_id)
             src = builtin.parent / page_bindings.BINDING_FILE if builtin else None
@@ -173,15 +176,49 @@ def add_component(
         layout = json.loads(json.dumps(layout))
         layout.setdefault("revision", "1")
 
+        from .layout import mobile_min_width
+        min_w = int((entry.get('minSize') or [1, 1])[0])
+        max_w = int((entry.get('maxSize') or [12, None])[0] or 12)
+        h_modes = entry.get('heightModes') or ['fixed', 'auto']
+        use_auto = entry.get('defaultHeightMode') == 'auto' and not size and 'auto' in h_modes
+
         for bp in ("desktop", "mobile"):
             regions = region_layout.normalize({bp: layout.get(bp)})[bp]
+            target = None
             if region:
                 target = region_layout.find_region(regions, region)
                 if target is None:
                     raise page_txn.TxnError("not_found", "页面没有区域 %r" % region)
-            regions = region_layout.add_to_first_region(
-                regions, cid, [12 if bp == "mobile" else min(12, max(1, w)), max(1, h)]
-            )
+            if use_auto:
+                target = target if region else next((r for r in regions if r.get('mode') == 'columns' and r.get('placement') != 'header'), None)
+                if target is None:
+                    target = {'id': 'flow-' + cid, 'mode': 'columns', 'columns': [{'width': 12, 'items': []}]}
+                    regions.append(target)
+                if target.get('mode') != 'columns':
+                    raise page_txn.TxnError('invalid_layout', '自然高度组件必须放入分列区域')
+                req_min = min_w if bp == 'desktop' else mobile_min_width(min_w)
+                col = next((c for c in target['columns'] if c.get('width', 0) >= req_min), None)
+                if col is None:
+                    target = {'id': 'flow-' + cid, 'mode': 'columns', 'columns': [{'width': 12, 'items': []}]}
+                    regions.append(target)
+                    col = target['columns'][0]
+                col_item: Dict[str, Any] = {'id': cid, 'h': 'auto'}
+                if bp == 'desktop' and col['width'] > max_w:
+                    col_item['w'] = max_w
+                col['items'].append(col_item)
+            elif region and target is not None and target.get('mode') == 'columns':
+                req_min = min_w if bp == 'desktop' else mobile_min_width(min_w)
+                col = next((c for c in target['columns'] if c.get('width', 0) >= req_min), None)
+                if col is None:
+                    raise page_txn.TxnError('invalid_layout', '目标列宽不符合组件尺寸要求')
+                col_item = {'id': cid, 'h': h}
+                if bp == 'desktop' and col['width'] > max_w:
+                    col_item['w'] = max_w
+                col['items'].append(col_item)
+            elif region and target is not None:
+                region_layout.add_to_first_region([target], cid, [12 if bp == 'mobile' else w, h])
+            else:
+                regions = region_layout.add_to_first_region(regions, cid, [12 if bp == 'mobile' else w, h])
             layout[bp] = regions
 
         result_holder.update({
@@ -189,9 +226,11 @@ def add_component(
             "type": type_name,
             "components": len(components),
         })
-        return {"page.json": page, "binding.json": (bindings or None), "layout.json": layout}
+        return {"page.json": page, "binding.json": bindings, "layout.json": layout}
 
     def validate(state):
+        from .page_editor import validate_config
+        validate_config((state.get('page.json') or {}).get('components') or [], state.get('binding.json') or {}, state.get('layout.json') or {}, pages_dir.parent / 'components', complete=True)
         page = state.get("page.json") or {}
         comps = page.get("components") or []
         ids = {c.get("id") for c in comps}
@@ -239,7 +278,7 @@ def remove_component(pages_dir: Path, page_id: str, component_id: str) -> Dict[s
         page["components"] = kept
 
         bindings = dict(state.get("binding.json") or {})
-        if not bindings:
+        if state.get("binding.json") is None:
             builtin = _builtin_path(page_id)
             src = builtin.parent / page_bindings.BINDING_FILE if builtin else None
             if src and src.exists():
@@ -260,11 +299,13 @@ def remove_component(pages_dir: Path, page_id: str, component_id: str) -> Dict[s
         holder["components"] = len(kept)
         return {
             "page.json": page,
-            "binding.json": (bindings or None),
+            "binding.json": bindings,
             "layout.json": layout,
         }
 
     def validate(state):
+        from .page_editor import validate_config
+        validate_config((state.get('page.json') or {}).get('components') or [], state.get('binding.json') or {}, state.get('layout.json') or {}, pages_dir.parent / 'components', complete=True)
         page = state.get("page.json") or {}
         ids = {c.get("id") for c in (page.get("components") or [])}
         for key in (state.get("binding.json") or {}):
@@ -312,13 +353,17 @@ def update_component(
                     for item in col.get("items") or []:
                         if item.get("id") != component_id:
                             continue
-                        if "h" in layout:
-                            item["h"] = layout["h"]
+                        for key in ("h", "w", "align", "maxH", "hidden"):
+                            if key in layout:
+                                if layout[key] is None and key in ("w", "align", "maxH"):
+                                    item.pop(key, None)
+                                else:
+                                    item[key] = layout[key]
             else:
                 for box in region.get("items") or []:
                     if box.get("id") != component_id:
                         continue
-                    for key in ("x", "y", "w", "h"):
+                    for key in ("x", "y", "w", "h", "hidden"):
                         if key in layout:
                             box[key] = layout[key]
         layout_doc[bp] = regions
@@ -345,12 +390,13 @@ def update_component(
             target["note"] = note
 
         bindings = dict(state.get("binding.json") or {})
-        if not bindings:
+        if state.get("binding.json") is None:
             builtin = _builtin_path(page_id)
             src = builtin.parent / page_bindings.BINDING_FILE if builtin else None
             if src and src.exists():
                 bindings = dict(page_bindings.load_binding(src))
         if binding is not None:
+            target.pop('bind', None)
             if binding:
                 bindings[component_id] = dict(binding)
             else:
@@ -368,11 +414,13 @@ def update_component(
 
         return {
             "page.json": page,
-            "binding.json": (bindings or None),
+            "binding.json": bindings,
             "layout.json": layout_doc,
         }
 
     def validate(state):
+        from .page_editor import validate_config
+        validate_config((state.get('page.json') or {}).get('components') or [], state.get('binding.json') or {}, state.get('layout.json') or {}, pages_dir.parent / 'components', complete=True)
         page = state.get("page.json") or {}
         ids = {c.get("id") for c in (page.get("components") or [])}
         comp_ids = {c.get("id"): c.get("type") for c in (page.get("components") or [])}

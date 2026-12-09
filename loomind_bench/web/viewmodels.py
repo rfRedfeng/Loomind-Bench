@@ -33,13 +33,23 @@ def fmt_ts(s: Any) -> str:
 
 def build_calendar_viewmodel(projects: List[Dict[str, Any]], schedule: Dict[str, Any], ctx: LocaleContext | None = None) -> Dict[str, Any]:
     ctx = ctx or LocaleContext()
-    marks: Dict[str, List[Tuple[str, str]]] = {}
+    marks: Dict[str, List[Dict[str, Any]]] = {}
     for p in projects:
         if p.get("deadline"):
-            marks.setdefault(p["deadline"], []).append(("deadline", ctx.t("%(name)s delivery", name=p["name"].split(" · ")[0])))
+            title = ctx.t("%(name)s delivery", name=p["name"].split(" · ")[0])
+            marks.setdefault(p["deadline"], []).append({
+                "kind": "deadline", "label": shorten(title, 12), "title": title,
+                "source": "project", "project_slug": p.get("slug", ""),
+            })
     for it in (schedule.get("items") or []):
-        if it.get("date"):
-            marks.setdefault(it["date"], []).append(("plan", it.get("title") or ""))
+        if it.get("date") and it.get("status", "scheduled") != "cancelled":
+            title = it.get("title") or ""
+            marks.setdefault(it["date"], []).append({
+                "kind": "plan", "label": shorten(title, 12), "title": title,
+                "id": it.get("id"), "time": it.get("time") or "",
+                "timezone": it.get("timezone") or "", "note": it.get("note") or "",
+                "source": it.get("source") or "legacy", "status": it.get("status", "scheduled"),
+            })
 
     today = date.today()
     months_meta: List[Tuple[int, int]] = []
@@ -58,10 +68,7 @@ def build_calendar_viewmodel(projects: List[Dict[str, Any]], schedule: Dict[str,
         for day_num in range(1, dim + 1):
             cur = date(yy, mm, day_num)
             key = cur.isoformat()
-            evs = [
-                {"kind": k, "label": shorten(t, 12)}
-                for k, t in (marks.get(key) or [])[:3]
-            ]
+            evs = [{**event, "date": key} for event in (marks.get(key) or [])[:3]]
             cells.append(
                 {
                     "out": False,
@@ -76,8 +83,9 @@ def build_calendar_viewmodel(projects: List[Dict[str, Any]], schedule: Dict[str,
     listing = [
         {
             "date": d,
-            "summary": " · ".join(t for _, t in v),
-            "tag": ctx.t("Delivery") if any(k == "deadline" for k, _ in v) else ctx.t("Scheduled"),
+            "summary": " · ".join(event["title"] for event in v),
+            "tag": ctx.t("Delivery") if any(event["kind"] == "deadline" for event in v) else ctx.t("Scheduled"),
+            "events": [{**event, "date": d} for event in v],
         }
         for d, v in sorted(marks.items())
     ]
@@ -85,6 +93,7 @@ def build_calendar_viewmodel(projects: List[Dict[str, Any]], schedule: Dict[str,
     return {
         "months": months,
         "listing": listing,
+        "details": [event | {"date": day} for day, events in sorted(marks.items()) for event in events],
     }
 
 

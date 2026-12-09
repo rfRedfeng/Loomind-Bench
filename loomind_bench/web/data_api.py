@@ -1,0 +1,76 @@
+"""HTTP adapter for registered business resources."""
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi.responses import JSONResponse
+
+from loomind_bench.config import SiteConfig
+from loomind_bench.core.db import LoomindDB
+from loomind_bench.core.identity import Principal
+from loomind_bench.core.operations import OperationService
+from loomind_bench.core.schemas import DataOperationRequest
+from loomind_bench.web.auth import check_csrf, extract_role_from_request, principal_from_request
+
+
+def create_data_router(db: LoomindDB, config: SiteConfig, page_store=None) -> APIRouter:
+    router = APIRouter(prefix="/api/v1/data", tags=["data"])
+    operations = OperationService(db, page_store)
+
+    def _principal(request: Request, *, write: bool = False) -> Principal:
+        principal = principal_from_request(request, config)
+        if write:
+            role, source = extract_role_from_request(request, config)
+            if role != "write":
+                raise HTTPException(status_code=403, detail="Write token required")
+            check_csrf(request, source)
+        return principal
+
+    def _response(result: dict[str, Any]) -> JSONResponse:
+        payload = dict(result)
+        status = int(payload.pop("status", 200))
+        return JSONResponse(status_code=status, content=payload)
+
+    @router.get("")
+    async def list_data(request: Request):
+        return operations.definitions(_principal(request))
+
+    @router.get("/{resource_id}/definition")
+    async def describe_resource(resource_id: str, request: Request):
+        principal = _principal(request)
+        result = operations.execute(resource_id, {"operation": "describe"}, principal)
+        return _response(result)
+
+    @router.get("/{resource_id}/records/{record_id}")
+    async def read_record(resource_id: str, record_id: str, request: Request,
+                          collection: str | None = Query(default=None)):
+        result = operations.execute(resource_id, {
+            "operation": "read", "collection": collection, "id": record_id,
+        }, _principal(request))
+        return _response(result)
+
+    @router.get("/{resource_id}")
+    async def read_resource(resource_id: str, request: Request,
+                            collection: str | None = Query(default=None),
+                            id: str | None = Query(default=None),
+                            slug: str | None = Query(default=None),
+                            status: str | None = Query(default=None),
+                            project_slug: str | None = Query(default=None)):
+        result = operations.execute(resource_id, {
+            "operation": "read", "collection": collection, "id": id, "slug": slug,
+            "status": status, "project_slug": project_slug,
+        }, _principal(request))
+        return _response(result)
+
+    @router.post("/{resource_id}/operations")
+    async def execute_operation(resource_id: str, request: Request, body: DataOperationRequest):
+        principal = _principal(request, write=body.operation not in ("read", "describe"))
+        payload = body.model_dump(exclude_none=True)
+        # OperationService uses a protocol-neutral field name internally.
+        if "next" in payload:
+            payload["next_step"] = payload.pop("next")
+        return _response(operations.execute(resource_id, payload, principal, source="http",
+                                            actor_label=principal.actor_label))
+
+    return router

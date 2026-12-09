@@ -61,8 +61,9 @@ def deliver(cfg: dict, default_id: str, report: dict, dry_run: bool = False, cou
         print(json.dumps(report, ensure_ascii=False, indent=2))
         return 0
     token = os.environ.get(cfg.get("token_env") or "LOOMIND_WRITE_TOKEN", "")
+    report_token = os.environ.get(cfg.get("report_token_env") or cfg.get("token_env") or "LOOMIND_WRITE_TOKEN", "")
     base = (cfg.get("server_url") or "http://127.0.0.1:8130").rstrip("/")
     post_json(base + "/api/v1/plugins/" + quote(pid, safe="") + "/register", token, registration)
-    post_json(base + "/api/v1/ingest/" + quote(pid, safe=""), token, report)
+    post_json(base + "/api/v1/ingest/" + quote(pid, safe=""), report_token, report)
     print("Ingested %s snapshot (%s)." % (pid, report["status"]))
     return 1 if report["status"] == "failed" else 0

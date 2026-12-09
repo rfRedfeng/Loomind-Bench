@@ -86,8 +86,10 @@ class CustomPageConfig(BaseModel):
 
 class AuthConfig(BaseModel):
     enabled: bool = False
+    user_token: str = ""
     read_token: str = ""
     write_token: str = ""
+    collector_tokens: Dict[str, str] = Field(default_factory=dict)
     cookie_name: str = "loomind_k"
 
 
@@ -215,6 +217,8 @@ def load_config(config_path: Optional[str] = None) -> SiteConfig:
         cfg.config_file = str(path)
 
     # Environment overrides for secrets and transport binding
+    if os.environ.get("LOOMIND_USER_TOKEN"):
+        cfg.auth.user_token = os.environ["LOOMIND_USER_TOKEN"]
     if os.environ.get("LOOMIND_READ_TOKEN"):
         cfg.auth.read_token = os.environ["LOOMIND_READ_TOKEN"]
     if os.environ.get("LOOMIND_WRITE_TOKEN"):

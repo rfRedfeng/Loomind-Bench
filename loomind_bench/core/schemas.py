@@ -38,6 +38,23 @@ class ProgressRequest(BaseModel):
     next: Optional[str] = None
     by: str = "web"
     release: bool = False
+    expected_revision: Optional[int] = Field(default=None, ge=0)
+    request_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+
+
+class DataOperationRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    operation: str = Field(min_length=1, max_length=64)
+    collection: Optional[str] = None
+    id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    expected_revision: Optional[int] = Field(default=None, ge=0)
+    request_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    data: Optional[Dict[str, Any]] = None
+    slug: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    status: Optional[str] = Field(default=None, max_length=64)
+    project_slug: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    text: Optional[str] = None
+    next_step: Optional[str] = Field(default=None, alias="next")
 
 
 class IdeaRequest(BaseModel):

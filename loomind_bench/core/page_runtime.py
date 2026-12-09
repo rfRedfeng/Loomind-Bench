@@ -9,6 +9,17 @@ from loomind_bench.web.viewmodels import build_calendar_viewmodel
 
 BUILTIN_DIR = Path(__file__).resolve().parent.parent / 'page_system' / 'pages'
 SYSTEM_PAGES = [dict(id='connections', route='/connections', label='数据连接', kind='system'), dict(id='settings', route='/settings', label='设置', kind='system')]
+BUSINESS_VIEW_IDS = frozenset({'overview', 'projects', 'ideas', 'activity', 'calendar', 'usage'})
+
+
+def has_business_view(page_id):
+    """Whether a page id is backed by a read-only business projection.
+
+    The answer is part of the backend data contract. It must not depend on
+    whether the page definition currently comes from the package or an
+    instance override.
+    """
+    return page_id in BUSINESS_VIEW_IDS
 
 
 def definitions(pages_dir):
@@ -57,15 +68,29 @@ def definitions(pages_dir):
     return merged
 
 
-def usage_data(db, cfg):
+def usage_data(db, cfg, locale=None):
     """用量的完整视图：指标卡、进度条、热力图、分层柱、来源表。
 
     老版本在 web_render.build_usage_viewmodel 里算这些，换成页面系统之后
     只剩 totals/trend/sources 三个粗数，页面上的今日/昨日/近7天/日均、
     26 周热力图、按 agent 分层的柱图全没了。这里按老口径重算一遍。
     """
-    row = db.get_plugin_data(cfg.usage_plugin_id)
-    raw = row['payload'] if row else {}
+    if hasattr(db, "get_connections"):
+        from loomind_bench.core.business_ops.observability import usage_snapshot
+        snapshot = usage_snapshot(db, locale)
+    else:  # Keep the read-model adapter usable with simple data sources.
+        row = db.get_plugin_data(cfg.usage_plugin_id)
+        snapshot = {
+            "plugin_id": cfg.usage_plugin_id,
+            "health": "unverified" if row else "empty",
+            "snapshot_at": row.get("updated_at") if row else None,
+            "report_status": row.get("status") if row else None,
+            "error": row.get("error", "") if row else "",
+            "retained_snapshot": bool(row),
+            "connection": None,
+            "raw": row.get("payload") if row else None,
+        }
+    raw = snapshot.get('raw') or {}
     totals_raw = raw.get('totals') or {}
     sources = raw.get('sources') or []
     days = raw.get('days') or {}
@@ -197,6 +222,8 @@ def usage_data(db, cfg):
         ))
 
     return dict(
+        snapshot={key: value for key, value in snapshot.items() if key != 'raw'},
+        raw=raw,
         totals=values, tiles=tiles,
         progress=dict(label='今天已用 %s tokens' % human(t_tok),
                       right='近 7 天日均 %s' % human(avg7),
@@ -204,7 +231,7 @@ def usage_data(db, cfg):
                       note='相当于日均的 %d%%' % pct),
         heat=dict(title='每日用量 · 近 26 周', hint='点格子看当天明细', cells=cells),
         bars=dict(title='每日 Token · 近 14 天', hint='按 agent 分层', cols=bars, legend=legend),
-        trend=[dict(label=k, value=v) for k, v in sorted(days.items())[-14:]],
+        trend=[dict(label=k, value=day_tokens(k)) for k in sorted(days)[-14:]],
         sources=src_rows,
     )
 
@@ -214,11 +241,15 @@ def business_data(page_id, db, cfg, locale=None):
         status = db.get_status()
         if locale:
             status = present_result(status, locale)
-        projects = db.list_projects()
+        projects = db.list_projects(include_children=False)
         focus = status.get('focus')
-        return dict(summary=dict(projects=len(projects), available=len(status['available']), claimed=len(status['claimed']), blocked=len(status['blocked'])), focus=focus, blocked=status['blocked'], projects=[p for p in projects if not focus or p['slug'] != focus['slug']])
+        if focus:
+            full = next((p for p in projects if p['slug'] == focus['slug']), {})
+            focus = dict(full, **focus)
+        ideas = db.list_ideas()
+        return dict(summary=dict(projects=len(projects), available=len(status['available']), claimed=len(status['claimed']), blocked=len(status['blocked']), ideas=len(ideas), days_left=focus.get('days_left') if focus else None), focus=focus, blocked=status['blocked'], projects=[p for p in projects if not focus or p['slug'] != focus['slug']], recent=db.get_timeline(days=14)['items'][:6], ideas=ideas[:4])
     if page_id == 'projects':
-        projects = db.list_projects()
+        projects = db.list_projects(include_children=False)
         return dict(main=[p for p in projects if p.get('is_main')], others=[p for p in projects if not p.get('is_main')])
     if page_id == 'ideas':
         return dict(ideas=db.list_ideas())
@@ -227,7 +258,7 @@ def business_data(page_id, db, cfg, locale=None):
     if page_id == 'calendar':
         return dict(months=build_calendar_viewmodel(db.list_projects(), db.get_kv('schedule', {}), locale).get('months', []))
     if page_id == 'usage':
-        return usage_data(db, cfg)
+        return usage_data(db, cfg, locale)
     raise KeyError(page_id)
 
 

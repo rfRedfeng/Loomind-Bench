@@ -48,7 +48,9 @@ class ConnectionsMixin:
                     sources[source.id] = {**previous, **source.model_dump(), "mode": "auto", "plugin_id": pid}
                 doc["sources"] = list(sources.values())
                 conn.execute(
-                    "INSERT INTO site_kv VALUES ('sources', ?, ?) ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, updated_at=excluded.updated_at",
+                    "INSERT INTO site_kv (key, value_json, updated_at) VALUES ('sources', ?, ?) "
+                    "ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json, "
+                    "updated_at=excluded.updated_at, revision=site_kv.revision+1",
                     (json.dumps(doc, ensure_ascii=False), now),
                 )
                 conn.execute(
@@ -63,11 +65,14 @@ class ConnectionsMixin:
         self._publish("registry", result)
         return result
 
-    def _record_plugin_report(self, conn, pid: str, report: IngestRequest, ts: float) -> tuple[dict, bool]:
+    def _record_plugin_report(self, conn, pid: str, report: IngestRequest, ts: float,
+                              request_hash: str = "") -> tuple[dict, bool]:
         """Called inside the same transaction as snapshot and domain writes."""
         rid = report.report_id or str(uuid.uuid4())
         old = conn.execute("SELECT * FROM plugin_reports WHERE plugin_id=? AND report_id=?", (pid, rid)).fetchone()
         if old:
+            if old["request_hash"] and old["request_hash"] != request_hash:
+                raise ConnectionConflict("report_id was already used with different content")
             return {"ok": True, "schema_version": "1.0", "plugin_id": pid, "report_id": rid,
                     "status": old["status"], "updated_at": old["received_at"], "duplicate": True}, True
         previous = conn.execute("SELECT * FROM plugin_runtime WHERE plugin_id=?", (pid,)).fetchone()
@@ -117,8 +122,9 @@ class ConnectionsMixin:
                  source.error, source.count, 0 if source.status == "ok" else int(sp.get("consecutive_failures", 0)) + 1),
             )
         conn.execute(
-            "INSERT INTO plugin_reports (plugin_id, report_id, status, error, received_at, collected_at, source_results_json) VALUES (?, ?, ?, ?, ?, ?, ?)",
-            (pid, rid, report.status, report.error, now, collected, json.dumps([s.model_dump(mode="json") for s in report.source_results], ensure_ascii=False)),
+            "INSERT INTO plugin_reports (plugin_id, report_id, status, error, received_at, collected_at, source_results_json, request_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (pid, rid, report.status, report.error, now, collected,
+             json.dumps([s.model_dump(mode="json") for s in report.source_results], ensure_ascii=False), request_hash),
         )
         conn.execute(
             "DELETE FROM plugin_reports WHERE plugin_id=? AND id NOT IN (SELECT id FROM plugin_reports WHERE plugin_id=? ORDER BY id DESC LIMIT 100)",

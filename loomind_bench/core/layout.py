@@ -25,6 +25,11 @@ COLUMNS = 12
 DEFAULT_SIZE = (4, 2)  # w, h used when a component declares nothing
 
 
+def mobile_min_width(min_w: int) -> int:
+    """Narrow breakpoint minimum width: compact cards allow 2-up (6 cols); wider cards take full 12."""
+    return 6 if min_w <= 4 else COLUMNS
+
+
 class LayoutError(Exception):
     """One or more rules were violated. Message is meant for an agent to read."""
 
@@ -157,30 +162,31 @@ def check_layout(
         min_size = comp.get("minSize")
         max_size = comp.get("maxSize")
 
-        # Width limits describe the desktop grid. On a narrow breakpoint every
-        # component spans the full row, so an absolute "max 6 columns" would
-        # reject a layout that is actually narrower on screen.
+        # Width limits describe the desktop grid. On a narrow breakpoint compact
+        # cards (minSize[0] <= 4) may share a row at w >= 6 while wider cards
+        # require full 12-column width.
         if isinstance(min_size, (list, tuple)) and len(min_size) == 2:
             mw, mh = int(min_size[0]), int(min_size[1])
-            bad_w = enforce_width and w < mw
+            effective_mw = mw if enforce_width else mobile_min_width(mw)
+            bad_w = w < effective_mw
             bad_h = h < mh
             if bad_w or bad_h:
                 errors.append({
                     "rule": "below-min-size",
                     "message": "component %r needs at least %dx%d cells, got %dx%d"
-                               % (bid, mw, mh, w, h),
-                    "fix": "set " + ("w >= %d " % mw if bad_w else "")
+                               % (bid, effective_mw, mh, w, h),
+                    "fix": "set " + ("w >= %d " % effective_mw if bad_w else "")
                            + ("h >= %d" % mh if bad_h else ""),
                 })
 
         if isinstance(max_size, (list, tuple)) and len(max_size) == 2:
-            xw, xh = int(max_size[0]), int(max_size[1])
+            xw, xh = int(max_size[0]), max_size[1]
             bad_w = enforce_width and w > xw
-            bad_h = h > xh
+            bad_h = xh is not None and h > xh
             if bad_w or bad_h:
                 errors.append({
                     "rule": "above-max-size",
-                    "message": "component %r allows at most %dx%d cells, got %dx%d"
+                    "message": "component %r allows at most %dx%s cells, got %dx%d"
                                % (bid, xw, xh, w, h),
                     "fix": "set " + ("w <= %d " % xw if bad_w else "")
                            + ("h <= %d" % xh if bad_h else ""),

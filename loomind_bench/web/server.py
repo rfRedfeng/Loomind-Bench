@@ -1,22 +1,19 @@
-"""FastAPI dynamic workspace application with SSR templates, SSE, REST API, and MCP 2.0 Streamable HTTP."""
+"""FastAPI workspace application with a React shell, SSE, REST API, and HTTP MCP."""
 from __future__ import annotations
 
 import asyncio
-import json
 import logging
 import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any, Dict, List, Optional
-from urllib.parse import quote
+from typing import Any, Dict, Optional
 
 from fastapi import FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from starlette.routing import Route
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from loomind_bench import __version__
@@ -34,25 +31,13 @@ from loomind_bench.core.layout import LayoutError
 from loomind_bench.core.db import LoomindDB
 from loomind_bench.core.events import EventBus
 from loomind_bench.i18n import LocaleContext, request_locale
-from loomind_bench.i18n.messages import operation_response, validation_response, present_result, N_
-from loomind_bench.core.domain_codes import project_code
+from loomind_bench.i18n.messages import validation_response, present_result, N_
 from loomind_bench.agent.mcp import build_mcp_http_app, create_mcp_server, get_mcp_runtime_info
 from loomind_bench.core.schemas import ClaimRequest, DecisionRequest, IdeaRequest, IngestRequest, LocalePreferenceRequest, PluginRegistration, ProgressRequest, ReleaseRequest, LoginRequest
-from loomind_bench.core.validator import IDEA_STAGES, StyleValidationError
-from loomind_bench.web.viewmodels import (
-    build_calendar_viewmodel,
-    build_usage_viewmodel,
-)
+from loomind_bench.core.validator import StyleValidationError
 from loomind_bench.web.private_assets import register_private_asset_routes
 
 BASE_DIR = Path(__file__).resolve().parent
-
-
-def _safe_next_url(raw: str) -> str:
-    val = (raw or "").strip()
-    if val.startswith("/") and not val.startswith("//"):
-        return val
-    return "/now"
 
 
 def create_app(
@@ -183,14 +168,6 @@ def create_app(
     @app.exception_handler(StyleValidationError)
     async def style_validation(request: Request, exc: StyleValidationError):
         return JSONResponse(status_code=422, content=validation_response(exc.error_details, request.state.locale_context))
-
-    def _html_guard(request: Request) -> tuple[Optional[str], Optional[RedirectResponse], Optional[str]]:
-        role, src = extract_role_from_request(request, cfg)
-        if role is None:
-            nxt = quote(request.url.path + (("?" + request.url.query) if request.url.query else ""))
-            return None, RedirectResponse(url="/login?next=" + nxt, status_code=302), None
-        q_tok = request.query_params.get("k") if src == "query" else None
-        return role, None, q_tok
 
     def _current_role(request: Request) -> Optional[str]:
         role, _source = extract_role_from_request(request, cfg)
@@ -733,7 +710,7 @@ def create_app(
             path = request.url.path
             if (
                 path.startswith(("/api/", "/mcp", "/static/", "/custom-static/", "/assets/", "/custom-pages/", "/custom-components/"))
-                or path in ("/healthz", "/now.json", "/llms.txt")
+                or path in ("/healthz", "/now.json", "/llms.txt", "/llms-full.txt")
             ):
                 return await call_next(request)
             # index.html 决定了加载哪个 JS 包。它被缓存住，用户就会一直跑旧

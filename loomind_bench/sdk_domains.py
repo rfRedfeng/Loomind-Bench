@@ -71,11 +71,6 @@ class ProjectDomainClient(ResourceClient):
         return self.operate("detail_delete", slug=slug, expected_revision=expected_revision,
                             data={"collection": collection, "id": item_id}, request_id=request_id)
 
-    def delete_detail_item(self, slug: str, collection: str, item_id: str, *,
-                           expected_revision: int, request_id: str | None = None) -> dict[str, Any]:
-        return self.operate("detail_delete", slug=slug, expected_revision=expected_revision,
-                            data={"collection": collection, "id": item_id}, request_id=request_id)
-
     def archive(self, slug: str, *, expected_revision: int, request_id: str | None = None):
         return self.operate("archive", slug=slug, expected_revision=expected_revision, request_id=request_id)
 

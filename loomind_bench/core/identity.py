@@ -56,11 +56,3 @@ def principal_for_collector(plugin_id: str) -> Principal:
         "collector:" + plugin_id, "collector", frozenset({"collector.report"}),
         frozenset({"collector_snapshots:" + plugin_id}), "collector", plugin_id,
     )
-
-
-def principal_for_collector(plugin_id: str) -> Principal:
-    """Create an identity limited to one registered collector snapshot."""
-    return Principal(
-        "collector:" + plugin_id, "collector", frozenset({"collector.report"}),
-        frozenset({"collector_snapshots:" + plugin_id}), "collector", plugin_id,
-    )

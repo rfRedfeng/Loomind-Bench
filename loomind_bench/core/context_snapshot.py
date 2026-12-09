@@ -93,7 +93,10 @@ def _page_resource(result: dict[str, Any], resource_id: str, mode: str,
         }
     slot, rows = _array_slot(resource_id, data)
     if rows is None:
-        return {key: result[key] for key in ("revision", "as_of", "data") if key in result}
+        return {
+            **{key: result[key] for key in ("revision", "as_of") if key in result},
+            "data": data,
+        }
     total = len(rows)
     selected = rows[offset:offset + limit]
     if mode == "summary":

@@ -18,8 +18,7 @@ def extract_catalog():
     catalog = Catalog(project="Loomind", version="2.0.0")
     root = Path(__file__).parent
     for filename, lineno, message, comments, context in extract_from_dir(
-        str(root), method_map=[("**.py", "python"), ("templates/**.html", "jinja2")],
-        options_map={"templates/**.html": {"extensions": "jinja2.ext.i18n", "encoding": "utf-8"}},
+        str(root), method_map=[("**.py", "python")],
         keywords=KEYWORDS,
     ):
         catalog.add(message, locations=[(filename, lineno)], auto_comments=comments, context=context)

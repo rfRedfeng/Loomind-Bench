@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
+import pytest
 
 from loomind_bench.config import AuthConfig, load_config
 from loomind_bench.core.business_ops.observability import usage_snapshot
@@ -96,6 +98,75 @@ def test_usage_snapshot_distinguishes_empty_failed_and_stale(tmp_path: Path):
     stale = usage_snapshot(db)
     assert stale["health"] == "stale"
     assert stale["retained_snapshot"] is True
+
+
+@pytest.mark.parametrize("mode", ["summary", "full"])
+def test_context_filters_nested_secrets_and_preserves_usage_projection(tmp_path: Path, mode: str):
+    cfg, db, pages = _workspace(tmp_path)
+    timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
+    db.ingest_plugin(cfg.usage_plugin_id, {
+        "totals": {"tokens": 42, "Api_Key": "private-total-marker"},
+        "days": {"2026-12-09": {"tokens": 42}},
+        "sources": [{"key": "synthetic", "name": "Synthetic source", "tokens": 42,
+                     "credentials": {"token": "private-source-marker"}}],
+        "details": [{"note": "Public detail", "db_path": "private-path-marker"}],
+        "authorization": "private-auth-marker",
+    }, report_id="sensitive-context", collected_at=timestamp, data_at=timestamp)
+    principal = principal_for_role("read", "bearer")
+    assert principal is not None
+
+    result = build_context(db, pages, principal, mode=mode, resource_id="usage")["resources"]["usage"]
+    serialized = json.dumps(result)
+    assert "private-" not in serialized
+    assert result["revision"] is None
+    assert result["as_of"]
+    assert result["data"]["plugin_id"] == cfg.usage_plugin_id
+    if mode == "summary":
+        assert "raw" not in result["data"]
+        assert result["data"]["raw_summary"]["totals"] == {"tokens": 42}
+        assert result["data"]["raw_summary"]["days_count"] == 1
+        assert result["data"]["raw_summary"]["sources"] == [
+            {"key": "synthetic", "name": "Synthetic source", "tokens": 42},
+        ]
+    else:
+        assert result["data"]["raw"]["totals"] == {"tokens": 42}
+        assert result["data"]["raw"]["details"] == [{"note": "Public detail"}]
+        assert result["data"]["raw"]["sources"][0]["name"] == "Synthetic source"
+
+
+def test_context_json_and_text_routes_filter_secrets_and_preserve_spa(tmp_path: Path):
+    cfg, db, _ = _workspace(tmp_path)
+    timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
+    db.ingest_plugin(cfg.usage_plugin_id, {
+        "totals": {"tokens": 42, "secret": "private-http-marker"},
+        "details": [{"note": "Public HTTP detail", "access_key": "private-nested-marker"}],
+    }, report_id="sensitive-http-context", collected_at=timestamp, data_at=timestamp)
+    app = create_app(cfg, db)
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url="http://testserver") as client:
+            for path, content_type in (
+                ("/api/v1/context?mode=summary&resource=usage", "application/json"),
+                ("/api/v1/context?mode=full&resource=usage", "application/json"),
+                ("/llms.txt?resource=usage", "text/plain"),
+                ("/llms-full.txt?resource=usage", "text/plain"),
+            ):
+                assert (await client.get(path)).status_code == 401
+                response = await client.get(path, headers={"Authorization": "Bearer reader"})
+                assert response.status_code == 200, response.text
+                assert response.headers["content-type"].startswith(content_type)
+                assert "private-" not in response.text
+                assert "42" in response.text
+                assert "<!doctype html" not in response.text.lower()
+                if "mode=full" in path or path.startswith("/llms-full.txt"):
+                    assert "Public HTTP detail" in response.text
+            response = await client.get("/projects")
+            assert response.status_code == 200
+            assert response.headers["content-type"].startswith("text/html")
+            assert 'id="root"' in response.text
+
+    asyncio.run(exercise())
 
 
 def test_context_http_auth_full_schedule_details_and_summary_text(tmp_path: Path):

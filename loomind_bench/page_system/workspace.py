@@ -31,6 +31,8 @@ def inspect_page(rec, data, layout, components_dir):
     # 组件 schema 从注册表拿，不再写死一张类型表——那张表一旦漏了某个类型，
     # 绑定的数据就会被拿去和错误的 schema 比对。
     registry = ComponentRegistry(components_dir=components_dir)
+    from loomind_bench.core.page_editor import effective_components
+    effective_components(rec['components'], registry)
     declare = registry.declared_inputs()
     bindings = rec.get('bindings') or {}
 

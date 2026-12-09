@@ -6,6 +6,7 @@ from typing import Any
 
 from loomind_bench.core.business_ops.common import Mutation, clean_object, mutate, next_id, text_field
 from loomind_bench.core.operations import OperationFailure
+from loomind_bench.core.identity import can_confirm
 from loomind_bench.core.validator import validate_decision_input
 
 
@@ -143,6 +144,8 @@ def execute(service, operation: str, request: dict[str, Any], principal,
                        "resolution_evidence": "", "closed_at": now_iso}
             event_detail = reason
         else:  # reopen
+            if status == "resolved" and not can_confirm(principal):
+                raise OperationFailure("human_confirmation_required", 403, resource="decisions")
             if status not in {"resolved", "withdrawn"}:
                 raise OperationFailure("invalid_transition", 409, status=status)
             changes = {"status": "open", "resolution": "",

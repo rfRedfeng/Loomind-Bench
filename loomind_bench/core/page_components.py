@@ -108,6 +108,7 @@ def add_component(
     region: Optional[str] = None,
     component_id: Optional[str] = None,
     note: Optional[str] = None,
+    expected_revision: Optional[str] = None,
 ) -> Dict[str, Any]:
     """加一个组件实例，同时给出它在布局里的位置。
 
@@ -243,14 +244,14 @@ def add_component(
                     "invalid_config", "binding 里的 %r 没有对应组件" % key
                 )
 
-    page_txn.mutate(pages_dir, page_id, mutate, validate)
+    page_txn.mutate(pages_dir, page_id, mutate, validate, expected_revision=expected_revision)
 
     out = {"ok": True, "page": page_id, **result_holder}
     out["path"] = str(pages_dir / page_id / "page.json")
     return out
 
 
-def remove_component(pages_dir: Path, page_id: str, component_id: str) -> Dict[str, Any]:
+def remove_component(pages_dir: Path, page_id: str, component_id: str, expected_revision: Optional[str] = None) -> Dict[str, Any]:
     """删掉一个实例，三份配置一起清。
 
     只删 page.json 会留下一个指向不存在组件的位置；只删 layout.json 会留下
@@ -314,7 +315,7 @@ def remove_component(pages_dir: Path, page_id: str, component_id: str) -> Dict[s
                     "invalid_config", "binding 里的 %r 没有对应组件" % key
                 )
 
-    page_txn.mutate(pages_dir, page_id, mutate, validate)
+    page_txn.mutate(pages_dir, page_id, mutate, validate, expected_revision=expected_revision)
     return {
         "ok": True,
         "page": page_id,
@@ -331,6 +332,7 @@ def update_component(
     note: Optional[str] = None,
     binding: Optional[Dict[str, str]] = None,
     layout: Optional[Dict[str, Any]] = None,
+    expected_revision: Optional[str] = None,
 ) -> Dict[str, Any]:
     """改一个组件的静态参数、绑定或位置。传了哪个改哪个。
 
@@ -341,6 +343,9 @@ def update_component(
         {"h": "auto"}                      改 columns 区域里的高度
     整页重排走 loomind_page_layout。
     """
+    if not isinstance(expected_revision, str) or not expected_revision:
+        raise page_txn.TxnError('revision_required', '修改组件必须提供读取的配置 revision')
+
     import loomind_bench.core.regions as region_layout
 
     def apply_layout(layout_doc: Dict[str, Any], bp: str) -> None:
@@ -432,5 +437,5 @@ def update_component(
         if component_id not in ids:
             raise page_txn.TxnError("not_found", "组件 %r 不存在" % component_id)
 
-    page_txn.mutate(pages_dir, page_id, mutate, validate)
+    page_txn.mutate(pages_dir, page_id, mutate, validate, expected_revision=expected_revision)
     return {"ok": True, "page": page_id, "id": component_id}

@@ -60,7 +60,7 @@ def create_app(
         if len(collector_values) != len(set(collector_values)):
             raise ValueError("collector tokens must be unique per plugin")
     page_dir = Path(cfg.config_file).parent / "pages" if cfg.config_file else Path("instance/pages")
-    event_bus = EventBus()
+    event_bus = (db.event_bus if db is not None else None) or EventBus()
     store = db or LoomindDB(cfg.resolved_db_path(), cfg, event_bus=event_bus)
     if store.event_bus is None:
         store.event_bus = event_bus
@@ -179,6 +179,9 @@ def create_app(
             raise HTTPException(status_code=401, detail="Unauthorized")
         if min_role == "write" and role != "write":
             raise HTTPException(status_code=403, detail="Write token required")
+        principal = principal_from_request(request, cfg)
+        if "*" not in principal.resource_grants:
+            raise HTTPException(status_code=403, detail="Use the scoped data and context APIs for this credential")
         check_csrf(request, src)
         return role
 
@@ -472,6 +475,17 @@ def create_app(
         row = store.get_plugin_data(cfg.usage_plugin_id)
         return row["payload"] if row else {}
 
+    from loomind_bench.core.page_txn import TxnError
+    from loomind_bench.core.component_registry import RegistryError
+
+    @app.exception_handler(TxnError)
+    async def config_transaction_error(request: Request, exc: TxnError):
+        return JSONResponse(exc.as_dict(), status_code={'conflict': 409, 'not_found': 404}.get(exc.reason, 422))
+
+    @app.exception_handler(RegistryError)
+    async def component_registry_error(request: Request, exc: RegistryError):
+        return JSONResponse(exc.as_dict(), status_code=422)
+
     @app.exception_handler(PageError)
     async def page_error(request: Request, exc: PageError):
         status = {'not_found': 404, 'conflict': 409, 'read_only': 403}.get(exc.reason, 422)
@@ -578,7 +592,6 @@ def create_app(
         if not isinstance(body, dict) or 'data' not in body:
             raise HTTPException(status_code=422, detail='data and revision required')
         result = pages.write_data(page_id, body['data'], body.get('revision'))
-        event_bus.publish('page_data', {'page_id': page_id})
         return result
 
 
@@ -621,8 +634,9 @@ def create_app(
         """
         _api_guard(request, 'write')
 
+        if not isinstance(body.get('revision'), str) or not body['revision']:
+            raise HTTPException(status_code=422, detail='需要读取的配置 revision')
         from loomind_bench.core.page_components import ComponentError, add_component
-        page_dir = Path(getattr(cfg, 'config_file', 'instance/site.json')).parent / 'pages'
         try:
             return add_component(
                 page_dir,
@@ -630,19 +644,19 @@ def create_app(
                 str(body.get('type') or ''),
                 body.get('props') if isinstance(body.get('props'), dict) else None,
                 body.get('size') if isinstance(body.get('size'), list) else None,
+                expected_revision=body['revision'],
             )
         except ComponentError as exc:
             raise HTTPException(status_code=404, detail=exc.as_dict())
 
     @app.delete('/api/v1/pages/{page_id}/components/{component_id}')
-    async def api_remove_component(request: Request, page_id: str, component_id: str):
+    async def api_remove_component(request: Request, page_id: str, component_id: str, revision: str = Query(min_length=1)):
         """Remove a component instance and its boxes from every breakpoint."""
         _api_guard(request, 'write')
 
         from loomind_bench.core.page_components import ComponentError, remove_component
-        page_dir = Path(getattr(cfg, 'config_file', 'instance/site.json')).parent / 'pages'
         try:
-            return remove_component(page_dir, page_id, component_id)
+            return remove_component(page_dir, page_id, component_id, expected_revision=revision)
         except ComponentError as exc:
             raise HTTPException(status_code=404, detail=exc.as_dict())
 

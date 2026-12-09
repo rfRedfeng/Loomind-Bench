@@ -1,79 +1,47 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useRef, useState } from 'react';
 import Layout from '../components/Layout';
 import { ErrorBox, Loading } from '../components/States';
 import { useApi } from '../hooks/useApi';
 import { useLiveRefresh } from '../hooks/useLiveRefresh';
 import { isStatic, readPage } from './transport';
-import Dashboard from './Dashboard';
-import PanelToolbar from './PanelToolbar';
-import { usePanelEditor } from './usePanelEditor';
 import { useContainerBreakpoint } from './breakpoints';
+import ReadOnlyCanvas from './ReadOnlyCanvas';
+import { normalizeRegions } from './regions';
 import type { PagePayload } from './types';
 
-function PageBody({ page, refresh, stale }: { page: PagePayload; refresh: () => void; stale: boolean }) {
+const PageEditor = lazy(() => import('./PageEditor'));
+
+function PageView({ page, refresh, stale, onEdit }: {
+  page: PagePayload; refresh: () => void; stale: boolean; onEdit: () => void;
+}) {
   const hostRef = useRef<HTMLDivElement>(null);
-  const { bp: canvasBp } = useContainerBreakpoint(hostRef);
-  const editor = usePanelEditor(page, refresh, canvasBp);
+  const { bp } = useContainerBreakpoint(hostRef);
   const [headerSlot, setHeaderSlot] = useState<HTMLDivElement | null>(null);
-  const [libraryOpen, setLibraryOpen] = useState(false);
-  const [settingsOpen, setSettingsOpen] = useState(false);
+  const hasStatistics = normalizeRegions(page.layout[bp]).some(r => r.mode === 'columns' && r.placement === 'header');
+  return <Layout title={page.label} subtitle={page.definition?.purpose}
+    actions={(isStatic || page.capabilities.saveLayout) ? <button type="button" className="btn" onClick={onEdit}>编辑面板</button> : undefined}
+    statistics={hasStatistics ? <div ref={setHeaderSlot} /> : undefined}>
+    <div ref={hostRef} className="page-host-body">
+      {stale && <p role="status" className="mb-3 text-xs text-dim">后台更新暂不可用；当前内容已保留。</p>}
+      <ReadOnlyCanvas page={page} bp={bp} headerSlot={headerSlot} refresh={refresh} />
+    </div>
+  </Layout>;
+}
 
-  useEffect(() => {
-    document.documentElement.classList.toggle('is-panel-editing', editor.editing);
-    return () => document.documentElement.classList.remove('is-panel-editing');
-  }, [editor.editing]);
-
-  useEffect(() => {
-    if (!editor.editing) {
-      setLibraryOpen(false);
-      setSettingsOpen(false);
-    }
-  }, [editor.editing]);
-
-  const hasStatistics = editor.doc.layout[editor.activeBp].some(
-    (region) => region.mode === 'columns' && region.placement === 'header',
-  );
-
-  return (
-    <Layout
-      title={page.label}
-      subtitle={page.definition?.purpose}
-      actions={<PanelToolbar editor={editor} refresh={refresh} />}
-      statistics={
-        hasStatistics ? (
-          <div ref={setHeaderSlot} className={editor.editing && editor.bp === 'mobile' ? 'canvas-mobile' : undefined} />
-        ) : undefined
-      }
-    >
-      <div ref={hostRef} className="page-host-body">
-        {stale && (
-          <p role="status" className="mb-3 text-xs text-dim">
-            后台更新暂不可用；当前内容与编辑草稿已保留。
-          </p>
-        )}
-        <Dashboard
-          editor={editor}
-          refresh={refresh}
-          headerSlot={headerSlot}
-          libraryOpen={libraryOpen}
-          setLibraryOpen={setLibraryOpen}
-          settingsOpen={settingsOpen}
-          setSettingsOpen={setSettingsOpen}
-        />
-      </div>
-    </Layout>
-  );
+function PageBody({ page, refresh, stale }: { page: PagePayload; refresh: () => void; stale: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const exit = useCallback(() => setEditing(false), []);
+  if (editing) {
+    return <Suspense fallback={<Layout title={page.label}><Loading /></Layout>}>
+      <PageEditor page={page} refresh={refresh} stale={stale} onExit={exit} />
+    </Suspense>;
+  }
+  return <PageView page={page} refresh={refresh} stale={stale} onEdit={() => setEditing(true)} />;
 }
 
 export default function PageHost({ id }: { id: string }) {
   const page = useApi(() => readPage(id), [id]);
   useLiveRefresh(page.reload, !isStatic);
-  if (page.data?.definition) {
-    return <PageBody key={id} page={page.data} refresh={page.reload} stale={Boolean(page.error)} />;
-  }
-  return (
-    <Layout title="页面">
-      {page.error ? <ErrorBox message={page.error} onRetry={page.reload} /> : <Loading />}
-    </Layout>
-  );
+  if (page.data?.definition) return <PageBody key={id} page={page.data} refresh={page.reload} stale={Boolean(page.error)} />;
+  return <Layout title="页面">{page.error ? <ErrorBox message={page.error} onRetry={page.reload} /> : <Loading />}</Layout>;
 }

@@ -9,22 +9,13 @@ from fastapi import HTTPException, Request
 
 from loomind_bench.config import SiteConfig
 from loomind_bench.agent.mcp import auth_actor_var, auth_principal_var, auth_role_var
-from loomind_bench.core.identity import Principal, principal_for_collector, principal_for_role
+from loomind_bench.core.identity import Principal, principal_for_collector, principal_for_role, principal_for_token
 from loomind_bench.web.user_session import session_expiry
 
 
 def resolve_token_role(token: str, config: SiteConfig) -> Optional[str]:
-    if not config.auth.enabled:
-        return "write"
-    cand = (token or "").strip()
-    if not cand:
-        return None
-    candidate = cand.encode()
-    if config.auth.write_token and hmac.compare_digest(candidate, config.auth.write_token.encode()):
-        return "write"
-    if config.auth.read_token and hmac.compare_digest(candidate, config.auth.read_token.encode()):
-        return "read"
-    return None
+    principal = principal_for_token(token, config)
+    return ("write" if "write" in principal.permissions else "read") if principal else None
 
 
 def extract_role_from_request(request: Request, config: SiteConfig) -> Tuple[Optional[str], str]:
@@ -72,9 +63,12 @@ def principal_from_request(request: Request, config: SiteConfig) -> Principal:
     role, source = extract_role_from_request(request, config)
     if role is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
-    principal = principal_for_role(
-        role, source, request.headers.get("x-loomind-actor", "")
-    )
+    actor = request.headers.get("x-loomind-actor", "")
+    if source in {"bearer", "query"}:
+        raw = request.headers.get("authorization", "")[7:] if source == "bearer" else request.query_params.get("k", "")
+        principal = principal_for_token(raw, config, source, actor)
+    else:
+        principal = principal_for_role(role, source, actor)
     if principal is None:
         raise HTTPException(status_code=401, detail="Unauthorized")
     return principal
@@ -165,7 +159,13 @@ class MCPAuthASGIApp:
 
         t_role = auth_role_var.set(role or "write")
         t_actor = auth_actor_var.set(actor or "mcp-http")
-        principal = principal_for_role(role or "write", source, actor or "mcp-http")
+        if source in {"bearer", "query"}:
+            headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers") or []}
+            raw = (headers.get("authorization", "")[7:] if source == "bearer" else
+                   parse_qs(scope.get("query_string", b"").decode("latin1")).get("k", [""])[0])
+            principal = principal_for_token(raw, self.config, source, actor or "mcp-http")
+        else:
+            principal = principal_for_role(role or "write", source, actor or "mcp-http")
         t_principal = auth_principal_var.set(principal)
         try:
             await self.inner_app(scope, receive, send)

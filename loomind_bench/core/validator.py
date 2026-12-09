@@ -53,13 +53,10 @@ def validate_idea_input(title: str, stage: str, body: str, summary: str, config:
     errors = []
     if not (title or "").strip():
         errors.append(issue("validation.required", "title"))
-    errors.extend(_find_banned(title or "", "title", config.banned_phrases))
     if stage_code(stage) is None:
         errors.append(issue("validation.enum", "stage", allowed=list(STAGE_CODES)))
     if len((summary or "").strip()) > 150:
         errors.append(issue("validation.max_length", "summary", max=150, actual=len(summary.strip())))
-    errors.extend(_find_banned(summary or "", "summary", config.banned_phrases))
-    errors.extend(_find_banned(body or "", "body", config.banned_phrases))
     if errors:
         raise StyleValidationError(errors)
 
@@ -68,14 +65,9 @@ def validate_decision_input(question: str, options: List[str], evidence: str, im
     errors = []
     if not (question or "").strip():
         errors.append(issue("validation.required", "question"))
-    errors.extend(_find_banned(question or "", "question", config.banned_phrases))
     clean = [str(o).strip() for o in (options or []) if str(o).strip()]
     if not clean:
         errors.append(issue("validation.required", "options"))
-    for idx, option in enumerate(clean):
-        errors.extend(_find_banned(option, "options[%d]" % idx, config.banned_phrases))
-    errors.extend(_find_banned(evidence or "", "evidence", config.banned_phrases))
-    errors.extend(_find_banned(impact or "", "impact", config.banned_phrases))
     if errors:
         raise StyleValidationError(errors)
 

@@ -36,6 +36,22 @@ def effective_components(components, registry):
         c = dict(raw)
         if 'props' in c and not isinstance(c['props'], dict):
             raise ValueError('%s props 必须是对象' % c['id'])
+        import jsonschema
+        props_schema = entry.get('propsSchema')
+        if props_schema is None:
+            properties = {}
+            for name, field in entry.get('configFields', {}).items():
+                kind = field.get('type', 'string')
+                prop = {} if kind == 'json' else {'type': kind}
+                if field.get('options'):
+                    prop['enum'] = field['options']
+                properties[name] = prop
+            props_schema = {'type': 'object', 'properties': properties, 'additionalProperties': False}
+        try:
+            jsonschema.Draft202012Validator.check_schema(props_schema)
+            jsonschema.validate(c.get('props', {}), props_schema)
+        except (jsonschema.ValidationError, jsonschema.SchemaError) as exc:
+            raise ValueError('%s props 不符合组件声明：%s' % (c['id'], exc.message)) from exc
         for key in ('minSize', 'maxSize', 'defaultSize'):
             pair = c.get(key)
             if pair is not None and (not isinstance(pair, list) or len(pair) != 2 or any(

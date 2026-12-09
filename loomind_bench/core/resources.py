@@ -66,6 +66,13 @@ _RESOURCES: dict[str, dict[str, Any]] = {
                 "slug": {"type": "string"}, "name": {"type": "string"},
                 "doing": {"type": "string"}, "next": {"type": "string"},
                 "revision": {"type": "integer", "minimum": 1},
+                **{key: {"type": "string"} for key in (
+                    "kind", "path", "status", "domain", "visibility", "deadline", "what", "note",
+                    "parent", "detail_type", "goal", "brief", "updated_at", "status_code")},
+                **{key: {"type": "integer"} for key in ("is_main", "agent_claimable")},
+                "days_left": {"type": ["integer", "null"]},
+                **{key: {"type": "array"} for key in ("brief_refs", "issues", "resources", "progress")},
+                **{key: {"type": "object"} for key in ("focus", "blocks", "extra")},
             },
             "additionalProperties": False,
         },

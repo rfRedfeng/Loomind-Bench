@@ -21,6 +21,9 @@ def cmd_init(args: argparse.Namespace) -> int:
     out_dir = Path(args.out).expanduser().resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     demo_dir = _repo_root() / "examples" / "demo"
+    if not demo_dir.is_dir():
+        import sysconfig
+        demo_dir = Path(sysconfig.get_path("data")) / "share" / "loomind-bench" / "demo"
     cfg_dst = out_dir / "site.json"
 
     if cfg_dst.exists() and not args.force:
@@ -104,36 +107,44 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 def cmd_export_oss(args: argparse.Namespace) -> int:
     src_root = _repo_root()
     out_dir = Path(args.out).expanduser().resolve()
+    folders = ("loomind_bench", "plugins", "skills", "examples", "tests")
+    if out_dir == src_root or src_root.is_relative_to(out_dir) or any(out_dir.is_relative_to(src_root / name) for name in folders):
+        print("ERROR: export target must not overwrite source directories.", file=sys.stderr)
+        return 1
+    readme = src_root / "README_OSS.md"
+    if not readme.exists():
+        readme = src_root / "README.md"
+    required = [src_root / "loomind_bench", src_root / "pyproject.toml", src_root / "LICENSE", readme]
+    if any(not path.exists() for path in required):
+        print("ERROR: source package, pyproject, README and LICENSE are required.", file=sys.stderr)
+        return 1
     if out_dir.exists():
         if not args.force:
             print("ERROR: Target %s exists (pass --force to overwrite)." % out_dir, file=sys.stderr)
             return 1
         shutil.rmtree(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-
-    ignore = shutil.ignore_patterns(
-        "__pycache__", "*.pyc", "*.db", "*.db-wal", "*.db-shm", ".pytest_cache", "config.json"
+    patterns = shutil.ignore_patterns(
+        "__pycache__", "*.pyc", "*.db*", "*.sqlite*", ".pytest_cache", "config.json",
+        ".env", ".env.*", "node_modules", ".venv", "*.egg-info", "instance", "uploads",
     )
-    for folder in ("loomind", "plugins", "skills", "examples", "tests"):
+    def ignore(folder, names):
+        return set(patterns(folder, names)) | {name for name in names if (Path(folder) / name).is_symlink()}
+    for folder in folders:
         src = src_root / folder
         if src.exists():
             shutil.copytree(src, out_dir / folder, ignore=ignore)
-
-    for fname in ("pyproject.toml", "babel.cfg"):
+    for fname in ("pyproject.toml", "babel.cfg", "LICENSE", "install.md", "install.sh"):
         src = src_root / fname
         if src.exists():
             shutil.copy2(src, out_dir / fname)
-
-    public_docs = out_dir / "docs"
-    public_docs.mkdir(exist_ok=True)
-    for name in ("i18n-design.md", "i18n.md"):
-        doc = src_root / "docs" / name
-        if doc.exists():
-            shutil.copy2(doc, public_docs / name)
-
-    readme_oss = src_root / "README_OSS.md"
-    if readme_oss.exists():
-        shutil.copy2(readme_oss, out_dir / "README.md")
+    shutil.copy2(readme, out_dir / "README.md")
+    for name in ("i18n-design.md", "i18n.md", "architecture-2026-12-09/README.md", "page-system.md"):
+        src = src_root / "docs" / name
+        if src.is_file():
+            target = out_dir / "docs" / name
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, target)
 
     gitignore = "\n".join(
         [
@@ -190,7 +201,7 @@ def cmd_page_new(args: argparse.Namespace) -> int:
     if directory.exists():
         print('error: page directory already exists; existing data and layouts are preserved', file=sys.stderr)
         return 2
-    definition = dict(formatVersion=1, schemaVersion=1, revision='1', id=args.id, route=args.route or '/'+args.id, label=args.label, purpose='说明页面用途', when='业务数据更新时', schema=dict(type='object', required=['body'], properties=dict(body=dict(type='string'))), components=[dict(id='body',type='Markdown',bind='/body',props=dict(title=args.label),defaultSize=[12,5],minSize=[3,2],maxSize=[12,20])])
+    definition = dict(formatVersion=1, schemaVersion=1, revision='1', id=args.id, route=args.route or '/'+args.id, label=args.label, purpose='说明页面用途', when='业务数据更新时', schema=dict(type='object', required=['body'], properties=dict(body=dict(type='string'))), components=[dict(id='body',type='Markdown',bind='/body',props=dict(heading=args.label),defaultSize=[12,5],minSize=[3,2],maxSize=[12,20])])
     for name, value in [('page',definition),('data',dict(body='开始记录。')),('layout',dict(revision='0', desktop=auto_place(definition['components']),mobile=stack_layout(definition['components'])))]:
         _atomic_write(directory/(name+'.json'), json.dumps(value,ensure_ascii=False,indent=2)+'\n')
     print('Created '+str(directory))

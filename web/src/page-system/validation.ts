@@ -28,6 +28,9 @@ export function resolveBinding(data: unknown, pointer = ''): unknown {
   let value = data;
   for (const part of pointer.slice(1).split('/')) {
     const key = part.replace(/~1/g, '/').replace(/~0/g, '~');
+    if (Array.isArray(value) && !/^(0|[1-9][0-9]*)$/.test(key)) {
+      throw new Error(`绑定路径不存在：${pointer}`);
+    }
     if (value === null || typeof value !== 'object' || !Object.prototype.hasOwnProperty.call(value, key)) {
       throw new Error(`绑定路径不存在：${pointer}`);
     }

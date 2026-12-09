@@ -1,5 +1,7 @@
 # 页面系统接口
 
+当前 R0 接口约束：页面数据写入沿用数据 revision；局部组件增删改必须携带读取页面得到的 config_revision，HTTP 新增用 body.revision、删除用 query revision，MCP loomind_page_component 用 revision。完整编辑保存继续使用原配置 CAS。组件 Props 以 configFields/propsSchema 为准，标准组件 ID 不能被自定义组件覆盖。普通查看不创建编辑草稿，编辑器按需加载。
+
 当前页面使用统一宿主：`page.json + binding.json + layout.json → PageHost → TSX 组件`。宽屏、窄屏布局分别保存，只有编辑模式允许拖动或缩放。
 
 ## 文件与模块

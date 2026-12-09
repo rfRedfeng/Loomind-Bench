@@ -548,7 +548,8 @@
           "label": "副标题字段"
         },
         "meta": {
-          "label": "附注字段"
+          "label": "附注字段",
+          "type": "json"
         },
         "suffix": {
           "label": "附注单位"
@@ -595,6 +596,20 @@
         "limit": {
           "label": "最多显示条目数",
           "type": "number"
+        },
+        "tags": {
+          "label": "标签字段",
+          "type": "json"
+        },
+        "linkPrefix": {
+          "label": "链接前缀"
+        },
+        "linkTo": {
+          "label": "链接字段"
+        },
+        "searchable": {
+          "label": "允许搜索",
+          "type": "boolean"
         }
       }
     },
@@ -675,6 +690,17 @@
         "limit": {
           "label": "最多显示条目数",
           "type": "number"
+        },
+        "code": {
+          "label": "标识字段"
+        },
+        "meta": {
+          "label": "附注字段",
+          "type": "json"
+        },
+        "grouped": {
+          "label": "按日期分组",
+          "type": "boolean"
         }
       }
     },
@@ -789,6 +815,9 @@
         "monthHeading": {
           "label": "使用月份作为标题",
           "type": "boolean"
+        },
+        "title": {
+          "label": "标题字段"
         }
       }
     },
@@ -874,6 +903,10 @@
         "more": {
           "label": "标题行链接（label / to）",
           "type": "json"
+        },
+        "tags": {
+          "label": "标签字段",
+          "type": "json"
         }
       }
     },
@@ -948,6 +981,10 @@
         },
         "more": {
           "label": "标题行链接（label / to）",
+          "type": "json"
+        },
+        "detailTags": {
+          "label": "详情标签字段",
           "type": "json"
         }
       }

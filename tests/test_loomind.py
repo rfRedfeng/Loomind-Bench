@@ -669,7 +669,7 @@ def test_custom_pages_isolation(tmp_path: Path):
         assert r_css.status_code == 200
         assert "custom-hook-marker" in r_css.text
 
-        # Generic idea plugin ingestion merges items without hardcoded plugin names in core
+        # Collector snapshots do not grant permission to create business ideas
         r_ing = client.post(
             "/api/v1/ingest/markdown-notes",
             json={
@@ -682,7 +682,8 @@ def test_custom_pages_isolation(tmp_path: Path):
         )
         assert r_ing.status_code == 200
         ideas = db.list_ideas()
-        assert any(i["slug"] == "hooked-idea" and i["source"] == "markdown-notes" for i in ideas)
+        assert not any(i["slug"] == "hooked-idea" for i in ideas)
+        assert db.get_plugin_data("markdown-notes")["payload"]["kind"] == "ideas"
 
 
 def test_mcp_v2_modern_protocol_and_healthz(tmp_path: Path):

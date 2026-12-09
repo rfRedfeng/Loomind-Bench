@@ -18,6 +18,7 @@ TSX 组件。写在这里的每个值都必须是一个以 / 开头的路径。
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional
 
@@ -143,21 +144,21 @@ def resolve_path(data: Any, path: str) -> Any:
     """按 JSON Pointer 取子路径。空路径返回整份数据。"""
     if path == "":
         return data
+    if not isinstance(path, str) or not path.startswith('/') or re.search(r'~(?![01])', path):
+        raise BindingError('invalid JSON Pointer')
     cur = data
-    for part in path.lstrip("/").split("/"):
-        if part == "":
-            continue
-        part = part.replace("~1", "/").replace("~0", "~")
+    for raw in path[1:].split('/'):
+        key = raw.replace('~1', '/').replace('~0', '~')
         if isinstance(cur, dict):
-            cur = cur.get(part)
-        elif isinstance(cur, list):
-            try:
-                cur = cur[int(part)]
-            except (ValueError, IndexError):
+            if key not in cur:
                 return None
+            cur = cur[key]
+        elif isinstance(cur, list) and re.fullmatch(r'0|[1-9][0-9]*', key):
+            index = int(key)
+            if index >= len(cur):
+                return None
+            cur = cur[index]
         else:
-            return None
-        if cur is None:
             return None
     return cur
 

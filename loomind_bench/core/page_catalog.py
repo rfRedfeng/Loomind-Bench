@@ -64,17 +64,24 @@ def page_catalog(page_store) -> dict[str, Any]:
         except Exception:
             layout_revision = None
             layout_source = "unavailable"
-        data_snapshot = page_store.read_data(page_id)
-        data_revision = int(data_snapshot.get("revision") or 0)
-        data_version = _digest(data_snapshot.get("data"))
+        data_revision = None
+        data_version = None
         data_source = ("business" if page_id in PAGE_FACT_SOURCES
                        and page_id not in {"connections", "settings"} else "page-kv")
+        try:
+            with page_store.db._connect() as conn:
+                row = conn.execute("SELECT revision,updated_at FROM site_kv WHERE key=?", ("page:" + page_id,)).fetchone()
+            if row:
+                data_revision = int(row["revision"])
+                data_version = _digest([data_revision, row["updated_at"]])
+        except Exception:
+            data_source = "unavailable"
         definition_revision = str(record.get("revision") or "1")
         binding_revision = _digest(bindings)
         version = _digest({
             "definition": definition_revision, "bindings": binding_revision,
             "layout": layout_revision, "data_revision": data_revision,
-            "data_version": data_version,
+            "data_version": data_version, "data_state": ("unavailable" if data_source == "unavailable" else "metadata_only" if data_version is not None else "on_demand"),
         })
         entries.append({
             "id": page_id, "route": record.get("route", ""),
@@ -83,7 +90,7 @@ def page_catalog(page_store) -> dict[str, Any]:
             "binding_source": binding_source, "binding_revision": binding_revision,
             "layout_source": layout_source, "layout_revision": layout_revision,
             "data_source": data_source, "data_revision": data_revision,
-            "data_version": data_version,
+            "data_version": data_version, "data_state": ("unavailable" if data_source == "unavailable" else "metadata_only" if data_version is not None else "on_demand"),
             "data_sources": PAGE_FACT_SOURCES.get(page_id, []), "version": version,
         })
     entries.sort(key=lambda item: (item["kind"] == "system", item["id"]))

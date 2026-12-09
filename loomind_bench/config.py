@@ -6,7 +6,7 @@ import os
 from pathlib import Path
 from typing import Dict, List, Literal, Optional, Union
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from zoneinfo import ZoneInfo
 
 DEFAULT_BANNED_PHRASES: List[str] = [
@@ -84,13 +84,33 @@ class CustomPageConfig(BaseModel):
         return str(self.label or self.id)
 
 
+class AgentCredential(BaseModel):
+    token: str = Field(min_length=1)
+    role: Literal["read", "write"] = "read"
+    resources: List[str] = Field(default_factory=list)
+
+
 class AuthConfig(BaseModel):
     enabled: bool = False
     user_token: str = ""
     read_token: str = ""
     write_token: str = ""
     collector_tokens: Dict[str, str] = Field(default_factory=dict)
+    agents: Dict[str, AgentCredential] = Field(default_factory=dict)
     cookie_name: str = "loomind_k"
+
+    @model_validator(mode="after")
+    def distinct_credentials(self):
+        import re
+        tokens = [t for t in (self.user_token, self.read_token, self.write_token) if t]
+        tokens.extend(t for t in self.collector_tokens.values() if t)
+        for agent_id, credential in self.agents.items():
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", agent_id):
+                raise ValueError("invalid Agent credential ID")
+            tokens.append(credential.token)
+        if len(tokens) != len(set(tokens)):
+            raise ValueError("workspace, Agent and collector credentials must be distinct")
+        return self
 
 
 class RedactRule(BaseModel):

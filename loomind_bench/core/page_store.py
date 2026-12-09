@@ -217,6 +217,7 @@ class PageStore:
                         (json.dumps(data, ensure_ascii=False), now, new_rev, key),
                     )
 
+        self.db._publish("page_data", {"page_id": page_id, "revision": new_rev})
         return {
             "ok": True,
             "page": page_id,

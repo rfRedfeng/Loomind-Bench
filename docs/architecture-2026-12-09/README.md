@@ -1,10 +1,10 @@
 # Loomind-Bench 产品与架构方案（统一评审稿）
 
-更新日期：2026-12-09。基线标识：`LB-BASE-2026-12-09`。局部修订：`semantic-index-r2`（轻量向量检索组件定位与范围收缩）、`r0-slim-r1`（R0 范围收紧与首批清理）。
+更新日期：2026-12-09。基线标识：`LB-BASE-2026-12-09`。局部修订：`semantic-index-r2`（轻量向量检索组件定位与范围收缩）、`r0-slim-r1`（首批清理）、`r0-harden-r2`（已启用链路收口与功能收缩）。
 
-**当前版本为需求与架构实施基线，F6 记录 R0 首切片的实际进展。** 已确认产品需求、职责、安全原则及 R0–R5 路线；尚未冻结具体接口表达、最终 Agent 构建协议、历史保留和性能预算。新信息协作 Runtime、整理游标及高层构建接口仍属设计目标，不因基线冻结而变为已实现或已验收。
+**当前版本为需求与架构实施基线，F6 记录 R0 限定范围的实际进展。** 已确认产品需求、职责、安全原则及 R0–R5 路线；尚未冻结具体接口表达、最终 Agent 构建协议、历史保留和性能预算。新信息协作 Runtime、整理游标及高层构建接口仍属设计目标，不因基线冻结而变为已实现或已验收。
 
-这是唯一需求与架构入口，保持 A–G 结构，保留现有审计、数据安全和运行可靠性原则。轻量向量组件的定位与边界按 `semantic-index-r2` 保留；本轮按 `r0-slim-r1` 收紧 R0，只落实已有链路的安全修补、无引用及重复代码清理，复用并保留在用功能。已执行内容及验证限制见 F6 和附录，按 F7 管理后续状态；不重建整体架构、不修改真实实例或周期任务，不改变 R1 待办首切片、Alpha 门槛或 SQLite 唯一权威业务数据源，不开展向量组件实现。
+这是唯一需求与架构入口，保持 A–G 结构，保留现有审计、数据安全和运行可靠性原则。轻量向量组件的定位与边界按 `semantic-index-r2` 保留；本轮按 `r0-harden-r2` 处理已启用链路的授权、确认、配置、通知与安装问题，并收缩无引用及重复功能，复用并保留在用业务。已执行内容及验证限制见 F6 和附录，按 F7 管理后续状态；不重建整体架构、不修改真实实例或周期任务，不改变 R1 待办首切片、Alpha 门槛或 SQLite 唯一权威业务数据源，不开展向量组件实现。
 
 > 记录应当即时，整理应当持续，联想应当开放，创造应当高效，运行应当可靠。
 
@@ -129,19 +129,19 @@
 | 无应用的记录 | [actions.py](../../loomind_bench/core/business_ops/actions.py)、[ideas.py](../../loomind_bench/core/business_ops/ideas.py) 允许空 project_slug；隔离创建成功 | 可复用，不从零开始；无通用收集箱、表格捕获或统一信息引用 |
 | 标准操作 | [operations.py](../../loomind_bench/core/operations.py)、[common.py](../../loomind_bench/core/business_ops/common.py) 有白名单、CAS、事务回执、事件 | 复用共同提交；不能为了捕获再开无校验写入口 |
 | 数据归属 | [resources.py](../../loomind_bench/core/resources.py) 是固定资源目录；[identity.py](../../loomind_bench/core/identity.py) grants 为资源集合 | `owner_app` 只是上一轮目标模型，不是当前数据库字段；新增明确工作空间拥有者，保留资源授权 |
-| 信息保真 | ideas 有 body/notes/summary_source，项目有进展及详情；无通用原文版本与派生关系 | `summary_source` 不能证明用户确认；原话被旧文风拒绝已复现，需限域旧校验 |
-| 决策确认 | [decisions.resolve](../../loomind_bench/core/business_ops/decisions.py) 接受有写权限者提交的非空 confirmation 文本，前轮合成 Agent 调用可置为 resolved | 没有独立人类确认凭据；文本依据不等于可信批准，新确认状态必须检查授权及真实确认来源 |
+| 信息保真 | 本轮取消思想正文、决策资料上的工程口吻限制，类型/长度检查保留；没有通用原文版本与派生关系 | 原话可保留；通用来源/历史版本仍按 R1/R2 补充，不伪造用户确认 |
+| 决策确认 | resolve 和撤回已确认状态检查真实主体及能力；Agent 的 confirmation 字符串不能代替批准 | 签名浏览器会话、可信本地管理或明确 confirm 能力才可确认；授权与版本均需满足 |
 | 来源和关系 | source 多为 mcp/http/plugin 标记，关联主要为 project_slug | 无通用证据定位、跨类型关系、用户修正/取代语义；要补轻量引用，不建图谱 |
 | 增量整理 | events 有递增 ID、摘要及 actor；timeline 按 days 读取 | 无整理检查点、稳定上界、版本快照和失败提交协议；事件 ID 本身不是完整增量能力 |
-| 上下文 | [context_snapshot.py](../../loomind_bench/core/context_snapshot.py) summary/full；逐资源读取后 Python 切片 | 无 since/字段投影/搜索/跨类型索引；ideas 单条读还会读取所有笔记；取消默认全量先读 |
+| 上下文 | MCP 默认 context 改为 summary，详情按需读取；目录仅取定义/版本元数据，不读取每页业务正文 | 普通资源数组仍有先读再分页的历史实现，SQL 有界读取属于后续优化；不声称完整新索引已实现 |
 | 全文检索 | 当前表中 FTS 表数为 0；List 搜索只在已加载数组内 | 本机 SQLite 支持 FTS5，但工程尚未接入；中文检索须另做样本验证 |
 | 向量检索 | 现有审计未提供已实现的向量组件、Embedding 接口或真实检索质量证据 | R2 新增可选信息语义发现组件；安装、增量、权限、降级及收益均待验证，不列为现状 |
-| MCP | [mcp.py](../../loomind_bench/agent/mcp.py) 实际 17 工具、4 resource；默认指令要求先 context 再记录再回读，context resource 用 full | 简单创建多余往返；按任务选择上下文，简洁写入可直接用回执核验；不擅自撤掉读取/并发前提 |
+| MCP | 现有工具复用统一操作和身份；默认说明取消每条记录先全量上下文/认领项目的流程；SDK 2.3 已验证 | 全工作区兼容工具对受限凭据拒绝，受限主体走 loomind_data/context；按需使用项目工具 |
 | SDK/HTTP | [sdk.py](../../loomind_bench/sdk.py)、[sdk_domains.py](../../loomind_bench/sdk_domains.py)、[data_api.py](../../loomind_bench/web/data_api.py) 统一操作但单请求同步客户端 | 无批量读/变更窗口/字段投影；request_id 可自动生成，但调用方重试需保留；保留并扩展 |
-| UI/Workbench | [PageHost](../../web/src/page-system/PageHost.tsx) 查看态也建 usePanelEditor；[types.ts](../../web/src/page-system/types.ts) 无通用 emit/Action | 分离使用与维护；现有 actions 是行动项数据，不是通用动作执行器 |
+| UI/Workbench | 查看态使用轻量展示组件；进入编辑后再加载原编辑器及组件目录；清除 10 个无引用旧模块 | 保留已用布局/主题、取消/保存和业务交互，不扩建新画布或新应用框架 |
 | Skills | content-ops 要 status/claim；setup 有两小时 cron 例子；dev-spec 仍以 Jinja/旧路径为准；page 写八组件而当前有十五 | 周期例子不是已运行整理；修正规则漂移、渐进加载，原文捕获不套工程客观文风 |
 | 测试 | B/C/D 三模块前轮 **18 passed** | 覆盖现有操作，不覆盖新收集箱、增量周期、联想或模型成本；不能当新闭环验收 |
-| 开源 | MIT LICENSE、demo、CLI、安装及 i18n 存在；export-oss 仍复制旧 `loomind` 目录 | 隔离导出缺核心包、LICENSE、README；隐私测试扫描目标也有旧包名，不能据其通过宣称干净 |
+| 开源 | export-oss 改为导出 loomind_bench、README、LICENSE 及必要资源；补安装后 demo 初始化资源 | 源码导出、wheel/sdist 和干净环境验证见 F6；真实发布、全 Git 历史及第三方资产审查不据此自动通过 |
 
 “工具多”尚未被前轮模型实验判定为瓶颈：17 个工具定义在本机 MCP 1.26 环境序列化合计 17,044 UTF-8 字节，只是静态载荷；真实宿主是否全部注入、对应 token 数和模型成本均未测。
 
@@ -155,7 +155,7 @@
 | `components/` 基础 UI、`States`、Markdown 处理 | 保留 | 提取稳定表现能力；继续处理空态、错误和长内容 |
 | `standard/` 展示组件 | 重构 | 复用实现，补 propsSchema、events、布局/溢出约定；业务措辞移到模板或配置 |
 | `component-manifest.json`、`component_registry.py`、清单检查 | 重构 | 已有共享清单和 renderer ID 检查；扩展契约并禁止标准/自定义 ID 冲突 |
-| `PageHost.tsx`、`Widget.tsx` | 重构 | 从页面整包数据转向查询结果和动作上下文；查看态不依赖编辑器 |
+| `PageHost.tsx`、`Widget.tsx` | 查看/维护已分离；其余分阶段 | 查看态不创建编辑草稿、不请求组件目录；PageEditor 按需加载并复用旧编辑器，查询/动作新协议仍按后续阶段 |
 | `Dashboard`、`Inspector`、`RegionTools`、配置导入导出 | 简化 | 放入维护入口，保留结构、依赖、预览、诊断及必要的版本操作 |
 | `PanelCanvas`、`usePanelEditor`、`editor.ts` 精确布局部分 | 冻结 | 拆成 legacy canvas；停止扩展拖拽、像素尺寸及双断点编辑 |
 | `regions.py`、`layout.py`、前端对应校验 | 冻结 | 继续解释 v1 页面；新流式布局不再依赖碰撞和坐标校验 |
@@ -184,7 +184,7 @@
 | `seed.py`、`examples/demo` | 保留 | 作为内置业务示例；补通用应用模板，启动不再强制展示全部业务页 |
 | `CustomPage`、`CustomBlocks`、整页 JSX/IIFE 路径 | 冻结 → 废弃 | 迁移后移除整页默认开发方式；可信自定义组件保留独立扩展路径 |
 | 旧 SSR 辅助函数、模板提取器及重复定义 | 首批已清理 | 移除无调用的 `_safe_next_url` / `_html_guard`、无用导入、Jinja2 直接依赖/旧模板提取规则，以及重复的 collector 身份函数和 SDK 详情删除方法；复用现有鉴权、React shell、gettext 和保留的等价实现 |
-| 已无引用的固定导航、包装页及旧 Jinja 配置字段 | 废弃候选 | 本轮保留仍参与旧页面发现/读取的配置字段；其他候选先核对调用与兼容路径，再按实际无引用证据清理 |
+| 无引用固定导航、旧主题、包装页与过量测量组件 | 已清理 | 删除 nav/theme、ListRow/PageHeader、FitEntries 和五个无引用页面包装，共 10 个模块；现有业务路由、主题与页面保留，由统一宿主管理。旧配置兼容字段仍保留 |
 | 4 个仓库 Skills、README 和旧设计文档 | 重构 | 现行设计统一入口；描述实际旧接口的文档按兼容路径管理；新构建/维护流程统一引用能力 Schema |
 | 应用发布、通用数据集、Action、有限 Logic、授权能力及版本恢复 | 新增 | 现有代码中没有完整通用实现；不能用同名表或配置备份代替 |
 | `tests/` | 保留 / 扩展 | 保留已有事务测试；淘汰旧 SSR 和过时 MCP 假设，加入真实应用闭环 |
@@ -195,19 +195,19 @@
 
 | 编号 | 既有发现 | 处理状态及修复门槛（未注明本轮者沿用前轮） |
 |---|---|---|
-| F01 | 未注册 todo.tasks 无法创建 | 固定资源分派仍在；前轮 workspace.inbox 创建也返回 resource_not_found |
-| F02 | 独立 update_component 无调用者 CAS，旧 Props 可覆盖新值 | [更新接口](../../loomind_bench/core/page_components.py#L326) 仍无版本参数；整体编辑事务不能替代调用者 CAS |
-| F03 | PageStore 直接写不通知，HTTP 另行补发 | [write_data](../../loomind_bench/core/page_store.py#L142) 仍直接返回；新信息通道须统一提交后通知及重同步 |
+| F01 | 未注册 todo.tasks 无法创建 | 属 R1 新记录入口目标；R0 继续复用 actions，不新建万能资源框架 |
+| F02 | 独立 update_component 无调用者 CAS，旧 Props 可覆盖新值 | 已修：HTTP/MCP 局部配置写入须携带读取的 config_revision，在共同文件锁内比较；直接 update_component 也要求版本，冲突拒绝 |
+| F03 | PageStore 直接写不通知，HTTP 另行补发 | 已修：提交后在 PageStore 发出唯一通知，移除 HTTP 重复补发；传入现有 DB 时复用同一 EventBus |
 | F04 | 上下文非数组分支绕过清洗 | 本轮 R0-01 已改为返回清洗/裁剪后的 data，复用既有规则；summary/full、JSON/TXT 合成敏感字段回归通过，范围与环境见 F6 |
 | F05 | llms-full.txt 被 SPA shell 返回 HTML | 本轮 R0-01 已将路径纳入 [机器路由白名单](../../loomind_bench/web/server.py)，HTTP 验证匿名拒绝、合法凭据获得 text/plain，普通页面仍返回 React shell |
-| F06 | 标准/自定义组件同 ID 导致前后端不一致 | [注册表](../../loomind_bench/core/component_registry.py)、[前端选择](../../web/src/page-system/components.ts) 需拒绝冲突 |
-| F07 | Python Pointer 跳过空路径段 | [后端](../../loomind_bench/core/page_bindings.py)、[前端](../../web/src/page-system/validation.ts) 需统一 RFC 6901 解释 |
-| F08 | 损坏单页 data.json 可使目录读取失败 | [page_catalog](../../loomind_bench/core/page_catalog.py) 仍读每页数据；新索引不以加载全部原文为前提，并隔离错误 |
-| F09 | collector 的 ideas payload 能写全局业务 | [ingest_plugin](../../loomind_bench/core/db.py#L1287) 仍有导入分支；插件上报授权不能兼作业务写授权 |
-| F10 | 未注册 Props 被接受 | [page_editor](../../loomind_bench/core/page_editor.py) 仍缺完整 Props 契约；新注册和发布均需验证 |
-| F11 | 项目输出超出发现接口 recordSchema | [资源声明](../../loomind_bench/core/resources.py)、[项目输出](../../loomind_bench/core/business_ops/projects.py) 仍不一致；补契约测试 |
+| F06 | 标准/自定义组件同 ID 导致前后端不一致 | 已修：注册表拒绝标准 ID 冲突；自定义渲染仍是可信代码扩展，不宣称代码沙箱 |
+| F07 | Python Pointer 跳过空路径段 | 已修：保留空键、规范解码转义，拒绝非法数组属性；Python 与前端有效/非法样本分别验证 |
+| F08 | 损坏单页 data.json 可使目录读取失败 | 已修：目录不读取业务正文，只返回可得元数据及 metadata_only/on_demand 状态；坏数据不拖垮目录，正文按需读取时单独处理 |
+| F09 | collector 的 ideas payload 能写全局业务 | 已移除自动导入旁路：上报只保存快照/健康/回执；业务写入需另经资源授权及统一操作，已有记录保留 |
+| F10 | 未注册 Props 被接受 | 已修：复用 configFields/propsSchema 限定字段、类型及选项，编辑、局部组件修改和静态发布均校验；补实际使用的旧字段声明 |
+| F11 | 项目输出超出发现接口 recordSchema | 已修：按实际项目输出补齐声明字段和类型，合成项目的列表/详情响应逐项通过 recordSchema 验证 |
 
-除注明的隔离复现外，本表不声称前轮重跑全部 11 个探针。还需继续处理共享 legacy:writer、全局 SSE、旧入口全局读写和可信自定义代码边界；新的工作空间共享不能掩盖这些风险。前端连接字段与后端 health/consecutive_failures 等不一致的旧审计也保留为契约漂移待修项。
+本轮已用独立 auth.agents 凭据映射到 Principal/resource_grants，HTTP/MCP 共用；受限主体不能走旧全工作区接口或全局 SSE，避免旁路泄漏，旧读写 token 仅保留明确的工作区兼容能力。真实实例需自行配置独立凭据；本轮未修改实例。可信自定义代码继续按既定信任边界运行；未来应用/逐行授权及未启用能力不计为已实现。
 
 ## C. 精简架构、数据归属与可靠运行
 
@@ -682,34 +682,39 @@ Alpha 可在对应 R0 和待办等已声明 R1 能力通过后发布，不等待
 
 各实验记录样本、模型/宿主/缓存、真实成本、业务质量与安全；无显著或可解释收益就停止/缩小，不纳入核心。程序化代码在外部宿主受控工具环境或独立隔离试验中执行，Loomind 普通服务端不接收任意代码；外部工具逐次仍需可信授权。采用前需核算沙箱、诊断、版本与恢复成本，不因一段短演示决定开发新语言。
 
-### F6. R0 首切片与首批清理进展
+### F6. R0 限定范围收口与功能收缩进展
 
-**R0-01：上下文清洗与机器路由修复，已实现并在下述环境通过定向回归。** 非数组分支复用既有清洗/摘要投影结果返回 data，保留 revision/as_of；SPA 白名单补充 `/llms-full.txt`，仍由原上下文路由负责鉴权和文本生成。没有新增清洗框架或第二条上下文实现。此状态只覆盖 R0-01，不代表 R0 整体完成、目标依赖安装或发布验收通过。
+**本轮已实现当前启用范围的 R0 修正与首批功能收缩，并完成下述独立验证。** R0-01 的上下文清洗/机器路由和首批重复代码清理已经保留；本轮不开发通用新 Runtime、不迁移真实业务数据，R1 待办闭环及 R2 可选向量组件仍待各自阶段实施。
 
-| 项目 | 约束 |
+| 交付项 | 实际行为与复用边界 |
 |---|---|
-| 修改范围 | [context_snapshot.py](../../loomind_bench/core/context_snapshot.py)、[server.py](../../loomind_bench/web/server.py) 的相关分支，及 [phase_d](../../tests/test_ai_channel_phase_d.py) / [phase_a](../../tests/test_ai_channel_phase_a.py) 的相关回归；新增断言优先放入现有模块 |
-| 交付行为 | 数组和非数组、summary/full、JSON/TXT 路径均按既定清洗规则返回；usage 摘要保留预期裁剪；机器 full 文本入口不再被 SPA HTML 掩盖 |
-| 安全验收 | 合成嵌套敏感字段不出现在相应响应；授权资源过滤及禁止读取目标的行为不退化；开启认证时匿名文本请求被拒，合法凭据获得正确文本类型和内容 |
-| 兼容验收 | 保留允许业务字段、版本、分页和来源；普通页面仍由 SPA 处理；现有相关上下文及鉴权测试通过，失败须区分环境/旧协议假设与产品回归 |
-| 验证方法 | 临时实例及合成 marker，经真实 ASGI HTTP 和直接上下文调用核验；不得使用真实私密资料证明过滤；记录实际命令、环境和结果 |
-| 不纳入任务 | 不重写权限模型/SDK/Skills/前端，不引入新清洗框架、不修改业务数据、不宣称解决所有泄漏或完成 R0；其他风险继续按 F2 启用门槛处理 |
+| 身份与权限 | auth.agents 用独立 token/role/resources 映射既有 Principal，HTTP/MCP 同义；凭据 ID 决定身份，显示标签不能伪造主体；配置文件修改后需重启生效 |
+| 旧入口收口 | 受限 Agent 使用统一 data/context；旧状态、页面维护、全局 SSE 等工作区接口拒绝受限凭据。保留在用的工作区兼容能力，不宣称新应用/逐行授权已支持 |
+| 采集与可信确认 | 移除上报自动写 ideas 的旁路，快照及已有业务数据保留；确认或重新打开已确认决策需要可信主体/确认能力，Agent 文本不能自行批准 |
+| 配置与派生状态 | 复用现有文件事务做调用者 CAS；复用组件声明校验 Props 和 ID；统一 Pointer；数据写后共同通知，目录只读元数据，不扫描正文 |
+| 功能收缩 | 清除 10 个无引用旧模块及 3 个无调用的前端写入包装；查看态移除编辑草稿、拖拽监听和组件目录请求，维护能力按需加载。思想/决策资料不再强制工程口吻，工程进度原有规则与全部结构约束保留 |
+| 依赖与安装 | React 18 保留，React Router 更新至 7.18.7、Vite 至 6.4.6，npm 审计当前无告警；修 source export 缺包/README/LICENSE，单一 demo 来源随发行包安装，支持离开源码目录 init --demo |
 
-**同批清理（已实现）：**
+**验证证据：**
 
-| 清理对象 | 依据与复用方式 |
-|---|---|
-| 旧 SSR 辅助函数与无用导入 | 仓库无调用 `_safe_next_url` / `_html_guard`，React shell 与现有 API 鉴权继续承担实际职责 |
-| 重复 collector 身份函数及 SDK 详情删除方法 | 两处各有等价重复定义，分别保留唯一实现；Principal/resource_grants 及 SDK 调用契约不变 |
-| Jinja2 直接依赖与模板提取规则 | 生产包已无 Jinja 模板渲染调用；移除模板提取分支，Babel 扫描包名修正为 loomind_bench，保留现有 Python/gettext 消息及目录检查 |
+- 干净虚拟环境、不继承系统包，MCP 2.3.0 / FastAPI 0.166.0 / Pydantic 2.14.4 下，R0、phase A–E、会话、页面与主题定向回归 **89 passed**；此前 MCP discover 的环境缺口已补齐，不再作为排除项。
+- 前端共享清单、TypeScript、Vite 构建与主题检查通过；Pointer 的空键、转义及非法数组索引/属性分别核验。
+- 本机合成实例在 1440 和 390 宽度验证普通查看不请求组件目录/编辑器分块，编辑/取消/保存、退出编辑后窗口缩放、写后 SSE 刷新、项目详情链接与想法路由正常，无浏览器 JS 错误及测试页面横向溢出。查看/维护分离参考 Modern Web Guidance 的按需加载实践。
+- source export、wheel/sdist 的核心包、README、LICENSE、前端分块及受控私密产物边界检查通过；在干净环境安装 wheel 后，离开源码目录完成 init --demo、doctor、应用生命周期、前端资源加载和 HTTP/MCP 权限验证；pip check 无依赖冲突。
 
-本轮保留有真实调用的 `legacy_operations.py`、CustomPage/CustomBlocks、PanelCanvas/usePanelEditor、页面事务/恢复及旧配置兼容字段，不凭名称删除模块或重写在用功能。没有修改前端源码、真实数据、SDK/MCP 工具体系或业务写入协议。
+可复现的定向回归：
 
-**实际验证：** 在 Python 3.12.3、pytest 9.0.3、httpx 0.28.1、FastAPI 0.137.1、MCP SDK 1.26.0 环境，phase A（除 discover）、B/C/D 及浏览器会话定向回归 **24 passed**；新增 3 个用例先复现失败、修复后通过。检查保留的 61 条 gettext 源消息，目录检查无错误；另在阻止 Jinja2 导入的临时实例中验证应用 lifespan、health、页面目录、React shell 和 full 文本正常。MCP `server/discover` 用例单独运行仍失败，原因为 SDK 1.26 不接受该请求，而项目要求 mcp>=2.0.0；未削弱用例或更改协议，本轮不是目标依赖环境的完整验收。
+```bash
+python -m pytest -q tests/test_r0_hardening.py \
+  tests/test_ai_channel_phase_a.py tests/test_ai_channel_phase_b.py \
+  tests/test_ai_channel_phase_c.py tests/test_ai_channel_phase_d.py \
+  tests/test_ai_channel_phase_e.py tests/test_user_session.py \
+  tests/test_panel_editor.py tests/test_page_system.py tests/test_theme_packages.py
+```
 
-**Git 记录与提交前验证：** 在 `codex/r0-slim-and-vector-scope` 分支将必要的既有基础与本轮修正分开记录；基础提交为 `c76ed87`。仅以原 Git 文件及待提交内容构建隔离目录，运行上述定向用例并补充 phase E，结果为 **30 passed、1 deselected**；不依赖工作区其他未提交修改。MCP discover 的既有 SDK 限制仍保留，未推送、部署或声明完整可用性验收。
+路由与构建工具版本调整依据官方 [React Router 安全公告](https://github.com/remix-run/react-router/security/advisories/GHSA-x8j4-g9rr-8j87)及 [Vite 安全公告](https://github.com/vitejs/vite/security/advisories/GHSA-rq7h-c2jc-7f22)，不是整体前端架构迁移。
 
-**后续 R0（仍待实现/验证）：** 先补 collector 上报/业务写授权隔离和独立主体最小映射；可信确认、配置 CAS/组件契约及授权通知仅在相应路径启用前处理；export-oss 缺包/README/LICENSE 和目标依赖安装继续作为公开发布前门槛。各项复用现有实现逐个提交和验收，不为此先建设通用新框架。R1 第一个产品任务仍只做待办闭环（F2），高层构建实验仍在必要安全前置后并行。
+本轮没有接入真实私密资料、外部模型、真实周期任务或生产部署。全量历史测试中旧 SSR/旧接口假设、全部 Git 历史及第三方资产许可的完整发布审查不由上述定向结果代替。后续进入 R1 的待办纵向切片，继续复用 actions 和共同操作，不把向量、完整编辑器重写或应用发布引擎变成前置。
 
 ### F7. 基线维护、状态与 Agent 交接
 
@@ -719,7 +724,7 @@ Alpha 可在对应 R0 和待办等已声明 R1 能力通过后发布，不等待
 |---|---|
 | 已确认需求 | 本基线明确的人/业务目标及不可削弱的约束；不等于已经实现 |
 | 设计目标 | 有方向或候选方案，具体实现/契约待开发和实验；本轮新增能力主要处于此状态 |
-| 正在实现 | 有明确任务、修改范围和当前进展；R0 首切片与首批清理的实际状态见 F6，不扩展为其他目标已实现 |
+| 正在实现 | 有明确任务、修改范围和当前进展；当前 R0 限定范围结果见 F6，不扩展为 R1/R2 或其他目标已实现 |
 | 已实现但未验证 | 代码存在，所声明路径尚缺独立运行或业务验收 |
 | 已通过验收 | 对应版本、范围、环境和实际业务证据齐全；不能由局部单测推广成全平台通过 |
 | 暂缓实现 | 已记录原因、依赖与恢复条件，仍保留需求；不得悄悄当成取消 |
@@ -823,6 +828,10 @@ R2 仅验证 E2.1 的最小职责，不扩大为 Agent 长期记忆、完整 RAG
 ## 附录：核验依据、结果与未测范围
 
 本轮 R0 的新增验证见下节及 F6；其余旧审计结果分别保留历史标签。历史 18 项/67 项通过不计为本轮新增证据。
+
+### R0 当前收口记录
+
+`r0-harden-r2` 仅处理已启用链路及有证据的功能收缩。F6 是当前交付与验证入口；本轮以不继承系统包的干净虚拟环境运行定向回归，89 passed（最终重跑 12.15 秒）。source export、wheel/sdist 构建及仓库外安装运行检查通过；桌面/窄屏合成实例验收通过。仅操作临时演示实例，未修改真实实例、启动模型或调整周期任务。下方 r0-slim-r1、semantic-index-r2 和早期审计均为对应历史记录，不将旧环境失败或旧“待修”结论当成当前结果。
 
 ### R0 收紧与首批清理记录
 

@@ -54,7 +54,7 @@ def _normalize(entry: Dict[str, Any], source: str) -> Optional[Dict[str, Any]]:
         out["inputs"] = inputs
     else:
         out["inputs"] = {"data": entry.get("dataSchema") or {}}
-    for key in ("dataSchema", "minSize", "maxSize", "defaultSize", "heightModes", "defaultHeightMode", "autoMaxHeight", "configFields", "inputAlternatives"):
+    for key in ("dataSchema", "minSize", "maxSize", "defaultSize", "heightModes", "defaultHeightMode", "autoMaxHeight", "configFields", "propsSchema", "inputAlternatives"):
         if key in entry:
             out[key] = entry[key]
     return out
@@ -98,6 +98,8 @@ class ComponentRegistry:
                     entry = dict(entry, id=d.name)
                 norm = _normalize(entry, "custom")
                 if norm:
+                    if norm["id"] in out:
+                        raise RegistryError("component_id_conflict", "自定义组件不能覆盖标准组件 ID：" + norm["id"])
                     out[norm["id"]] = norm
         return out
 

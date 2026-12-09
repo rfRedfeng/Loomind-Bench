@@ -1309,13 +1309,6 @@ class LoomindDB(ConnectionsMixin):
         report_hash = hashlib.sha256(json.dumps(report_doc, ensure_ascii=False, sort_keys=True,
                                                 separators=(",", ":")).encode("utf-8")).hexdigest()
 
-        if status in ("ok", "partial") and payload.get("kind") == "ideas":
-            for item in payload.get("items") or []:
-                if isinstance(item, dict) and item.get("title"):
-                    try:
-                        legacy_stage(item.get("stage"), item.get("stage_code"), default="untriaged")
-                    except ValueError as exc:
-                        raise StyleValidationError([issue("validation.enum", "stage")]) from exc
         with self._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
@@ -1357,42 +1350,6 @@ class LoomindDB(ConnectionsMixin):
                         (pid, json.dumps(payload or {}, ensure_ascii=False), status, error, now_iso),
                     )
 
-                # If a plugin pushes idea documents (kind == 'ideas' + items list), merge safely into ideas table
-                if status in ("ok", "partial") and isinstance(payload, dict) and payload.get("kind") == "ideas" and isinstance(payload.get("items"), list):
-                    for it in payload["items"]:
-                        if not isinstance(it, dict) or not it.get("title"):
-                            continue
-                        islug = it.get("slug") or _slugify(it["title"], "idea")
-                        proj_slug = self.resolve_project_slug(conn, it.get("project") or "") if it.get("project") else ""
-                        conn.execute(
-                            """
-                            INSERT INTO ideas (slug, title, type, stage, project_slug, summary, body, shelved, source, summary_source, created_at, updated_at, revision)
-                            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'plugin', ?, ?, 1)
-                            ON CONFLICT(slug) DO UPDATE SET
-                                title = excluded.title,
-                                body = CASE WHEN excluded.body != '' THEN excluded.body ELSE ideas.body END,
-                                summary = CASE WHEN ideas.summary = '' THEN excluded.summary ELSE ideas.summary END,
-                                summary_source = CASE WHEN ideas.summary = '' AND excluded.summary != '' THEN 'plugin' ELSE ideas.summary_source END,
-                                updated_at = excluded.updated_at,
-                                revision = ideas.revision + 1
-                            WHERE ideas.title != excluded.title
-                               OR (excluded.body != '' AND ideas.body != excluded.body)
-                               OR (ideas.summary = '' AND excluded.summary != '')
-                            """,
-                            (
-                                islug,
-                                it["title"],
-                                it.get("type") or "",
-                                legacy_stage(it.get("stage"), it.get("stage_code"), default="untriaged"),
-                                proj_slug,
-                                it.get("summary") or it.get("excerpt") or "",
-                                it.get("body") or "",
-                                1 if it.get("shelved") else 0,
-                                pid,
-                                it.get("date") or now_iso,
-                                it.get("date") or now_iso,
-                            ),
-                        )
 
                 conn.execute(
                     "DELETE FROM collector_receipts WHERE expires_at<=?", (ts,)

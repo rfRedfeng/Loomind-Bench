@@ -35,5 +35,8 @@ include = ["loomind*"]
 [tool.setuptools.package-data]
 loomind_bench = ["webdist/**/*", "web/static/*", "page_system/component-manifest.json", "page_system/pages/*/*.json", "page_system/themes/*.json", "i18n/locales/**/*"]
 
+[tool.setuptools.data-files]
+"share/loomind-bench/demo" = ["examples/demo/site.json", "examples/demo/seed.json"]
+
 [tool.pytest.ini_options]
 pythonpath = ["."]

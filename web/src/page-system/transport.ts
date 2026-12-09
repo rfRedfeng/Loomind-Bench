@@ -1,5 +1,5 @@
 import { api, request } from '../api';
-import type { PageEntry, PageLayout, PagePayload } from './types';
+import type { PageEntry, PagePayload } from './types';
 import type { EditorDocument } from './editor';
 import { standard } from './standard';
 // A static export includes this manifest beside index.html. No backend probes.
@@ -35,10 +35,6 @@ export async function saveEditor(id:string, doc:EditorDocument, revision?:string
   }
   return request(`/api/v1/pages/${encodeURIComponent(id)}/edit`,{method:'PUT',body:JSON.stringify({...doc,revision})});
 }
-export async function saveLayout(id: string, layout: PageLayout, revision: number): Promise<number> {
-  const result = await request<{revision:number}>(`/api/v1/pages/${encodeURIComponent(id)}/layout`, {method:'PUT', body:JSON.stringify({layout,revision})});
-  return result.revision;
-}
 export async function writeData(id: string, data: unknown, revision: number): Promise<number> {
   const result = await request<{revision:number}>(`/api/v1/pages/${encodeURIComponent(id)}/data`, {method:'PUT', body:JSON.stringify({data,revision})});
   return result.revision;
@@ -61,19 +57,4 @@ export function readComponents(): Promise<{components: ComponentCatalogEntry[]}>
     return json<{components:ComponentCatalogEntry[]}>('workspace/components.json').catch(() => ({components:standard}));
   }
   return request("/api/v1/components");
-}
-
-export async function addComponent(id: string, type: string): Promise<{ id: string }> {
-  if (isStatic) throw new Error('静态版本不能新增组件');
-  return request(`/api/v1/pages/${encodeURIComponent(id)}/components`, {
-    method: 'POST',
-    body: JSON.stringify({ type }),
-  });
-}
-
-export async function removeComponent(id: string, componentId: string): Promise<void> {
-  if (isStatic) throw new Error('静态版本不能删除组件');
-  await request(`/api/v1/pages/${encodeURIComponent(id)}/components/${encodeURIComponent(componentId)}`, {
-    method: 'DELETE',
-  });
 }

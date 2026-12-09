@@ -26,6 +26,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
@@ -55,6 +56,8 @@ class TxnError(Exception):
 @contextlib.contextmanager
 def page_lock(pages_dir: Path, page_id: str) -> Iterator[None]:
     """同一次操作的排它锁。锁文件放在页面目录里，跟着页面走。"""
+    if not isinstance(page_id, str) or not re.fullmatch(r'[a-z][a-z0-9_-]{0,39}', page_id):
+        raise TxnError('not_found', '无效页面 ID')
     d = pages_dir / page_id
     d.mkdir(parents=True, exist_ok=True)
     with (d / LOCK_NAME).open("a") as fh:
@@ -224,6 +227,7 @@ def mutate(
     page_id: str,
     mutate_fn: Callable[[Dict[str, Optional[Dict[str, Any]]]], Dict[str, Optional[Dict[str, Any]]]],
     validate_fn: Optional[Callable[[Dict[str, Optional[Dict[str, Any]]]], None]] = None,
+    expected_revision: Optional[str] = None,
 ) -> Dict[str, Any]:
     """在锁内读三份 → 生成新的三份 → 校验 → 提交。
 
@@ -233,6 +237,10 @@ def mutate(
     with page_lock(pages_dir, page_id):
         info = recover(pages_dir, page_id)
         current = read_state(pages_dir, page_id)
+        if expected_revision is not None:
+            from .page_editor import revision
+            if revision(pages_dir, page_id, current) != expected_revision:
+                raise TxnError('conflict', '配置版本冲突，请重新读取后再修改')
         new_state = mutate_fn(current)
 
         if validate_fn is not None:

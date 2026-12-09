@@ -9,7 +9,7 @@ from typing import Any
 
 import jsonschema
 
-from loomind_bench.core.identity import Principal
+from loomind_bench.core.identity import Principal, can_confirm
 from loomind_bench.core.data_shape import shape_of
 from loomind_bench.core.resources import READING_RESOURCE_SCHEMA, get_resource, list_resources, public_definition
 from loomind_bench.core.validator import StyleValidationError, validate_progress_text
@@ -55,7 +55,8 @@ class OperationService:
                     op for op in spec["operations"]
                     if op in ("read", "describe")
                     or (op == "override_release" and "admin" in principal.permissions and write)
-                    or (op != "override_release" and write)
+                    or (op != "override_release" and write
+                        and (not (spec["id"] == "decisions" and op == "resolve") or can_confirm(principal)))
                 ]
                 items.append(definition)
         return {"resources": items}
@@ -71,6 +72,8 @@ class OperationService:
         permission = "read" if operation in ("read", "describe") else "write"
         if not principal.allows(permission, resource_id):
             return _error("forbidden", 403, resource=resource_id, operation=operation)
+        if resource_id == "decisions" and operation == "resolve" and not can_confirm(principal):
+            return _error("human_confirmation_required", 403, resource=resource_id)
         if operation == "describe":
             try:
                 self._check_fields(request, {"operation"})

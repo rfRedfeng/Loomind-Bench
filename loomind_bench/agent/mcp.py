@@ -109,12 +109,11 @@ def get_mcp_runtime_info() -> Dict[str, Any]:
 def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     """Build an MCPServer (v2) or FastMCP (v1 fallback) bound to LoomindDB and SiteConfig."""
     instructions = (
-        "Loomind collaborative workspace MCP server. "
-        "Read loomind://context before changing workspace data. Then read the exact "
-        "resource record and revision, submit one declared operation, and read back "
-        "the committed result. Call loomind_status before picking up work, loomind_claim to lock a project "
-        "(30-minute lease by default), loomind_progress to record validated status updates, "
-        "and loomind_release when finished."
+        "Loomind-Bench exposes workspace records and applications. "
+        "Use loomind_data for scoped discovery and operations. Simple creates can be submitted directly. "
+        "Before changing an existing record, read its exact revision and preserve request_id across retries. "
+        "Use the compact loomind://context only when context is needed, then read details selectively. "
+        "Project claim/progress tools apply to project work, not every record."
     )
     security = _build_security_settings(config)
 
@@ -147,6 +146,10 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         base = Path(cfg_path).parent if cfg_path else Path("instance")
         return PageStore(db, base / "pages")
 
+    def _require_workspace():
+        if "*" not in _current_principal(config).resource_grants:
+            raise PermissionError("Use loomind_data or loomind://context with scoped credentials")
+
     @mcp.tool()
     def loomind_pages() -> Dict[str, Any]:
         """List every page: what it is for, when to update it, and how much data it holds.
@@ -155,6 +158,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         to without the user naming one. `shape` shows how much is already there
         (e.g. "sessions[12] {date, name, sets}") so you do not have to read it all.
         """
+        _require_workspace()
         store = _page_store()
         return {"pages": store.summary()}
 
@@ -165,6 +169,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         Use the revision you get back when writing, so a concurrent change is
         rejected instead of silently overwritten.
         """
+        _require_workspace()
         store = _page_store()
         from loomind_bench.core.page_store import PageError
 
@@ -172,6 +177,8 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
             rec = store.get_def(page_id)
             data = store.read_data(page_id, locale=lc)
             layout = store.read_layout(page_id)
+            from loomind_bench.core.page_editor import revision as config_revision
+            configuration_revision = config_revision(store.pages_dir, page_id)
         except PageError as exc:
             return exc.as_dict()
 
@@ -192,6 +199,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
             "updated": data.get("updated", ""),
             "layout": layout.get("layout"),
             "layout_revision": layout.get("revision"),
+            "config_revision": configuration_revision,
         }
 
     def _registry():
@@ -219,6 +227,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         Call this before adding a component — the `id` you pass as `type` must
         be one of these.
         """
+        _require_workspace()
         try:
             reg = _registry()
         except Exception as exc:  # noqa: BLE001
@@ -238,6 +247,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         component: Optional[Dict[str, Any]] = None,
         binding: Optional[Dict[str, str]] = None,
         layout: Optional[Dict[str, Any]] = None,
+        revision: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Add, change or remove one component on a page.
 
@@ -265,7 +275,10 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
 
         Read the page first with loomind_page() to get its component ids.
         """
+        _require_workspace()
         _require_write()
+        if not isinstance(revision, str) or not revision:
+            return {"ok": False, "reason": "revision_required", "message": "提供 loomind_page 返回的 config_revision"}
         from pathlib import Path
 
         from loomind_bench.core import page_components
@@ -304,6 +317,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
                     region=(layout or {}).get("region"),
                     component_id=component.get("id"),
                     note=component.get("note"),
+                    expected_revision=revision,
                 )
 
             if action == "update":
@@ -322,6 +336,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
                     note=component.get("note"),
                     binding=binding,
                     layout=layout,
+                    expected_revision=revision,
                 )
 
             if action == "remove":
@@ -332,7 +347,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
                         "reason": "missing_id",
                         "message": "remove needs component.id",
                     }
-                return page_components.remove_component(pages_dir, page_id, cid)
+                return page_components.remove_component(pages_dir, page_id, cid, expected_revision=revision)
 
             return {
                 "ok": False,
@@ -366,6 +381,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         Returns the new revision and `shape`, so you can confirm what landed
         without another read.
         """
+        _require_workspace()
         _require_write()
         store = _page_store()
         from loomind_bench.core.page_store import PageError
@@ -393,6 +409,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         Layout is separate from data on purpose: writing data never moves a card
         the user has arranged.
         """
+        _require_workspace()
         store = _page_store()
         from loomind_bench.core.page_store import PageError
         from loomind_bench.core.layout import LayoutError
@@ -419,6 +436,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     @mcp.tool()
     def loomind_status() -> Dict[str, Any]:
         """Get current workspace focus, available projects, active claims, blocked decisions, and recent events."""
+        _require_workspace()
         return present_result(db.get_status(), lc)
 
     @mcp.tool()
@@ -438,7 +456,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     ) -> Dict[str, Any]:
         """Read or change one registered business resource using its declared operation schema.
 
-        Read loomind://context or GET /api/v1/context first. Call with resource_id="*" and operation="list" to discover resources.
+        Call with resource_id="*" and operation="list" to discover permitted resources when needed.
         Use operation="describe" to inspect a resource, "read" to fetch it,
         and the resource-specific write operation for changes. Writes return
         the committed revision and an idempotent receipt.
@@ -514,6 +532,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     @mcp.tool()
     def loomind_timeline(slug: str = "", days: int = 7) -> Dict[str, Any]:
         """Retrieve merged workspace events and git commits over the past N days."""
+        _require_workspace()
         return present_result(db.get_timeline(slug=slug, days=days), lc)
 
     @mcp.tool()
@@ -571,6 +590,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     @mcp.tool()
     def loomind_connections() -> Dict[str, Any]:
         """Read collector health, freshness, source bindings and diagnostics before using collected data."""
+        _require_workspace()
         return db.get_connections()
 
     @mcp.tool()
@@ -633,11 +653,13 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     @mcp.resource("loomind://now")
     def resource_now() -> str:
         """Live JSON snapshot of current focus, available, claimed, blocked, and recent events."""
+        _require_workspace()
         return json.dumps(present_result(db.get_status(), lc), ensure_ascii=False, indent=2)
 
     @mcp.resource("loomind://connections")
     def resource_connections() -> str:
         """Collector and registered-source health as JSON."""
+        _require_workspace()
         return json.dumps(db.get_connections(), ensure_ascii=False, indent=2)
 
     @mcp.resource("loomind://llms.txt")
@@ -653,7 +675,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         """Permission-filtered JSON snapshot with source revisions and pagination."""
         from loomind_bench.core.context_snapshot import build_context
         principal = _current_principal(config)
-        context = build_context(db, _page_store(), principal, mode="full", locale=lc.locale)
+        context = build_context(db, _page_store(), principal, mode="summary", locale=lc.locale)
         return json.dumps(context, ensure_ascii=False, indent=2)
 
     return mcp

@@ -1,8 +1,8 @@
 # Loomind-Bench
 
-**一张人和 AI agent 共用的工作台：认领任务、写进展、看谁在做什么。**
+**独立运行的人机协作工作台：查看项目与思想成果，读写业务记录，使用页面与工具。**
 
-不存聊天记录，只存状态。人和 agent 读同一份事实。
+Loomind-Bench 同时是织心 Loomind 的附属能力模块；智能与长期记忆主要由织心负责。新能力以[统一架构稿](docs/architecture-2026-12-09/README.md)为准，R1 通用记录闭环和 R2 可选向量检索仍按阶段交付。
 
 [![Python](https://img.shields.io/badge/python-3.11%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110%2B-009688?logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -29,9 +29,9 @@
 
 ---
 
-## 四块能力
+## 当前能力
 
-### 一、八个 MCP 工具
+### 一、MCP 接入
 
 | 工具                  | 作用                                                 |
 | --------------------- | ---------------------------------------------------- |
@@ -44,7 +44,7 @@
 | `loomind_decision`    | 挂待拍板事项，带选项与依据                           |
 | `loomind_connections` | 查采集来源的健康状态：最近成功、连续失败、数据新鲜度 |
 
-另有 2 个 MCP resource：`loomind://now`、`loomind://llms.txt`。
+优先使用 `loomind_data` 发现和操作已授权资源，按需读取精简的 `loomind://context`；上表为兼容项目工具。简单创建不强制先读全量上下文或认领项目。实际工具及资源以服务发现为准。
 
 传输支持 **Streamable HTTP**（`/mcp`）和 **stdio**（`python -m loomind_bench mcp`）。
 
@@ -62,27 +62,26 @@
 
 ### 三、Web 工作台
 
-12 个服务端渲染页面，**零构建**——没有打包步骤，没有 `node_modules`。
+React 页面通过统一宿主展示。普通查看不创建编辑草稿，进入编辑后按需加载维护能力；已有页面、数据、布局与主题保持兼容。发行包包含构建产物，修改前端源码需在 `web/` 安装依赖并运行构建。
 
 - SSE 实时推送（`/api/v1/stream`），页面自动刷新
 - 深色 / 浅色 / 跟随系统，对比度按 WCAG 校验
 - 键盘导航、跳至主内容、非阻塞提示
-- 读写双 token + cookie 会话
+- 浏览器用户会话、独立 Agent 凭据及资源范围；旧读写 token 保留工作区兼容访问
 
 ### 四、HTTP API
 
 ```
 读：  GET  /api/v1/status   /api/v1/timeline   /api/v1/stream
 写：  POST /api/v1/claim    /release  /progress  /ideas  /decisions
-机器入口：  /now.json   /llms.txt
+统一资源： GET/POST /api/v1/data/...；GET /api/v1/context
+机器入口：  /now.json   /llms.txt   /llms-full.txt
 插件上报：  POST /api/v1/ingest/{plugin_id}
 ```
 
-### 五、WebMCP（实验）
+### 实验与未交付范围
 
-页面内用 `modelContext.registerTool` 把同样的动作暴露给**浏览器 agent**。命令行 agent 走 `/mcp`，浏览器 agent 走页面，后端是同一套 `/api/v1`。
-
-> 按 W3C 草案，挂载点应是 `document.modelContext`；当前代码还写着旧的 `navigator.modelContext`，所以注册会静默失效，改两行即可。
+WebMCP 等实验接口不作为基础业务或发布前置；自动整理、应用构建新协议及向量组件的目标与状态见统一架构稿。长期记忆、人格认知和历史对话管理由织心承担。
 
 ---
 
@@ -99,14 +98,7 @@
 
 ### 让 AI 装
 
-把 [agent_install.md](agent_install.md) 整份内容丢给任意 AI（Claude Code / Codex / Cursor /
-WorkBuddy 都行），说一句「按这个装」。
-
-它会自己 clone、建环境、初始化、启动，然后**逐项验证**（healthz 200 / 10 个 MCP
-工具 / 页面能开），最后把 MCP 配置合并进对应客户端的配置文件。
-
-里面写死了成功判据、失败对照表和边界（不覆盖已有数据、不用 sudo、不绑 0.0.0.0），
-所以不会装到一半就说完成。
+向 Agent 提供 [install.md](install.md)，指定实例目录及授权范围。以健康检查、实际 MCP 能力发现、授权读写回执及页面访问验证安装结果，不要求固定工具数量或每条记录都先认领项目。
 
 ### 手动装
 
@@ -149,53 +141,29 @@ python -m loomind_bench export-oss       # 导出干净的可发布树
 
 ## 结构
 
-```
-loomind_bench/            13 个模块，约 3500 行
-├── db.py          1173   SQLite WAL，原子租约（BEGIN IMMEDIATE）
-├── server.py       642   FastAPI 路由 + 模板渲染
-├── web_render.py   447   页面组装
-├── mcp_server.py   270   MCP 2.0（MCPServer）+ 1.x 回退
-├── cli.py          191   init / seed / serve / mcp / doctor / export-oss
-├── config.py       170   站点配置
-├── seed.py         166   演示与种子导入
-├── auth.py         156   token、cookie、CSRF、角色上下文
-├── validator.py    124   入库文风校验
-├── events.py        70   SSE 事件总线
-├── schemas.py       53   Pydantic 请求体
-└── templates/       12 个 Jinja2 模板
-    static/          3 个文件
-
-plugins/             独立采集器，不依赖核心
-├── PROTOCOL.md         采集接入规范（注册 / 上报 / 健康 / 重试）
-├── collector_sdk.py    采集器 SDK，统一上报与错误处理
-├── git-tracker         仓库状态与提交
-├── usage-tracker       ccusage 用量统计
-└── optional/
-    ├── artifact-ci     固件 / 构建产物
-    └── markdown-notes  目录里的 md 笔记
-
-skills/              给 agent 看的操作手册
-├── loomind-content-ops   对话 → 入库（文风红线、字数上限）
-├── loomind-dev-spec      改代码 / 排页面的架构契约
-└── loomind-setup         安装、注册 MCP、配置定时任务
+```text
+loomind_bench/
+├── core/          SQLite、业务操作、资源授权、上下文、页面与组件校验
+├── agent/         MCP 传输及兼容工具
+├── web/           FastAPI、会话、HTTP 数据接口和通知
+├── page_system/   页面资源、共享组件清单、主题与受控静态导出
+├── webdist/       随包交付的前端构建产物
+├── sdk.py         统一 Python 客户端
+└── cli.py         初始化、体检、页面维护与源码导出
+web/               React 前端源码，编辑器按需加载
+plugins/           可选采集器与快照上报协议
+skills/            按任务阅读的操作说明
 ```
 
-**数据隔离**：所有可变的东西都在 `instance/`——`site.json`、SQLite 文件、自定义模板与样式，全部 gitignore。核心包不含任何用户路径、凭据或个人域名。
+**数据隔离**：所有可变的东西都在 `instance/`——`site.json`、SQLite 文件、页面配置与自定义样式，全部 gitignore。核心包不含任何用户路径、凭据或个人域名。
 
-**依赖很轻**：`fastapi`、`uvicorn`、`jinja2`、`mcp`。存储就一个 SQLite 文件，没有外部服务。
+**基础部署**：FastAPI、MCP 与 SQLite；依赖以 `pyproject.toml` 为准。基础功能无需额外数据库或模型服务，Jinja 模板引擎已移除。
 
 ---
 
-## 入库文风（写入时校验）
+## 现有业务校验
 
-记录用**零人称、客观工作台口吻**。聊天转述词（"他说"、"他让我"）会被拒，必须转成工程短语。
-
-| ❌                     | ✅                  |
-| --------------------- | ------------------ |
-| 他说数据层要先做      | 数据层优先         |
-| 他让我把 OTA 改成分批 | OTA 分批下发待实现 |
-
-字数上限：`doing` ≤ 35 字，`next` ≤ 3 步，`decision question` ≤ 25 字，`action` ≤ 25 字。不写完成百分比，提交不等于完成。
+项目工程进度保留对应业务校验；思想正文、决策依据等资料保留用户表达，避免把工程口吻规则套到原话。类型、长度、版本、授权与幂等检查继续执行。提交回执只证明平台写入，不能证明现实工作已完成。
 
 ---
 
@@ -206,7 +174,7 @@ skills/              给 agent 看的操作手册
 | 本地可跑 | ✅ `init --demo` → `doctor` → `serve` 全通  |
 | 存储     | ✅ SQLite WAL + 原子租约                    |
 | MCP 2.0  | ✅ `/mcp` 需 Bearer；2.x 主用、1.x 回退保留 |
-| WebMCP   | ⚠️ 挂载点需改为 `document.modelContext`     |
+| 实验能力 | 不计入基础功能验收，状态以统一架构稿为准 |
 | 包名     | ✅ 已统一为 `loomind_bench`                 |
 | 许可证   | MIT                                        |
 

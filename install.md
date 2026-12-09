@@ -13,7 +13,7 @@ queue and no container runtime — SQLite is embedded.
 | Disk | ~30 MB for the package, plus database growth |
 | OS | Linux, macOS, WSL2 (Windows native is untested) |
 
-Everything else (FastAPI, uvicorn, Jinja2, pydantic, MCP, Babel) is installed by pip.
+Everything else (FastAPI, uvicorn, pydantic, MCP, Babel) is installed by pip.
 The wheel includes the built web app, built-in pages, themes and the canonical
 standard-component manifest; an installed server does not need the repository's
 `web/src` directory.
@@ -235,6 +235,22 @@ Also set `host` to `0.0.0.0` **only** behind a reverse proxy that terminates TLS
 and list the hostnames you serve in `allowed_hosts`.
 
 ---
+
+### Scoped Agent credentials
+
+Keep `read_token` / `write_token` only for existing clients that require full-workspace access. Independent Agents can instead use separate credentials under `auth.agents`:
+
+```json
+"agents": {
+  "organizer": {
+    "token": "<unique Agent token>",
+    "role": "write",
+    "resources": ["actions", "ideas"]
+  }
+}
+```
+
+Each ID maps to a stable `agent:<id>` identity. Credentials must be distinct from browser, legacy and collector tokens. Scoped Agents use `/api/v1/data`, `/api/v1/context`, `loomind_data` and the compact `loomind://context`; legacy whole-workspace pages, maintenance, status and SSE endpoints reject these credentials. Display labels never grant permissions. Remove a credential to revoke it; restart after changing the configuration file. Decision confirmation remains a trusted browser/local-administrator action; Agent-provided confirmation text is only evidence, not approval.
 
 ## Optional: data collectors
 

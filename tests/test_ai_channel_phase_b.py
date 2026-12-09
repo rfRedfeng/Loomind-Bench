@@ -41,7 +41,8 @@ def _mcp_call(mcp, name: str, arguments: dict, principal):
             result = await mcp.call_tool(name, arguments)
             if isinstance(result, tuple):
                 return result[1]["result"]
-            return json.loads(result[0].text)
+            content = result.content if hasattr(result, "content") else result
+            return json.loads(content[0].text)
         finally:
             auth_principal_var.reset(token)
 

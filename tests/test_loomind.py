@@ -510,13 +510,23 @@ def test_stdio_mcp_subprocess_7_tools(tmp_path: Path):
         assert 2 in responses
         tool_names = [t["name"] for t in responses[2]["result"]["tools"]]
         assert tool_names == [
+            "loomind_pages",
+            "loomind_page",
+            "loomind_components",
+            "loomind_page_component",
+            "loomind_page_write",
+            "loomind_page_layout",
             "loomind_status",
+            "loomind_data",
             "loomind_claim",
             "loomind_release",
             "loomind_progress",
             "loomind_timeline",
             "loomind_idea",
             "loomind_decision",
+            "loomind_connections",
+            "loomind_schedule",
+            "loomind_project_detail",
         ]
         assert 3 in responses
         status_payload = json.loads(responses[3]["result"]["content"][0]["text"])
@@ -706,7 +716,7 @@ def test_mcp_v2_modern_protocol_and_healthz(tmp_path: Path):
             )
             assert r_list.status_code == 200
             tool_names = [t["name"] for t in r_list.json()["result"]["tools"]]
-            assert len(tool_names) == 7
+            assert len(tool_names) == 17
 
             r_claim = client.post(
                 "/mcp",

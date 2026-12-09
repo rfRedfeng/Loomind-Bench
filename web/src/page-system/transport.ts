@@ -1,14 +1,9 @@
 import { api, request } from '../api';
 import type { PageEntry, PageLayout, PagePayload } from './types';
+import type { EditorDocument } from './editor';
+import { standard } from './standard';
 // A static export includes this manifest beside index.html. No backend probes.
-/**
- * 页面系统只跑动态模式：数据来自后端，组件来自后端，编辑操作写回后端。
- *
- * 静态导出（loomind build）仍然生成，但它只是一个只读快照——没有后端就没有
- * 组件目录、没有增删改。与其在每条读写路径上分叉，不如让这里恒为 false，
- * 让所有编辑逻辑只有一条线。静态产物里需要编辑就得连后端。
- */
-export const isStatic = false;
+export const isStatic = document.documentElement.dataset.loomindMode === 'static';
 export const base = isStatic ? new URL('.', document.baseURI).pathname : import.meta.env.BASE_URL;
 export const assetUrl = (path: string) => `${base}${path.replace(/^\//, '')}`;
 async function json<T>(path: string): Promise<T> {
@@ -19,8 +14,26 @@ async function json<T>(path: string): Promise<T> {
 export function listPages(): Promise<{pages: PageEntry[]}> {
   return isStatic ? json('workspace/pages.json') : api.pages();
 }
-export function readPage(id: string): Promise<PagePayload> {
-  return isStatic ? json(`workspace/${encodeURIComponent(id)}.json`) : request(`/api/v1/pages/${encodeURIComponent(id)}`);
+const localKey = (id:string) => `loomind:panel:${base}:${id}`;
+export async function readPage(id: string): Promise<PagePayload> {
+  if (!isStatic) return request<PagePayload>(`/api/v1/pages/${encodeURIComponent(id)}`);
+  const page = await json<PagePayload>(`workspace/${encodeURIComponent(id)}.json`);
+  page.bindings = page.bindings || (page.definition as unknown as {bindings?:PagePayload['bindings']})?.bindings || {};
+  const stored = localStorage.getItem(localKey(id));
+  page.config_revision = stored || 'initial';
+  if (stored) {
+    const doc = JSON.parse(stored) as EditorDocument;
+    page.definition = {...page.definition!,components:doc.components};page.bindings=doc.bindings;page.layout=doc.layout;
+  }
+  return page;
+}
+export async function saveEditor(id:string, doc:EditorDocument, revision?:string):Promise<{config_revision:string}> {
+  if (isStatic) {
+    const current = localStorage.getItem(localKey(id)) || 'initial';
+    if (current !== revision) throw new Error('配置版本冲突：另一个窗口已修改面板，请重新读取后再保存。');
+    const value = JSON.stringify(doc);localStorage.setItem(localKey(id),value);return {config_revision:value};
+  }
+  return request(`/api/v1/pages/${encodeURIComponent(id)}/edit`,{method:'PUT',body:JSON.stringify({...doc,revision})});
 }
 export async function saveLayout(id: string, layout: PageLayout, revision: number): Promise<number> {
   const result = await request<{revision:number}>(`/api/v1/pages/${encodeURIComponent(id)}/layout`, {method:'PUT', body:JSON.stringify({layout,revision})});
@@ -31,15 +44,6 @@ export async function writeData(id: string, data: unknown, revision: number): Pr
   return result.revision;
 }
 
-export function readTheme(): Promise<{version:number; colors:import('../theme').ThemeColors}> {
-  if(!isStatic)return request('/api/v1/theme');
-  return fetch(assetUrl('workspace/theme.json')).then(async res=>{
-    if(res.status===404)return {version:1,colors:{}};
-    if(!res.ok)throw new Error('无法读取主题');
-    return res.json();
-  });
-}
-
 export type ComponentCatalogEntry = {
   id: string;
   name?: string;
@@ -47,12 +51,15 @@ export type ComponentCatalogEntry = {
   source?: string;
   inputs?: Record<string, unknown>;
   minSize?: [number, number];
-  maxSize?: [number, number];
+  maxSize?: [number, number | null];
+  defaultSize?: [number,number];
 };
 
 /** 组件目录：标准 + 自定义。静态版本没有后端，退回内置清单。 */
 export function readComponents(): Promise<{components: ComponentCatalogEntry[]}> {
-  if (isStatic) return Promise.resolve({ components: [] });
+  if (isStatic) {
+    return json<{components:ComponentCatalogEntry[]}>('workspace/components.json').catch(() => ({components:standard}));
+  }
   return request("/api/v1/components");
 }
 

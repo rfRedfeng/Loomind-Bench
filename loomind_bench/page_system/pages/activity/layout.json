@@ -1,21 +1,37 @@
 {
-  "revision": "0",
+  "revision": "1",
   "desktop": [
     {
-      "id": "timeline",
-      "x": 0,
-      "y": 0,
-      "w": 12,
-      "h": 12
+      "id": "activity",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "timeline",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
     }
   ],
   "mobile": [
     {
-      "id": "timeline",
-      "x": 0,
-      "y": 0,
-      "w": 12,
-      "h": 12
+      "id": "activity",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "timeline",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

@@ -20,8 +20,10 @@
   },
   "auth": {
     "enabled": false,
+    "user_token": "",
     "read_token": "",
     "write_token": "",
+    "collector_tokens": {},
     "cookie_name": "loomind_k"
   },
   "allowed_hosts": [],

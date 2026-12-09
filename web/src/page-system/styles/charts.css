@@ -1,0 +1,28 @@
+.tiles-container { container: tiles / inline-size; }
+.metric-tiles { display: grid; gap: 10px; }
+.dashboard-widget:not([data-auto-height]) :is(.tiles-container, .metric-tiles) { height: 100%; }
+.tiles-cards { grid-template-columns: repeat(auto-fit, minmax(min(125px, 100%), 1fr)); }
+.tiles-strip { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 1px; padding: 1px; border-radius: var(--radius-card); background: rgb(var(--c-line)); overflow: clip; }
+.metric-tile { display: flex; flex-direction: column; justify-content: center; min-width: 0; gap: 4px; padding: 10px 12px; background: rgb(var(--c-panel)); }
+.tiles-cards .metric-tile { min-height: 104px; padding: 16px; border: 1px solid rgb(var(--c-line)); border-radius: var(--radius-card); }
+@container tiles (max-width: 419.98px) { .tiles-strip, .tiles-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+[data-layout="mobile"] .tiles-strip, [data-layout="mobile"] .tiles-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.progress-readout { height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 3px; line-height: 1.25; }
+.heatmap { display: flex; flex-direction: column; height: 100%; gap: 10px; }
+.heatmap-plot { min-height: 0; flex: 1; overflow-x: auto; }
+.heatmap-cells { display: grid; grid-auto-flow: column; width: max-content; padding: 2px; }
+.heatmap-cells button[aria-pressed="true"] { outline: 2px solid rgb(var(--c-accent)); outline-offset: 1px; }
+.heatmap-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; }
+.heatmap-footer p { min-width: 0; }
+.stacked-chart { container: stacked-chart / inline-size; }
+.stacked-total, .stacked-label { white-space: nowrap; }
+@container stacked-chart (max-width: 500px) {
+  .stacked-total { visibility: hidden; }
+  .stacked-column:nth-child(even):not(:last-child) .stacked-label { visibility: hidden; }
+  .stacked-column:nth-last-child(2) .stacked-label { visibility: hidden; }
+}
+[data-widget-type="Progress"] > .widget-content { padding-block: 7px; }
+.table-scroll { max-width: 100%; overflow-x: auto; }
+.table-share { display: inline-flex; align-items: center; gap: 8px; }
+.table-share-track { width: 64px; height: 5px; background: rgb(var(--c-panel2)); border-radius: 99px; }
+.table-share-track i { display: block; height: 100%; border-radius: inherit; background: rgb(var(--c-accent)); }

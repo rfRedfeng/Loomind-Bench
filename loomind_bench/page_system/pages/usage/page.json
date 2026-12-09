@@ -10,7 +10,9 @@
       "id": "tiles",
       "type": "Tiles",
       "props": {
-        "heading": "概览"
+        "heading": "",
+        "frame": "section",
+        "variant": "cards"
       }
     },
     {
@@ -24,46 +26,54 @@
       "id": "heat",
       "type": "Heatmap",
       "props": {
-        "heading": "每日用量"
+        "heading": "每日用量 · 近 26 周",
+        "hint": "点格子看当天明细"
       }
     },
     {
       "id": "bars",
       "type": "StackedBars",
       "props": {
-        "heading": "趋势"
+        "heading": "最近 14 天 · 按工具叠加"
       }
     },
     {
       "id": "sources",
       "type": "DataTable",
       "props": {
-        "heading": "来源",
+        "heading": "各工具今日 / 近 7 天",
         "columns": [
           {
             "key": "name",
-            "label": "来源"
+            "label": "来源",
+            "dot": "color"
           },
           {
             "key": "today",
-            "label": "今日"
+            "label": "今日",
+            "align": "right"
           },
           {
             "key": "w7",
-            "label": "近 7 天"
+            "label": "近 7 天",
+            "align": "right"
           },
           {
             "key": "tokens",
-            "label": "累计 Token"
+            "label": "累计 Token",
+            "align": "right"
           },
           {
             "key": "cost",
-            "label": "花费"
+            "label": "花费",
+            "align": "right"
           },
           {
             "key": "share",
             "label": "占比",
-            "format": "percent"
+            "format": "percent",
+            "align": "right",
+            "type": "bar"
           }
         ]
       }

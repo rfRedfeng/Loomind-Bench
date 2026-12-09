@@ -1,78 +1,105 @@
 {
-  "name": "default",
-  "cols": 12,
+  "revision": "3",
   "desktop": [
     {
-      "id": "tiles",
-      "x": 0,
-      "y": 0,
-      "w": 12,
-      "h": 2
-    },
-    {
-      "id": "progress",
-      "x": 0,
-      "y": 2,
-      "w": 12,
-      "h": 2
-    },
-    {
-      "id": "heat",
-      "x": 0,
-      "y": 4,
-      "w": 12,
-      "h": 6
-    },
-    {
-      "id": "bars",
-      "x": 0,
-      "y": 10,
-      "w": 8,
-      "h": 6
-    },
-    {
-      "id": "sources",
-      "x": 8,
-      "y": 10,
-      "w": 4,
-      "h": 6
+      "id": "default",
+      "mode": "grid",
+      "items": [
+        {
+          "id": "tiles",
+          "x": 0,
+          "y": 0,
+          "w": 12,
+          "h": 3
+        },
+        {
+          "id": "progress",
+          "x": 0,
+          "y": 3,
+          "w": 12,
+          "h": 2
+        },
+        {
+          "id": "heat",
+          "x": 0,
+          "y": 5,
+          "w": 12,
+          "h": 7
+        },
+        {
+          "id": "bars",
+          "x": 0,
+          "y": 12,
+          "w": 12,
+          "h": 6
+        },
+        {
+          "id": "sources",
+          "x": 0,
+          "y": 18,
+          "w": 12,
+          "h": 7
+        }
+      ]
     }
   ],
   "mobile": [
     {
-      "id": "tiles",
-      "x": 0,
-      "y": 0,
-      "w": 12,
-      "h": 4
+      "id": "overview",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "tiles",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
     },
     {
-      "id": "progress",
-      "x": 0,
-      "y": 4,
-      "w": 12,
-      "h": 2
+      "id": "charts",
+      "mode": "grid",
+      "items": [
+        {
+          "id": "progress",
+          "x": 0,
+          "y": 0,
+          "w": 12,
+          "h": 2
+        },
+        {
+          "id": "heat",
+          "x": 0,
+          "y": 2,
+          "w": 12,
+          "h": 5
+        },
+        {
+          "id": "bars",
+          "x": 0,
+          "y": 7,
+          "w": 12,
+          "h": 6
+        }
+      ]
     },
     {
-      "id": "heat",
-      "x": 0,
-      "y": 6,
-      "w": 12,
-      "h": 6
-    },
-    {
-      "id": "bars",
-      "x": 0,
-      "y": 12,
-      "w": 12,
-      "h": 6
-    },
-    {
-      "id": "sources",
-      "x": 0,
-      "y": 18,
-      "w": 12,
-      "h": 6
+      "id": "details",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "sources",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

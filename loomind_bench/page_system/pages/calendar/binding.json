@@ -4,5 +4,8 @@
   },
   "next": {
     "data": "/months/1"
+  },
+  "agenda": {
+    "data": "/months"
   }
 }

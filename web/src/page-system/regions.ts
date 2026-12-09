@@ -11,12 +11,12 @@
 
 export type GridBox = { id: string; x: number; y: number; w: number; h: number; hidden?: boolean };
 
-export type ColumnItem = { id: string; h: number | 'auto' };
+export type ColumnItem = { id: string; h: number | 'auto'; maxH?: number | null; w?: number; align?: 'start' | 'center' | 'end'; hidden?: boolean };
 
 export type Column = { width: number; items: ColumnItem[] };
 
 export type GridRegion = { id: string; mode: 'grid'; items: GridBox[] };
-export type ColumnsRegion = { id: string; mode: 'columns'; columns: Column[] };
+export type ColumnsRegion = { id: string; mode: 'columns'; columns: Column[]; placement?: 'header' };
 
 export type LayoutRegion =
   | GridRegion
@@ -56,8 +56,9 @@ export function flattenBoxes(regions: Regions): GridBox[] {
             id: item.id,
             x: 0,
             y: 0,
-            w: col.width,
+            w: typeof item.w === 'number' ? item.w : col.width,
             h: typeof item.h === 'number' ? item.h : 4,
+            hidden: item.hidden,
           });
         }
       }

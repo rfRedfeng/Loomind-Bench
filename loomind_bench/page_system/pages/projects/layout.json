@@ -1,35 +1,45 @@
 {
-  "revision": "0",
+  "revision": "1",
   "desktop": [
     {
-      "id": "main",
-      "x": 0,
-      "y": 0,
-      "w": 12,
-      "h": 5
-    },
-    {
-      "id": "all",
-      "x": 0,
-      "y": 5,
-      "w": 12,
-      "h": 9
+      "id": "projects",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "main",
+              "h": "auto"
+            },
+            {
+              "id": "all",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
     }
   ],
   "mobile": [
     {
-      "id": "main",
-      "x": 0,
-      "y": 0,
-      "w": 12,
-      "h": 5
-    },
-    {
-      "id": "all",
-      "x": 0,
-      "y": 5,
-      "w": 12,
-      "h": 9
+      "id": "projects",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "main",
+              "h": "auto"
+            },
+            {
+              "id": "all",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

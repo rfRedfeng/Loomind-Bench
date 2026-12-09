@@ -14,6 +14,9 @@ queue and no container runtime — SQLite is embedded.
 | OS | Linux, macOS, WSL2 (Windows native is untested) |
 
 Everything else (FastAPI, uvicorn, Jinja2, pydantic, MCP, Babel) is installed by pip.
+The wheel includes the built web app, built-in pages, themes and the canonical
+standard-component manifest; an installed server does not need the repository's
+`web/src` directory.
 
 > **Python 3.10 or older will not work.** The code uses `X | None` typing and
 > PEP 604 unions at runtime.
@@ -207,22 +210,26 @@ By default the server binds to `127.0.0.1` with auth disabled — fine for a lap
 ```json
 "auth": {
   "enabled": true,
-  "read_token": "<openssl rand -urlsafe 24>",
-  "write_token": "<openssl rand -urlsafe 24>",
+  "user_token": "<browser login token>",
+  "read_token": "<AI read token>",
+  "write_token": "<AI write token>",
   "cookie_name": "loomind_k"
 }
 ```
 
-Generate with:
+Generate a different value for each token with:
 
 ```bash
 python3 -c "import secrets;print(secrets.token_urlsafe(24))"
 ```
 
-- `read_token` — can view pages and call read tools.
-- `write_token` — can also mutate (claim, progress, ideas, decisions).
+- `user_token` signs in to the browser with full workspace permissions. Use `LOOMIND_USER_TOKEN` to configure it through the service environment.
+- `read_token` grants AI clients read access to the REST and MCP interfaces.
+- `write_token` also lets AI clients make changes through those interfaces.
 
-Log in with `http://127.0.0.1:8130/?k=<token>`; the cookie lasts a year.
+Open `http://127.0.0.1:8130/` and enter the user token once. The browser session lasts up to one year and renews on page entry during its last 30 days. Signing out clears the current browser session. Changing the user token invalidates existing browser sessions.
+
+When upgrading an authenticated instance, add `auth.user_token` before restarting the service. Sign in again after the upgrade. AI clients can continue using their existing Bearer tokens.
 
 Also set `host` to `0.0.0.0` **only** behind a reverse proxy that terminates TLS,
 and list the hostnames you serve in `allowed_hosts`.

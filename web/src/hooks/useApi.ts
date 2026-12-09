@@ -19,6 +19,7 @@ export function useApi<T>(fn: () => Promise<T>, deps: unknown[] = []): Async<T> 
   const [loading, setLoading] = useState(true);
   const [nonce, setNonce] = useState(0);
   const alive = useRef(true);
+  const hasData=useRef(false);
 
   useEffect(() => {
     alive.current = true;
@@ -27,10 +28,10 @@ export function useApi<T>(fn: () => Promise<T>, deps: unknown[] = []): Async<T> 
 
   useEffect(() => {
     let current = true;
-    setLoading(true);
+    if(!hasData.current)setLoading(true);
     setError("");
     fn()
-      .then((d) => { if (alive.current && current) { setData(d); setLoading(false); } })
+      .then((d) => { if (alive.current && current) { setData(previous=>{if(previous!==null&&JSON.stringify(previous)===JSON.stringify(d))return previous;return d;}); hasData.current=true; setLoading(false); } })
       .catch((e) => {
         if (alive.current && current) { setError(e?.message || "加载失败"); setLoading(false); }
       });

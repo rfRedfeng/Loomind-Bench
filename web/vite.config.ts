@@ -14,7 +14,8 @@ export default defineConfig({
   server: {
     port: 5173,
     proxy: {
-      "/api": "http://127.0.0.1:8130",
+      // Cookie writes compare the browser Origin with the original Host.
+      "/api": { target: "http://127.0.0.1:8130", changeOrigin: false },
       "/healthz": "http://127.0.0.1:8130",
     },
   },

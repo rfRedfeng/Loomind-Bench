@@ -326,16 +326,26 @@ def cmd_page_data(args: argparse.Namespace) -> int:
 def cmd_workspace_build(args: argparse.Namespace) -> int:
     from loomind_bench.page_system.workspace import static_build
     snapshots = None
-    if args.snapshot:
-        if not args.pages:
-            print('error: --snapshot requires explicit --pages',file=sys.stderr)
-            return 2
-        from loomind_bench.core.page_runtime import business_data, BUILTIN_DIR
-        cfg=load_config(args.config)
-        db=LoomindDB(cfg.resolved_db_path(),cfg)
-        builtin={p.parent.name for p in BUILTIN_DIR.glob('*/page.json')}
-        snapshots={id:business_data(id,db,cfg) for id in args.pages if id in builtin}
+    if not args.pages:
+        print('error: --pages is required; static exports must select their page scope',file=sys.stderr)
+        return 2
     try:
+        if args.snapshot:
+            from datetime import datetime, timezone
+            from loomind_bench.core.page_store import PageStore
+            cfg=load_config(args.config)
+            db=LoomindDB(cfg.resolved_db_path(),cfg)
+            store=PageStore(db,_site_path(args).parent/'pages')
+            snapshots={}
+            for page_id in args.pages:
+                current=store.read_data(page_id,locale=cfg.default_locale)
+                snapshots[page_id]={
+                    '__snapshot__':True,
+                    'data':current['data'],
+                    'revision':current.get('revision',0),
+                    'updated':current.get('updated'),
+                    'as_of':datetime.now(timezone.utc).isoformat(timespec='seconds').replace('+00:00','Z'),
+                }
         result=static_build(_site_path(args).parent,Path(args.out),args.pages,snapshots)
     except Exception as exc:
         print('error: '+str(exc),file=sys.stderr)
@@ -541,7 +551,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_build.add_argument('--out', required=True)
     p_build.add_argument('--config', default=None)
     p_build.add_argument('--pages', nargs='+', default=None)
-    p_build.add_argument('--snapshot', action='store_true', help='Explicitly export selected dynamic business pages')
+    p_build.add_argument('--snapshot', action='store_true', help='Read latest committed PageStore values for every selected page')
     p_build.set_defaults(func=cmd_workspace_build)
 
     p_lay = sub.add_parser("layout", help="Validate or generate page layouts")

@@ -1,6 +1,6 @@
 # 页面系统接口
 
-当前页面使用统一宿主：`page.json → 数据适配器 → JSON Pointer 绑定 → TSX 组件注册表 → 12 列网格`。宽屏、窄屏布局分别保存，只有编辑模式允许拖动或缩放。
+当前页面使用统一宿主：`page.json + binding.json + layout.json → PageHost → TSX 组件`。宽屏、窄屏布局分别保存，只有编辑模式允许拖动或缩放。
 
 ## 文件与模块
 
@@ -9,7 +9,9 @@
 | 六个内置业务页定义及初始布局 | `loomind_bench/page_system/pages/<id>/` |
 | 自定义页面定义 | `instance/pages/<id>/page.json` |
 | 文件业务数据 | 同目录 `data.json` |
-| 用户布局 | 同目录 `layout.json` |
+| 数据绑定 | 同目录 `binding.json`，输入名到 JSON Pointer |
+| 用户布局 | 同目录 `layout.json`，Grid / Columns 区域 |
+| 可安装主题 | `page_system/themes/*.json`、工作空间 `theme.json` |
 | 自定义组件 | `instance/components/<Type>/{component.json,index.tsx,index.js}` |
 | 页面宿主、组件、绑定与传输适配器 | `web/src/page-system/` |
 | 动态读写及版本检查 | `core/page_store.py` |
@@ -31,11 +33,11 @@
   "purpose": "记录训练次数",
   "when": "每次训练结束后更新",
   "schema": {"type":"object","required":["count"],"properties":{"count":{"type":"integer","minimum":0}}},
-  "components": [{"id":"count","type":"Metric","bind":"/count","props":{"label":"训练次数"},"defaultSize":[3,2],"minSize":[2,2],"maxSize":[12,6]}]
+  "components": [{"id":"count","type":"Metric","props":{"label":"训练次数"},"defaultSize":[3,2],"minSize":[2,2],"maxSize":[12,6]}]
 }
 ```
 
-`data.json` 为 `{"count":12}`。绑定不包含接口元数据；空指针 `""` 为整个业务对象，`~1` 表示斜线，`~0` 表示波浪号。缺失路径和类型错误会在对应组件内显示错误，不转换为虚假数值。组件异常由独立 ErrorBoundary 隔离。
+`data.json` 为 `{"count":12}`，`binding.json` 为 `{"count":{"data":"/count"}}`。旧的实例内 `bind` 继续兼容，新编辑保存到独立绑定文件。绑定不包含接口元数据；空指针 `""` 为整个业务对象，`~1` 表示斜线，`~0` 表示波浪号。缺失路径和类型错误会在对应组件内显示错误，不转换为虚假数值。组件异常由独立 ErrorBoundary 隔离。
 
 ```json
 {
@@ -45,7 +47,7 @@
 }
 ```
 
-固定 12 列，行高 48px，间距 16px；以内容容器宽度 720px 区分宽屏和窄屏。坐标与尺寸必须为整数，不能越界；每种布局可只放置页面定义中的部分组件，也可为空。`hidden: true` 保留位置但不渲染，不参与可见组件的碰撞检查；显示时仍需通过重叠校验。窄屏默认整行堆叠，宽度约束只在桌面执行，高度约束始终执行。编辑模式可添加、隐藏、显示或移除已定义组件，不修改组件类型和绑定。组件声明尺寸用于初始/约束值，页面实例可明确覆盖；外框限制不能替代内部响应式检查。
+Grid 为 12 列、行高 48px、间距 16px；Columns 每列宽度合计 12，条目高度为固定行数或 `auto`，可通过 `maxH` 设置自然高度的可选上限。页面区域自然顺延，不测量后写回运行时高度。宽窄屏分别保存，每个组件必须恰好出现一次；隐藏使用 `hidden: true` 明确记录，不允许用缺少引用表示隐藏。窄屏使用整行或单列，组件内部依据容器宽度适配。注册表尺寸约束在前端及后端同时生效，实例只可收紧；`maxSize` 第二项为 `null` 表示无限纵向高度。组件库、配置面板和区域工具支持增删、绑定、排序、跨列/跨区域移动与配置导入导出。完整区域示例见[页面系统需求第五节](requirements-page-system.md)。
 
 ## 组件接口
 
@@ -66,7 +68,10 @@ export default function MyWidget({ data, config, refresh, writeData }: Component
 | 接口 | 内容 |
 |---|---|
 | `GET /api/v1/pages` | 统一页面注册表，包括系统管理页 |
-| `GET /api/v1/pages/:id` | definition、data、revision、layout、layout_revision、capabilities |
+| `GET /api/v1/pages/:id` | definition、bindings、data、revision、layout、layout_revision、config_revision、capabilities |
+| `PUT /api/v1/pages/:id/edit` | `{components,bindings,layout,revision:config_revision}`，三份配置事务提交；冲突 409 |
+| `GET /api/v1/theme` | version 2、active、mode、packages、revision |
+| `PUT /api/v1/theme` | 保存完整外观配置及读取的 revision；安装/更新/删除主题均通过此入口 |
 | `GET /api/v1/pages/:id/data` | 数据、数据版本及 Schema |
 | `PUT /api/v1/pages/:id/data` | `{data,revision}`，返回新 revision |
 | `GET /api/v1/pages/:id/layout` | 布局和布局版本 |
@@ -98,15 +103,19 @@ cd web && npm run check:theme && npm run build
 文件工作空间可以在没有 SQLite 的情况下创建、检查和构建：
 
 ```bash
-loomind build --config examples/page-system/site.json --out /tmp/fitness-site
+loomind build --config examples/page-system/site.json --pages fitness --out /tmp/fitness-site
 ```
 
-静态版包含 JSON 定义、布局、数据和编译组件，使用 HashRouter 支持静态子路径和刷新，浏览器不请求 FastAPI。静态布局仅保存当前浏览器副本，支持导入预览和导出；服务器文件保持原样。动态页面必须显式选择快照：
+静态版只包含显式选中的页面、这些页面引用的组件、主题及 JSON 定义/绑定/布局/数据，并生成 `export-manifest.json`，记录范围、版本指纹和文件校验值。浏览器不请求 FastAPI；布局只保存在当前浏览器副本。导出标记为 `private_workspace`，包含选中页面数据的全部字段，未做字段级隐私过滤，不能直接当成公开发布包。未指定 `--snapshot` 时使用文件工作区中的数据；此模式不初始化或读取 SQLite。
+
+要导出当前数据库已提交值时，必须显式启用快照：
 
 ```bash
-loomind build --config instance/site.json --snapshot --pages overview usage --out /tmp/public-snapshot
+loomind build --config instance/site.json --snapshot --pages overview usage --out /tmp/private-snapshot
 ```
 
-构建只复制选定页面、所引用组件产物和可选主题；不复制 site.json、数据库、token 或服务器文件。快照的业务内容仍需由发布者明确选择公开范围。输出目录已存在时拒绝覆盖。
+`--snapshot` 通过 `PageStore` 读取每个选中页的最新值，包括内置业务视图和自定义页 KV；必须为每个选中页成功读到数据，否则中止。导出不包含 site.json、数据库、服务端源码或未被选中页面的组件。输出目录已存在时拒绝覆盖。
 
-主题继续使用语义 CSS 变量，设置页支持保存本地自定义颜色。可选 `instance/theme.json` 提供工作空间默认颜色。`check:theme` 检查变量缺失、颜色、常用文本对比度和组件硬编码颜色；浏览器验证仍是确认实际溢出与交互的必要步骤。
+主题使用可安装的 JSON 包；Schema 为 `loomind_bench/page_system/themes/theme.schema.json`，内置包同时声明浅色/深色配色、背景、字体预设、圆角和阴影。设置页提供安装预览、应用、取消、导出和删除，支持跟随系统。工作空间配置为 `version:2`；旧 `version:1` 迁成独立主题，首次读取不覆盖源文件。静态版本在本地持久化。`check:theme` 同时验证 CSS 语义变量、主题包 Schema 与文本/按钮对比度。
+
+后台更新由 `useLiveRefresh` 连接已有 SSE 通道，合并通知并在断线时重连；隐藏页面暂停，低频轮询兜底。`useApi` 保留相同数据引用，刷新失败显示上次内容；PageHost 不因后台错误卸载组件。编辑草稿和当前阅读选择持续保留。

@@ -43,9 +43,9 @@ export function Async<T>({
   empty?: ReactNode;
   isEmpty?: (data: T) => boolean;
 }) {
-  if (state.error) return <ErrorBox message={state.error} />;
-  if (state.loading) return <Loading />;
+  if (state.error && state.data === null) return <ErrorBox message={state.error} />;
+  if (state.loading && state.data === null) return <Loading />;
   if (state.data === null) return <Loading />;
   if (isEmpty?.(state.data)) return <>{empty ?? <Empty>还没有内容。</Empty>}</>;
-  return <>{children(state.data)}</>;
+  return <>{state.error&&<p role="status" className="mb-3 text-xs text-dim">后台更新暂不可用，正在显示上次内容。</p>}{children(state.data)}</>;
 }

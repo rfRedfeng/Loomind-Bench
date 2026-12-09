@@ -2,10 +2,38 @@
 // Every call goes through `request()` so auth failures and JSON errors are
 // handled in one place instead of at every call site.
 
+export type ProjectBlockItem = {
+  name: string;
+  status?: string;
+  note?: string;
+  evidence?: string;
+  group?: string;
+};
+
+export type ProjectBlock = {
+  kind?: string;
+  body?: string;
+  items?: ProjectBlockItem[];
+};
+
+export type ProjectIssue = {
+  title: string;
+  status?: string;
+  detail?: string;
+  evidence?: string;
+};
+
+export type ProjectResource = {
+  name: string;
+  kind?: string;
+  path?: string;
+};
+
 export type Project = {
   slug: string;
   name: string;
   kind?: string;
+  path?: string;
   status: string;
   status_code?: string;
   is_main?: boolean;
@@ -15,9 +43,21 @@ export type Project = {
   what?: string;
   doing?: string;
   next?: string;
+  note?: string;
   days_left?: number;
   child_count?: number;
   parent?: string | null;
+  detail_type?: string;
+  goal?: string;
+  brief?: string;
+  brief_refs?: string[];
+  focus?: { title?: string; detail?: string } | null;
+  blocks?: Record<string, ProjectBlock>;
+  issues?: ProjectIssue[];
+  resources?: ProjectResource[];
+  progress?: { date: string; text: string }[];
+  updated_at?: string;
+  extra?: Record<string, unknown>;
 };
 
 export type Decision = {
@@ -107,17 +147,6 @@ export type CustomPage = {
   data: unknown;
 };
 
-const TOKEN_KEY = "loomind_write_token";
-
-export function getToken(): string {
-  return localStorage.getItem(TOKEN_KEY) || "";
-}
-
-export function setToken(t: string) {
-  if (t) localStorage.setItem(TOKEN_KEY, t);
-  else localStorage.removeItem(TOKEN_KEY);
-}
-
 class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -126,28 +155,38 @@ class ApiError extends Error {
   }
 }
 
+const MUTATING = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+function authMessage(status: number, detail: string): string {
+  if (/csrf/i.test(detail)) return "安全校验未通过（CSRF）：请刷新页面后重试";
+  if (status === 401) return detail === "Unauthorized" ? "需要用户令牌登录" : detail;
+  if (/write token/i.test(detail)) return "当前会话没有修改权限";
+  return detail || "没有权限执行这个操作";
+}
+
 export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+  const method = (init.method || "GET").toUpperCase();
   const headers = new Headers(init.headers);
   headers.set("Accept", "application/json");
   if (init.body) headers.set("Content-Type", "application/json");
-  const token = getToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
+  // Browser mutations use the existing same-origin CSRF check.
+  if (MUTATING.has(method)) headers.set("X-Loomind-CSRF", "1");
 
   const res = await fetch(path, { ...init, headers, credentials: "same-origin" });
-
-  if (res.status === 401 || res.status === 403) {
-    throw new ApiError(res.status, "需要访问令牌（read_token 只能看，write_token 能改）");
-  }
-  if (!res.ok) {
-    let detail = res.statusText;
-    try {
-      const body = await res.json();
-      detail = body.detail || body.error || detail;
-    } catch { /* body was not JSON */ }
-    throw new ApiError(res.status, detail);
-  }
   if (res.status === 204) return undefined as T;
-  return (await res.json()) as T;
+  if (res.ok) return (await res.json()) as T;
+
+  let detail = res.statusText;
+  try {
+    const body = await res.json();
+    const value = body?.detail ?? body?.error;
+    if (typeof value === "string" && value) detail = value;
+    else if (Array.isArray(value)) {
+      // Request validation errors arrive as a list of {loc, msg, type}.
+      detail = value.map((p: { message?: string; msg?: string }) => p.message || p.msg || JSON.stringify(p)).join("；");
+    } else if (value && typeof value === "object") detail = value.message || JSON.stringify(value);
+  } catch { /* body was not JSON */ }
+  throw new ApiError(res.status, res.status === 401 || res.status === 403 ? authMessage(res.status, detail) : detail);
 }
 
 const get = <T>(p: string) => request<T>(p);

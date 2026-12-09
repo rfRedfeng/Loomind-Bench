@@ -1,35 +1,68 @@
 {
-  "revision": "0",
+  "revision": "2",
   "desktop": [
     {
-      "id": "current",
-      "x": 0,
-      "y": 0,
-      "w": 6,
-      "h": 9
-    },
-    {
-      "id": "next",
-      "x": 6,
-      "y": 0,
-      "w": 6,
-      "h": 9
+      "id": "default",
+      "mode": "grid",
+      "items": [
+        {
+          "id": "current",
+          "x": 0,
+          "y": 0,
+          "w": 6,
+          "h": 8
+        },
+        {
+          "id": "next",
+          "x": 6,
+          "y": 0,
+          "w": 6,
+          "h": 8
+        },
+        {
+          "id": "agenda",
+          "x": 0,
+          "y": 8,
+          "w": 12,
+          "h": 6
+        }
+      ]
     }
   ],
   "mobile": [
     {
-      "id": "current",
-      "x": 0,
-      "y": 0,
-      "w": 12,
-      "h": 9
+      "id": "months",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "current",
+              "h": "auto"
+            },
+            {
+              "id": "next",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
     },
     {
-      "id": "next",
-      "x": 0,
-      "y": 9,
-      "w": 12,
-      "h": 9
+      "id": "agenda",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "agenda",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
     }
   ]
 }

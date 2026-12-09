@@ -7,10 +7,11 @@ import httpx
 import pytest
 from loomind_bench.config import SiteConfig
 from loomind_bench.core.db import LoomindDB
-from loomind_bench.core import page_files
+from loomind_bench.core import page_files, regions
 from loomind_bench.core.layout import LayoutError, check_layout
 from loomind_bench.core.page_store import PageStore, PageError
-from loomind_bench.core.page_runtime import definitions, BUILTIN_DIR
+from loomind_bench.core.page_runtime import business_data, definitions, BUILTIN_DIR
+from loomind_bench.i18n import LocaleContext
 from loomind_bench.page_system.workspace import static_build, inspect_page, pointer
 from loomind_bench.web.server import create_app
 
@@ -38,6 +39,12 @@ def test_definition_discovery_and_static_fallback(workspace):
         data=store.read_data(rec['id'])['data']
         layout=store.read_layout(rec['id'])['layout']
         inspect_page(rec,data,layout,root/'components')
+
+
+def test_builtin_view_data_uses_the_requested_locale(workspace):
+    root,cfg,db,store,layout=workspace
+    locale=LocaleContext('en-US',cfg.display_time_zone)
+    assert store.read_data('overview',locale=locale)['data']==business_data('overview',db,cfg,locale)
 
 
 def test_schema_and_revision_are_mandatory(workspace):
@@ -103,17 +110,12 @@ def test_invalid_layouts_do_not_replace_saved_layout(workspace,mutation):
     assert path.read_bytes()==before
 
 
-def test_layout_can_remove_all_components_and_retain_other_breakpoint(workspace):
+def test_layout_cannot_drop_components_silently(workspace):
     root,cfg,db,store,layout=workspace
-    mobile=json.loads(json.dumps(layout['mobile']))
     layout['desktop']=[]
-    assert store.write_layout('fitness',layout,0)['revision']==1
-    saved=store.read_layout('fitness')['layout']
-    assert saved['desktop']==[]
-    assert saved['mobile']==mobile
-    with pytest.raises(PageError) as error:
+    with pytest.raises(LayoutError,match='缺少组件'):
         store.write_layout('fitness',layout,0)
-    assert error.value.reason=='conflict'
+    assert store.read_layout('fitness')['revision']==0
 
 
 def test_hidden_components_preserve_coordinates_and_allow_visible_space(workspace):
@@ -122,17 +124,17 @@ def test_hidden_components_preserve_coordinates_and_allow_visible_space(workspac
     layout['desktop'][1]['x']=0
     store.write_layout('fitness',layout,0)
     saved=store.read_layout('fitness')['layout']
-    assert saved['desktop'][0]==dict(id='count',x=0,y=0,w=3,h=2,hidden=True)
-    saved['desktop'][0].pop('hidden')
+    assert regions.all_boxes(saved['desktop'])[0]==dict(id='count',x=0,y=0,w=3,h=2,hidden=True)
+    regions.all_boxes(saved['desktop'])[0].pop('hidden')
     with pytest.raises(LayoutError,match='overlaps'):
         store.write_layout('fitness',saved,1)
 
 
-def test_removing_one_component_is_a_valid_subset(workspace):
+def test_layout_subset_requires_explicit_hidden_or_instance_removal(workspace):
     root,cfg,db,store,layout=workspace
     layout['desktop'].pop()
-    assert store.write_layout('fitness',layout,0)['revision']==1
-    assert len(store.read_layout('fitness')['layout']['desktop'])==1
+    with pytest.raises(LayoutError,match='缺少组件'):
+        store.write_layout('fitness',layout,0)
 
 
 def test_calendar_minimum_height_applies_on_mobile(workspace):
@@ -140,9 +142,10 @@ def test_calendar_minimum_height_applies_on_mobile(workspace):
     definition=store.get_def('calendar')
     assert all(component['minSize']==[4,6] for component in definition['components'])
     layout=store.read_layout('calendar')['layout']
-    layout['mobile'][0]['h']=5
-    with pytest.raises(LayoutError,match='at least 4x6'):
+    regions.all_boxes(layout['mobile'])[0]['h']=5
+    with pytest.raises(LayoutError) as error:
         store.write_layout('calendar',layout,0)
+    assert any(problem['rule']=='below-min-size' for problem in error.value.errors)
 
 
 def test_pointer_escaping_and_missing_data():
@@ -217,3 +220,29 @@ def test_usage_adapter_handles_collector_day_objects(workspace):
     data=business_data('usage',Source(),cfg)
     assert data['trend']==[{'label':'2026-12-01','value':100},{'label':'2026-12-02','value':400}]
     assert data['totals']['input']==300
+
+
+def test_derive_mobile_regions_when_missing(workspace):
+    root,cfg,db,store,layout=workspace
+    folder = root / 'pages' / 'derived'
+    folder.mkdir(parents=True)
+    page = {'id':'derived','label':'派生','schema':{'type':'object'},'components':[
+        {'id':'a','type':'Metric'}, {'id':'b','type':'Markdown'}, {'id':'c','type':'Metric'}
+    ]}
+    raw_layout = {
+        'revision': '1',
+        'desktop': [
+            {'id':'top','mode':'grid','items':[{'id':'a','x':0,'y':0,'w':4,'h':2}]},
+            {'id':'cols','mode':'columns','columns':[
+                {'width':8,'items':[{'id':'b','h':'auto'}]},
+                {'width':4,'items':[{'id':'c','h':2}]},
+            ]},
+        ],
+    }
+    (folder / 'page.json').write_text(json.dumps(page), encoding='utf-8')
+    (folder / 'layout.json').write_text(json.dumps(raw_layout), encoding='utf-8')
+    got = store.read_layout('derived')['layout']
+    assert got['mobile'] == [
+        {'id':'top','mode':'grid','items':[{'id':'a','x':0,'y':0,'w':12,'h':2}]},
+        {'id':'cols','mode':'columns','columns':[{'width':12,'items':[{'id':'b','h':'auto'},{'id':'c','h':2}]}]},
+    ]

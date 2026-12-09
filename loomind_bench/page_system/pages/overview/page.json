@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "schemaVersion": 1,
-  "revision": "1",
+  "revision": "4",
   "id": "overview",
   "route": "/",
   "label": "协作总览",
@@ -54,90 +54,42 @@
       },
       "projects": {
         "type": "array"
+      },
+      "recent": {
+        "type": "array"
+      },
+      "ideas": {
+        "type": "array"
       }
     }
   },
   "components": [
     {
-      "id": "projects-count",
-      "type": "Metric",
+      "id": "summary",
+      "type": "Tiles",
       "props": {
-        "label": "项目",
-        "heading": "项目"
-      },
-      "defaultSize": [
-        3,
-        2
-      ],
-      "minSize": [
-        2,
-        2
-      ],
-      "maxSize": [
-        12,
-        6
-      ]
-    },
-    {
-      "id": "available-count",
-      "type": "Metric",
-      "props": {
-        "label": "可领取",
-        "heading": "可领取"
-      },
-      "defaultSize": [
-        3,
-        2
-      ],
-      "minSize": [
-        2,
-        2
-      ],
-      "maxSize": [
-        12,
-        6
-      ]
-    },
-    {
-      "id": "claimed-count",
-      "type": "Metric",
-      "props": {
-        "label": "已认领",
-        "heading": "已认领"
-      },
-      "defaultSize": [
-        3,
-        2
-      ],
-      "minSize": [
-        2,
-        2
-      ],
-      "maxSize": [
-        12,
-        6
-      ]
-    },
-    {
-      "id": "blocked-count",
-      "type": "Metric",
-      "props": {
-        "label": "待拍板",
-        "tone": "warn",
-        "heading": "待拍板"
-      },
-      "defaultSize": [
-        3,
-        2
-      ],
-      "minSize": [
-        2,
-        2
-      ],
-      "maxSize": [
-        12,
-        6
-      ]
+        "frame": "section",
+        "variant": "strip",
+        "fields": [
+          {
+            "key": "days_left",
+            "label": "主攻倒计时",
+            "unit": " 天"
+          },
+          {
+            "key": "claimed",
+            "label": "进行中认领"
+          },
+          {
+            "key": "available",
+            "label": "可领取项目"
+          },
+          {
+            "key": "ideas",
+            "label": "想法储备"
+          }
+        ]
+      }
     },
     {
       "id": "focus",
@@ -158,7 +110,15 @@
             "label": "下一步"
           }
         ],
-        "heading": "当前焦点"
+        "heading": "当前重点",
+        "description": "what",
+        "asideValue": "days_left",
+        "asideLabel": "距离截止",
+        "asideUnit": "天",
+        "linkTo": "slug",
+        "linkPrefix": "/projects/",
+        "frame": "panel",
+        "hint": "唯一主攻 · 优先交付"
       },
       "defaultSize": [
         6,
@@ -170,7 +130,7 @@
       ],
       "maxSize": [
         12,
-        12
+        null
       ]
     },
     {
@@ -179,7 +139,11 @@
       "props": {
         "title": "question",
         "tags": "options",
-        "heading": "等你拍板"
+        "heading": "等你拍板",
+        "frame": "panel",
+        "count": true,
+        "limit": 5,
+        "hint": "显示前 5 条"
       },
       "defaultSize": [
         6,
@@ -191,7 +155,7 @@
       ],
       "maxSize": [
         12,
-        20
+        null
       ]
     },
     {
@@ -204,12 +168,23 @@
         ],
         "meta": "days_left",
         "suffix": " 天",
-        "subtitle": "doing",
-        "heading": "其他项目",
+        "subtitle": "what",
+        "heading": "正在推进",
         "linkTo": "slug",
-        "linkPrefix": "/projects/"
+        "linkPrefix": "/projects/",
+        "view": "cards",
+        "columns": 2,
+        "footer": "next",
+        "metadata": "domain",
+        "frame": "section",
+        "searchable": false,
+        "count": true,
+        "limit": 6,
+        "more": {
+          "label": "查看全部项目",
+          "to": "/projects"
+        }
       },
-      "autoHeight": true,
       "defaultSize": [
         12,
         6
@@ -220,8 +195,52 @@
       ],
       "maxSize": [
         12,
-        40
+        null
       ]
+    },
+    {
+      "id": "recent",
+      "type": "Timeline",
+      "props": {
+        "heading": "最近进展",
+        "date": "date",
+        "time": "at",
+        "title": "summary",
+        "meta": "project_name",
+        "kind": "kind",
+        "frame": "panel",
+        "count": true,
+        "limit": 6,
+        "grouped": false,
+        "more": {
+          "label": "全部动态",
+          "to": "/activity"
+        }
+      }
+    },
+    {
+      "id": "ideas",
+      "type": "List",
+      "props": {
+        "heading": "最近想法",
+        "view": "cards",
+        "columns": 4,
+        "title": "title",
+        "subtitle": "summary",
+        "tags": [
+          "type",
+          "stage"
+        ],
+        "meta": "updated_at",
+        "linkTo": "slug",
+        "linkPrefix": "/ideas?selected=",
+        "frame": "section",
+        "count": true,
+        "more": {
+          "label": "全部想法",
+          "to": "/ideas"
+        }
+      }
     }
   ],
   "order": 0

@@ -23,3 +23,18 @@ for(const file of all.filter(f=>/\.(tsx|css)$/.test(f))){
   if(file.includes('/page-system/')&&(/#[\da-f]{3,8}\b/i.test(source)||/\b(?:bg|text|border)-(?:white|black|red|blue|green|gray)(?:-|\b)/.test(source))){console.error(`${file}: hardcoded component color`);failures++;}
 }
 if(failures)process.exitCode=1;else console.log(`Theme checks passed (${css.length} themes, semantic variables, text contrast, component colors).`);
+
+// Theme packages use the same schema and contrast rules as the installer.
+const packageRoot=path.resolve(root,'../../loomind_bench/page_system/themes');
+const Ajv=(await import('ajv')).default;
+const validatePackage=new Ajv({allErrors:true,strict:false}).compile(JSON.parse(fs.readFileSync(path.join(packageRoot,'theme.schema.json'),'utf8')));
+for(const filename of ['studio.json','graphite.json','botanical.json']){
+ const theme=JSON.parse(fs.readFileSync(path.join(packageRoot,filename),'utf8'));
+ if(!validatePackage(theme)){console.error(filename,validatePackage.errors);failures++;continue;}
+ for(const [mode,scheme] of Object.entries(theme.schemes)){
+  const rgb=hex=>[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));
+  for(const text of ['ink','dim','faint'])for(const surface of ['bg','panel','panel2'])if(ratio(rgb(scheme.colors[text]),rgb(scheme.colors[surface]))<4.5){console.error(`${filename} ${mode}: ${text}/${surface} contrast < 4.5`);failures++;}
+  if(ratio(rgb(scheme.colors.onAccent),rgb(scheme.colors.accent))<4.5){console.error(`${filename} ${mode}: button contrast < 4.5`);failures++;}
+ }
+}
+if(failures)process.exitCode=1;else console.log('Installable theme packages passed (schema, light/dark, contrast).');

@@ -12,7 +12,7 @@ export async function loadComponent(type:string): Promise<ComponentRegistration>
     const res=await fetch(`${path}component.json`);
     if(!res.ok) throw new Error(`找不到组件声明 ${type}`);
     const manifest=await res.json();
-    const schema=manifest.dataSchema||(manifest.inputs||{}).data;
+    const schema=manifest.dataSchema||(manifest.inputs||{}).data||{};
     if(manifest.id!==type || !schema) throw new Error(`组件声明无效：${type}`);
     await new Promise<void>((resolve,reject)=>{
       const script=document.createElement('script');script.src=`${path}index.js?v=${encodeURIComponent(manifest.version || '1')}`;

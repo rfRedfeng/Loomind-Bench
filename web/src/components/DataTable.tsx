@@ -21,13 +21,14 @@ export default function DataTable<T extends Record<string, unknown>>({
   rowKey?: (row: T, i: number) => string | number;
 }) {
   return (
-    <div className="overflow-x-auto">
-      <table className="w-full text-sm">
+    <div className="table-scroll" role="region" aria-label="数据表格" tabIndex={0}>
+      <table className="w-full whitespace-nowrap text-sm">
         <thead className="text-xs text-faint">
           <tr className="border-b border-line">
             {columns.map((c) => (
               <th
                 key={c.key}
+                scope="col"
                 className={`px-4 py-2 font-normal ${c.align === "right" ? "text-right" : "text-left"}`}
               >
                 {c.label}

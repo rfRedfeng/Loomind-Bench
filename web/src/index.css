@@ -7,7 +7,9 @@
 @tailwind utilities;
 
 @layer base {
-  html { color-scheme: light; }
+  html { color-scheme: light dark; accent-color: rgb(var(--c-accent)); }
+  html:has(> head > meta[name="color-scheme"][content="light"]) { color-scheme: light; }
+  html:has(> head > meta[name="color-scheme"][content="dark"]) { color-scheme: dark; }
   html[data-theme="dark"] { color-scheme: dark; }
 
   body {
@@ -43,76 +45,110 @@
   .input:focus { border-color: rgb(var(--c-accent)); }
 }
 
-/* Markdown output inside custom pages. Scoped so it never leaks into
-   normal UI text. */
-.prose-loomind > * + * { margin-top: 0.6em; }
+/* Markdown output inside custom pages & ideas detail. */
+.prose-loomind > * + * { margin-top: 0.75em; }
 .prose-loomind p { margin: 0; }
 .prose-loomind h1,
 .prose-loomind h2,
 .prose-loomind h3,
-.prose-loomind h4 {
-  font-weight: 600;
-  line-height: 1.35;
-  margin-top: 1.1em;
+.prose-loomind h4,
+.prose-loomind h5,
+.prose-loomind h6 {
+  font-weight: 700;
+  line-height: 1.4;
+  margin-top: 1.35em;
+  margin-bottom: 0.4em;
+  color: rgb(var(--c-ink));
 }
-.prose-loomind h1 { font-size: 1.35em; }
-.prose-loomind h2 { font-size: 1.18em; }
-.prose-loomind h3 { font-size: 1.05em; }
-.prose-loomind h4 { font-size: 1em; }
+.prose-loomind h1 { font-size: 1.38em; padding-bottom: 0.35em; border-bottom: 1px solid rgb(var(--c-line)); }
+.prose-loomind h2 { font-size: 1.2em; padding-bottom: 0.28em; border-bottom: 1px solid rgb(var(--c-line) / .7); }
+.prose-loomind h3 { font-size: 1.07em; font-weight: 650; }
+.prose-loomind h4, .prose-loomind h5, .prose-loomind h6 { font-size: 1em; font-weight: 600; color: rgb(var(--c-dim)); }
+.prose-loomind hr { border: 0; border-top: 1px solid rgb(var(--c-line)); margin: 1.35em 0; }
 .prose-loomind ul,
-.prose-loomind ol { padding-left: 1.35em; margin: 0.4em 0; }
+.prose-loomind ol { padding-left: 1.45em; margin: 0.45em 0; }
 .prose-loomind ul { list-style: disc; }
 .prose-loomind ol { list-style: decimal; }
-.prose-loomind li + li { margin-top: 0.2em; }
+.prose-loomind li + li { margin-top: 0.28em; }
+.prose-loomind li > ul,
+.prose-loomind li > ol { margin-top: 0.28em; }
+.prose-loomind li.md-task {
+  list-style: none;
+  margin-left: -1.1em;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.48em;
+}
+.prose-loomind .md-check { color: rgb(var(--c-accent)); flex-shrink: 0; font-size: 0.95em; line-height: 1.65; }
+.prose-loomind li.md-task.is-done .md-task-body { color: rgb(var(--c-dim)); text-decoration: line-through; }
+.prose-loomind del { color: rgb(var(--c-dim)); }
 .prose-loomind code {
   font-family: var(--font-mono);
-  font-size: 0.92em;
+  font-size: 0.9em;
   background-color: rgb(var(--c-panel2));
-  padding: 0.1em 0.35em;
-  border-radius: 4px;
+  border: 1px solid rgb(var(--c-line) / .65);
+  padding: 0.1em 0.38em;
+  border-radius: 5px;
 }
 .prose-loomind pre {
   background-color: rgb(var(--c-panel2));
   border: 1px solid rgb(var(--c-line));
-  border-radius: 8px;
-  padding: 0.75em 1em;
+  border-radius: 10px;
+  padding: 0.85em 1.05em;
   overflow-x: auto;
+  font-size: 0.9em;
+  line-height: 1.55;
 }
-.prose-loomind pre code { background: none; padding: 0; }
+.prose-loomind pre code { background: none; border: 0; padding: 0; }
 .prose-loomind a { color: rgb(var(--c-accent)); text-decoration: underline; text-underline-offset: 2px; }
 .prose-loomind blockquote {
-  border-left: 3px solid rgb(var(--c-line));
-  padding-left: 0.9em;
+  border-left: 3px solid rgb(var(--c-accent));
+  background-color: rgb(var(--c-panel2) / .65);
+  border-radius: 0 8px 8px 0;
+  padding: 0.65em 1em;
   color: rgb(var(--c-dim));
 }
-.prose-loomind strong { font-weight: 600; }
-
-
-/* The page host owns the outer frame. Components only arrange their content. */
-.dashboard-grid { min-width: 0; }
-.dashboard-widget {
-  display: flex; flex-direction: column; min-width: 0; min-height: 0;
-  border: 1px solid rgb(var(--c-line)); border-radius: var(--radius-card);
-  background: rgb(var(--c-panel)); overflow: hidden; overflow-wrap: anywhere;
+.prose-loomind strong { font-weight: 650; }
+.prose-loomind .md-embed-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px dashed rgb(var(--c-line));
+  background-color: rgb(var(--c-panel2));
+  color: rgb(var(--c-dim));
+  font-size: 0.86em;
 }
-.widget-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 16px; border-bottom: 1px solid rgb(var(--c-line)); background: rgb(var(--c-panel2) / .6); flex-shrink: 0; }
-.widget-content { flex: 1; min-height: 0; min-width: 0; overflow: hidden; padding: 16px; }
-.widget-metric .widget-content { padding: 0; }
-.widget-metric .widget-content > div { border: 0; border-radius: 0; min-height: 100%; }
-.widget-metric .widget-heading { padding: 2px 8px; }
-.widget-handle { cursor: grab; touch-action: none; user-select: none; }
-.is-editing .dashboard-widget { outline: 1px dashed rgb(var(--c-accent)); }
-.react-grid-item.react-grid-placeholder { background: rgb(var(--c-accent) / .2); border: 1px dashed rgb(var(--c-accent)); opacity: 1; }
-.react-resizable-handle::after { border-color: rgb(var(--c-accent)) !important; }
-.react-resizable-handle { width: 28px; height: 28px; touch-action: none; }
-.btn:disabled, .btn-primary:disabled { opacity: .5; cursor: not-allowed; }
-:focus-visible { outline: 2px solid rgb(var(--c-accent)); outline-offset: 3px; }
-progress { accent-color: rgb(var(--c-accent)); }
-@media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; } }
-
-/* Auto-height cards: the content layer must not be squeezed by the grid row
-   span, otherwise scrollHeight reports the squeezed height and the measurement
-   feeds back into itself. Height:auto + overflow:visible lets the content
-   report its natural size; the widget clips it until the grid catches up. */
-.dashboard-widget[data-auto-height] .widget-content { height: auto; overflow: visible; }
-.dashboard-widget[data-auto-height] { overflow: hidden; }
+.prose-loomind .md-table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  margin: 0.9em 0;
+  border: 1px solid rgb(var(--c-line));
+  border-radius: 10px;
+  background-color: rgb(var(--c-panel));
+}
+.prose-loomind .md-table-wrap > table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.91em;
+  line-height: 1.55;
+  font-variant-numeric: tabular-nums;
+}
+.prose-loomind .md-table-wrap th,
+.prose-loomind .md-table-wrap td {
+  padding: 8px 12px;
+  text-align: left;
+  border-bottom: 1px solid rgb(var(--c-line));
+  vertical-align: top;
+}
+.prose-loomind .md-table-wrap th {
+  background-color: rgb(var(--c-panel2));
+  font-weight: 650;
+  color: rgb(var(--c-ink));
+}
+.prose-loomind .md-table-wrap tbody tr:last-child td { border-bottom: 0; }
+.prose-loomind .md-table-wrap tbody tr:nth-child(even) { background-color: rgb(var(--c-panel2) / .38); }
+.prose-loomind .md-table-wrap .md-align-left { text-align: left; }
+.prose-loomind .md-table-wrap .md-align-center { text-align: center; }
+.prose-loomind .md-table-wrap .md-align-right { text-align: right; }

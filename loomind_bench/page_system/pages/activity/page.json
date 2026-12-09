@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "schemaVersion": 1,
-  "revision": "1",
+  "revision": "3",
   "id": "activity",
   "route": "/activity",
   "label": "动态",
@@ -29,7 +29,9 @@
         "kind": "kind",
         "meta": "project_name",
         "code": "hash",
-        "heading": "近 14 天动态"
+        "heading": "近 14 天动态",
+        "frame": "section",
+        "collapseDays": true
       },
       "defaultSize": [
         12,
@@ -41,7 +43,7 @@
       ],
       "maxSize": [
         12,
-        60
+        null
       ]
     }
   ],

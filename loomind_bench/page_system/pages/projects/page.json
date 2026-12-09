@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "schemaVersion": 1,
-  "revision": "1",
+  "revision": "3",
   "id": "projects",
   "route": "/projects",
   "label": "项目",
@@ -33,12 +33,18 @@
         ],
         "meta": "days_left",
         "suffix": " 天",
-        "subtitle": "doing",
+        "subtitle": "what",
         "heading": "主攻项目",
         "linkTo": "slug",
-        "linkPrefix": "/projects/"
+        "linkPrefix": "/projects/",
+        "view": "cards",
+        "columns": 2,
+        "footer": "next",
+        "metadata": "domain",
+        "frame": "panel",
+        "searchable": false,
+        "count": true
       },
-      "autoHeight": true,
       "defaultSize": [
         12,
         5
@@ -49,7 +55,7 @@
       ],
       "maxSize": [
         12,
-        40
+        null
       ]
     },
     {
@@ -62,13 +68,19 @@
         ],
         "meta": "days_left",
         "suffix": " 天",
-        "subtitle": "doing",
+        "subtitle": "what",
         "groupBy": "status",
         "heading": "其他项目",
         "linkTo": "slug",
-        "linkPrefix": "/projects/"
+        "linkPrefix": "/projects/",
+        "view": "cards",
+        "columns": 2,
+        "footer": "next",
+        "metadata": "domain",
+        "frame": "panel",
+        "searchable": true,
+        "count": true
       },
-      "autoHeight": true,
       "defaultSize": [
         12,
         9
@@ -79,7 +91,7 @@
       ],
       "maxSize": [
         12,
-        60
+        null
       ]
     }
   ],

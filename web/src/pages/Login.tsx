@@ -1,80 +1,48 @@
-import { useState } from 'react';
+import {useRef, useState, type FormEvent} from 'react';
+import {request} from '../api';
 
-/**
- * 未登录时直接给一个输入框。
- *
- * 之前 401 只显示一句「右上角设置里填入」，但那时页面根本没渲染导航——用户
- * 到不了设置页，也没有任何输入控件。错误提示指向一个不存在的地方，等于没有。
- */
-export default function Login({ onDone, reason }: { onDone: () => void; reason?: string }) {
-  const [token, setToken] = useState('');
+export default function Login({onDone}: {onDone: () => void}) {
+  const input = useRef<HTMLInputElement>(null);
+  const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
-  const submit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const value = token.trim();
-    if (!value) {
-      setError('先填令牌');
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const token = input.current?.value.trim();
+    if (!token) {
+      setError('请输入用户令牌。');
+      input.current?.focus();
       return;
     }
     setBusy(true);
     setError('');
     try {
-      const res = await fetch('/api/v1/login', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'same-origin',
-        body: JSON.stringify({ token: value }),
-      });
-      if (!res.ok) {
-        let detail = '令牌不对';
-        try {
-          const body = await res.json();
-          detail = body.detail || detail;
-        } catch {
-          /* 不是 JSON */
-        }
-        throw new Error(detail);
-      }
+      await request('/api/v1/login', {method: 'POST', body: JSON.stringify({token})});
       onDone();
     } catch (cause) {
       setError((cause as Error).message);
+      input.current?.focus();
+      input.current?.select();
     } finally {
       setBusy(false);
     }
-  };
+  }
 
-  return (
-    <div className="mx-auto mt-24 max-w-md">
-      <h1 className="text-xl font-semibold">Loomind</h1>
-      <p className="mt-1 text-sm text-dim">
-        {reason || '这个实例开了访问令牌。填入令牌后就能读写。'}
-      </p>
-      <form onSubmit={submit} className="mt-6 flex flex-col gap-3">
-        <label className="text-sm" htmlFor="loomind-token">
-          令牌
-        </label>
-        <input
-          id="loomind-token"
-          type="password"
-          autoComplete="current-password"
-          className="w-full rounded border border-line bg-panel px-3 py-2 text-sm"
-          placeholder="read_token 或 write_token"
-          value={token}
-          onChange={(e) => setToken(e.target.value)}
-          disabled={busy}
-          autoFocus
-        />
-        {error && <p className="text-sm text-bad">{error}</p>}
-        <button type="submit" className="btn-primary" disabled={busy}>
-          {busy ? '验证中…' : '进入'}
-        </button>
-      </form>
-      <p className="mt-4 text-xs leading-relaxed text-faint">
-        令牌在实例的 <code>instance/site.json</code> 里：
-        <code>auth.read_token</code> 只能看，<code>auth.write_token</code> 能改。
-      </p>
-    </div>
-  );
+  return <main className="mx-auto mt-16 max-w-md px-4">
+    <h1 className="text-xl font-semibold">登录 Loomind</h1>
+    <p id="loomind-login-help" className="mt-2 text-sm text-dim">使用用户令牌登录。这台浏览器会记住登录状态。</p>
+    <form method="post" action="/api/v1/login" onSubmit={submit} aria-busy={busy} className="mt-6 flex flex-col gap-3">
+      <label className="text-sm" htmlFor="loomind-token">用户令牌</label>
+      <div className="flex gap-2">
+        <input ref={input} id="loomind-token" name="token" type={visible ? 'text' : 'password'}
+          required autoComplete="current-password" autoCapitalize="none" spellCheck={false} enterKeyHint="go"
+          aria-invalid={Boolean(error)} aria-describedby={error ? 'loomind-login-error' : 'loomind-login-help'}
+          onChange={() => setError('')} className="input min-h-12 min-w-0 flex-1 text-base"/>
+        <button type="button" className="btn min-h-12" aria-pressed={visible} onClick={() => setVisible(!visible)}>显示令牌</button>
+      </div>
+      {error && <p id="loomind-login-error" role="alert" className="text-sm text-bad">{error}</p>}
+      <button type="submit" className="btn-primary min-h-12" disabled={busy}>{busy ? '登录中…' : '登录'}</button>
+    </form>
+  </main>;
 }

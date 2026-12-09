@@ -1,15 +1,15 @@
 /* Warm — default. Cream paper, brown ink, subtle grain via gradient. */
 [data-theme="warm"], :root {
   /* palette */
-  --c-bg:       247 243 236;
-  --c-panel:    255 253 249;
-  --c-panel2:   242 236 226;
-  --c-line:     226 217 201;
-  --c-ink:      43 38 33;
-  --c-dim:      107 97 87;
-  --c-faint:    114 103 92;
-  --c-accent:   194 112 61;
-  --c-on-accent: 0 0 0;
+  --c-bg:       244 242 237;
+  --c-panel:    255 255 255;
+  --c-panel2:   241 238 231;
+  --c-line:     223 220 213;
+  --c-ink:      26 24 22;
+  --c-dim:      101 93 85;
+  --c-faint:    115 106 97;
+  --c-accent:   184 86 35;
+  --c-on-accent: 255 255 255;
   --c-accent2:  143 79 40;
   --c-ok:       63 125 79;
   --c-warn:     168 118 31;
@@ -31,6 +31,6 @@
   --line-height-base: 1.6;
 
   /* shape & density */
-  --radius-card: 10px;
+  --radius-card: 14px;
   --panel-blur: none;
 }

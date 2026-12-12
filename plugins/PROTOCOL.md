@@ -37,6 +37,8 @@ sequenceDiagram
 - 旧式站点写令牌仍可兼容注册和上报。关闭站点鉴权时，API 允许匿名写入；公网部署应开启鉴权并配置采集令牌。
 - Cookie 写请求沿用站点 CSRF 校验；插件使用 Bearer 时无需 CSRF 头。
 
+独立调用时，用 SDK 的 `register()` 按需注册，再用 `build_report()` 和 `send_report()` 使用专属采集令牌发送报告。`send_report()` 返回服务端回执；重复发送同一报告必须保留原报告对象及报告 ID。用量采集器和页面引擎的端到端示例见 [Dashboard 演示](../docs/dashboard-demo.md)。
+
 ## 3. 注册与来源绑定
 
 `POST /api/v1/plugins/{plugin_id}/register`

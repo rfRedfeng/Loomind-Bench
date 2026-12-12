@@ -11,6 +11,7 @@ from urllib.parse import quote
 from fastapi import APIRouter, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from loomind_bench.core.business_ops.observability import usage_snapshot
 from loomind_bench.core.domain_codes import legacy_project
 from loomind_bench.web.auth import principal_from_request
 from loomind_bench.web.user_session import issue_user_session, user_token_matches
@@ -28,15 +29,21 @@ def owns_path(path: str) -> bool:
     return path in ROOT_PATHS or bool(DETAIL_PATH.fullmatch(path))
 
 
-def text_index() -> str:
-    links = "\n".join(f"- [{label}](/{href})" for href, label in PAGES.items())
+def text_index(cfg) -> str:
+    links = [f"- [{label}](/{href})" for href, label in PAGES.items()]
+    if cfg.module_enabled("usage"):
+        links.append("- [标准用量页](/usage)：通过 V2 页面定义、绑定和布局渲染采集快照。")
+    if cfg.module_enabled("connections"):
+        links.append("- [采集器运行状态](/connections)：查看 SDK 注册与最近报告。")
     return (
         "# Loomind Dashboard\n\n> 工作台页面索引与 Agent 接入说明。\n\n"
-        "## 面板\n\n" + links + "\n\n"
+        "## 面板\n\n" + "\n".join(links) + "\n\n"
         "## Agent\n\n"
         "- [MCP](/mcp) 使用 Streamable HTTP 和 Bearer 凭据。\n"
         "- `loomind_data` 可读取并维护项目、想法、待办、日程和待确认事项。"
         "更新时传入读取返回的 revision 及唯一 request_id。\n"
+        "- 采集器使用 `/api/v1/plugins/{id}/register` 和 `/api/v1/ingest/{id}`；"
+        "Agent 可用 `loomind_data` 读取 `connections` 和 `usage`。\n"
         "- [授权上下文](/llms-full.txt) · [结构化上下文](/api/v1/context)\n"
     )
 
@@ -131,15 +138,19 @@ def create_dashboard_router(db, cfg) -> APIRouter:
     @router.get("/projects/{slug}.html")
     @router.get("/ideas/{idea_slug}.html")
     def page(request: Request, name: str = "index", slug: str = "", idea_slug: str = ""):
-        if cfg.dashboard_view == "private":
+        principal = None
+        private = cfg.dashboard_view == "private"
+        if private or name in {"usage", "connections"}:
             try:
                 principal = principal_from_request(request, cfg)
             except HTTPException:
-                if request.headers.get("authorization"):
-                    raise
-                return RedirectResponse("/dashboard-login", status_code=303)
-            if not principal.allows("read", "*"):
-                raise HTTPException(403, "Dashboard pages need whole-workspace read access")
+                if private:
+                    if request.headers.get("authorization"):
+                        raise
+                    return RedirectResponse("/dashboard-login", status_code=303)
+        can_read_live = bool(principal and principal.allows("read", "*"))
+        if private and not can_read_live:
+            raise HTTPException(403, "Dashboard pages need whole-workspace read access")
 
         snapshot = db.get_kv(SNAPSHOT)
         if snapshot is None:
@@ -170,6 +181,10 @@ def create_dashboard_router(db, cfg) -> APIRouter:
             return RedirectResponse("/ideas.html#" + quote(idea_slug, safe=""), status_code=302)
         if name in {"tasks", "evidence"}:
             return RedirectResponse("/projects.html" if name == "tasks" else "/connections.html", status_code=302)
+        locale = request.state.locale_context.locale
+        usage = usage_snapshot(db, locale) if name == "usage" and can_read_live else {}
+        live_plugins = (db.get_connections(locale=locale)["plugins"]
+                        if name == "connections" and can_read_live else [])
         views = {
             "index": lambda: render.page_overview(pc, evidence, schedule, stamp, actions, decisions),
             "projects": lambda: render.page_projects(pc, evidence, stamp),
@@ -179,11 +194,15 @@ def create_dashboard_router(db, cfg) -> APIRouter:
                 evidence, stamp, [event for event in db.get_timeline(days=30)["items"]
                                   if event["source"] == "event" and not event["internal"]][:20]),
             "connections": lambda: render.page_connections(
-                evidence, pc, snapshot.get("collect_state") or {}, stamp, snapshot.get("sources") or {}),
+                evidence, pc, snapshot.get("collect_state") or {}, stamp, snapshot.get("sources") or {},
+                live_plugins=live_plugins, show_live_link=cfg.module_enabled("connections")),
             "settings": lambda: render.page_settings(pc, schedule, evidence, stamp),
             "finance": lambda: render.page_finance(stamp, snapshot.get("finance") or {}),
             "letters": lambda: render.page_letters(snapshot.get("letters") or [], snapshot.get("replies") or []),
-            "usage": lambda: render.page_usage(stamp, snapshot.get("usage") or {}),
+            "usage": lambda: render.page_usage(
+                usage.get("snapshot_at") or stamp,
+                usage.get("raw") if usage.get("raw") is not None else (snapshot.get("usage") or {}),
+                live=usage.get("connection"), show_engine=cfg.module_enabled("usage")),
         }
         if name not in views:
             raise HTTPException(404, "Page not found")

@@ -46,8 +46,8 @@ def create_context_router(db: LoomindDB, page_store, config: SiteConfig) -> APIR
             except HTTPException as exc:
                 if exc.status_code != 401 or config.dashboard_view != "demo":
                     raise
-                return PlainTextResponse(text_index())
-            return PlainTextResponse(text_index() + "\n" + render_context_text(context, config.site_title, full=False))
+                return PlainTextResponse(text_index(config))
+            return PlainTextResponse(text_index(config) + "\n" + render_context_text(context, config.site_title, full=False))
         context = _context(request, mode="summary", resource=resource, offset=offset, limit=limit)
         return PlainTextResponse(render_context_text(context, config.site_title, full=False),
                                  media_type="text/plain; charset=utf-8")

@@ -810,7 +810,7 @@ def fmt_ts(s):
     return s or "—"
 
 
-def page_connections(ev, pc, state, stamp, sources):
+def page_connections(ev, pc, state, stamp, sources, *, live_plugins=(), show_live_link=False):
     spec_map = {x.get("id"): x for x in (sources.get("sources") or [])}
     srcs = []
     for s in (ev.get("sources") or []):
@@ -914,12 +914,24 @@ def page_connections(ev, pc, state, stamp, sources):
             ("人工维护 · 未接入", "manual", "无自动化采集器，数据由整理脚本或人工维护落盘"),
         ])
 
+    live_rows = "".join(
+        '<li class="row"><span class="row-main">%s</span><span class="row-sub">%s</span>'
+        '<span class="row-meta">%s</span></li>'
+        % (esc(p["name"]), esc(p["reason"]), esc(fmt_ts(p["last_report_at"])))
+        for p in live_plugins
+    )
+    live_link = ('<a class="link" href="/connections">查看 V2 采集器与报告历史</a>'
+                 if show_live_link else "")
+    live_section = ('<section><h2>V2 采集器</h2><div class="list-card"><ul class="rows">%s</ul></div></section>'
+                    % live_rows if live_rows else "")
+
     return shell("connections", "系统 / 数据连接", """<section class="page-head"><h1>数据连接</h1>
-<p class="lede">数据源接入状态、采集频率与可信度诊断。</p></section>
+<p class="lede">数据源接入状态、采集频率与可信度诊断。</p>%s</section>
+%s
 <section class="card run-card">
   <div class="run-head">%s%s</div>
   <div class="run-stats">%s</div>
-  <p class="note-m">采集频率 · 每小时第 5 分（10:00–22:00，隧道通时）；方式 · 只读脚本 + 静态构建，不写任何项目文件。</p>
+  <p class="note-m">导入时的采集记录。实时报告以 V2 采集器为准。</p>
 </section>
 <h2>已接入 · 自动采集 <span class="h2n">%d</span></h2>
 <div class="conns">%s</div>
@@ -928,7 +940,7 @@ def page_connections(ev, pc, state, stamp, sources):
 <div class="conns">%s</div>
 <h2>状态口径</h2>
 <div class="legend">%s</div>""" % (
-        verdict, hist_html, "".join(
+        live_link, live_section, verdict, hist_html, "".join(
             '<div class="rs"><span>%s</span><b>%s</b></div>' % (esc(k), esc(v))
             for k, v in run_rows),
         len(auto), "".join(card(s) for s in auto) or '<p class="empty">没有登记自动来源</p>',
@@ -945,7 +957,7 @@ def page_settings(pc, sch, ev, stamp):
 <div class="panel"><div class="kv-block">%s</div></div>
 <h2>内容</h2>
 <div class="panel">
-  <p>项目、想法、待办、决策与日程由 SQLite 保存，可通过 MCP 维护。采集和统计页展示导入时的快照。
+  <p>项目、想法、待办、决策与日程由 SQLite 保存，可通过 MCP 维护。用量与数据连接支持通过 V2 采集器更新，其他导入资料保留快照。
   各数据源的连通状态、过期告警与采集诊断，见 <a class="link" href="connections.html">数据连接</a>。</p>
   <div class="kv-block">%s</div>
 </div>
@@ -1114,7 +1126,7 @@ def page_finance(stamp, d):
 
 
 
-def page_usage(stamp, d):
+def page_usage(stamp, d, *, live=None, show_engine=False):
     """用量页：今日/近 7 天为主，GitHub 式热图（可点选看明细）+ 每日叠加柱。数据在 content/usage.json。"""
     tot = d.get("totals") or {}
     sources = d.get("sources") or []
@@ -1358,6 +1370,13 @@ def page_usage(stamp, d):
     if notes:
         fresh_note += '<p class="note-m">%s</p>' % esc(u" · ".join(notes))
 
+    engine_link = ('<a class="link" href="/usage">打开 V2 标准用量页</a>' if show_engine else "")
+    if live:
+        health = esc(live["reason"])
+        if live.get("retained_snapshot"):
+            health += " · 正在显示上次可用快照"
+        fresh_note = '<p class="note-m" role="status">%s</p>' % health + fresh_note
+
     js = """
 <script>
 (function(){
@@ -1386,6 +1405,7 @@ def page_usage(stamp, d):
   <h1>%s</h1>
   <p class="lede">%s</p>
   <div class="detail-meta">更新 %s · 电脑采集 %s</div>
+  %s
 </section>
 %s
 %s
@@ -1404,5 +1424,5 @@ def page_usage(stamp, d):
 %s
 """ % (esc(u"用量"), esc(d.get("brief") or u"各 AI 工具与模型的 Token 消耗及成本统计。"),
        esc(stamp), esc(u"缓存中" if pc == "cached" else (u"成功" if pc == "ok" else u"未取到")),
-       fresh_note, wall, prog, heat_block, bar_block, agent_tbl, model_tbl, js)
+       engine_link, fresh_note, wall, prog, heat_block, bar_block, agent_tbl, model_tbl, js)
     return shell("usage", u"工作空间 / 用量", center, search=None, page_class="page--wide")

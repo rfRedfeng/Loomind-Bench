@@ -8,7 +8,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from loomind_bench.config import AuthConfig, SiteConfig
+from loomind_bench.config import DEFAULT_MODULES, AuthConfig, SiteConfig
 from loomind_bench.core.db import LoomindDB
 from loomind_bench.core.domain_codes import project_code, stage_code
 from loomind_bench.seed import seed_records
@@ -185,8 +185,10 @@ def initialize(out: Path, source: Path | None) -> dict:
         staged.mkdir(mode=0o700)
         cfg = SiteConfig(dashboard_view="private" if source else "demo", site_title="Loomind Dashboard",
                          db_path="loomind.db", display_time_zone="Asia/Shanghai",
+                         modules={**DEFAULT_MODULES, "usage": True},
                          auth=AuthConfig(enabled=True, user_token=secrets.token_urlsafe(32),
-                                         read_token=secrets.token_urlsafe(32), write_token=secrets.token_urlsafe(32)))
+                                         read_token=secrets.token_urlsafe(32), write_token=secrets.token_urlsafe(32),
+                                         collector_tokens={"usage-tracker": secrets.token_urlsafe(32)}))
         db = LoomindDB(staged / cfg.db_path, cfg)
         counts = _store(data, db)
         path = staged / "site.json"

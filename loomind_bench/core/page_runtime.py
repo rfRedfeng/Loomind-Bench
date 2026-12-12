@@ -157,6 +157,19 @@ def usage_data(db, cfg, locale=None):
              note='累计 ÷ 活跃天数'),
     ]
 
+    health_labels = {
+        "ok": ("采集成功", "up"),
+        "empty": ("尚未上报", "flat"),
+        "unverified": ("待验证", "flat"),
+        "partial": ("部分成功", "flat"),
+        "failed": ("采集失败", "down"),
+        "stale": ("数据过期或已离线", "down"),
+    }
+    label, tone = health_labels[snapshot["health"]]
+    stamp = snapshot["snapshot_at"] or "等待采集器发送快照"
+    note = f"保留的快照 · {stamp}" if snapshot["retained_snapshot"] else stamp
+    tiles.insert(0, dict(label="采集状态", value=label, tone=tone, note=note))
+
     avg7 = (w7 / 7.0) if w7 else 0
     pct = int(min(100, round(100.0 * t_tok / avg7))) if avg7 else 0
     bar_tone = 'good' if pct < 90 else ('warn' if pct < 130 else 'bad')
@@ -212,13 +225,13 @@ def usage_data(db, cfg, locale=None):
     base = total_tok or 1
     for s in sources:
         key = s.get('key')
-        t_all = int(s.get('tokens') or 0) or 1
+        t_all = int(s.get('tokens') or 0)
         src_rows.append(dict(
             name=s.get('name') or key, color=color_of.get(key, '#666'),
             today=human(int((by_day(tkey) or {}).get(key) or 0)),
             w7=human(sum(int((by_day(k) or {}).get(key) or 0) for k in last7)),
             tokens=human(t_all), cost=money(s.get('cost')),
-            share=max(1, int(round(100.0 * t_all / base))),
+            share=int(round(100.0 * t_all / base)),
         ))
 
     return dict(

@@ -26,7 +26,29 @@ python3 -m venv .venv
 .venv/bin/loomind serve --config instance/dashboard-private/site.json --port 8136
 ```
 
-访问 <http://127.0.0.1:8136/>，使用新实例 `site.json` 中的 `auth.user_token` 登录。原文件保留在 Dashboard，项目等记录在新实例的 SQLite 中独立维护。财务、来信、课表、用量和历史采集证据是导入快照。含私人资料的实例用于本人查看，作品展示使用独立的演示实例。
+访问 <http://127.0.0.1:8136/>，使用新实例 `site.json` 中的 `auth.user_token` 登录。原文件保留在 Dashboard，项目等记录在新实例的 SQLite 中独立维护。财务、来信、课表和历史采集证据是导入快照。用量在收到 SDK 报告后可查看实时采集数据。含私人资料的实例用于本人查看，作品展示使用独立的演示实例。
+
+## 采集器 SDK 和标准页面
+
+在原版「用量」页点「打开 V2 标准用量页」。登录使用实例 `site.json` 中的 `auth.user_token`。`/usage` 复用 V2 的页面定义、输入绑定和布局配置。点击「编辑面板」可以调整组件布局，指标、热图、堆叠柱和来源表从同一份 SQLite 快照读取。已打开的标准页面收到上报事件后会自动刷新。
+
+下面的采集器只产生虚构用量。使用演示实例的 `auth.write_token` 注册一次，之后只需 `auth.collector_tokens["usage-tracker"]` 上报。
+
+```bash
+read -rsp '工作区写令牌 ' LOOMIND_WRITE_TOKEN; echo
+read -rsp '用量采集令牌 ' LOOMIND_COLLECTOR_TOKEN; echo
+export LOOMIND_WRITE_TOKEN LOOMIND_COLLECTOR_TOKEN
+python3 plugins/usage-tracker/demo.py --register --tokens 245000
+unset LOOMIND_WRITE_TOKEN
+python3 plugins/usage-tracker/demo.py --tokens 367000
+unset LOOMIND_COLLECTOR_TOKEN
+```
+
+用 `--server http://127.0.0.1:8137` 指向其他本地端口。加 `--failed` 可演示采集失败，报告会出现在数据连接页，标准页继续显示最后一次可用数据并标明状态。真实用量可用同目录的 `collector.py` 配合授权的用量 JSON 或采集命令，配置示例见 `config.example.json`。由部署者选择运行时间。
+
+安装 wheel 后，独立 SDK 和示例位于 Python 环境数据目录下的 `share/loomind-bench/collectors/`，可以一起复制到采集机器。早期 Dashboard 实例可在 `site.json` 中启用 `modules.usage`，并为 `auth.collector_tokens["usage-tracker"]` 配置独立令牌，重启后接入。
+
+登录后，原版「用量」和「数据连接」也可读取 SDK 上报结果。访客打开合成演示时看到的是公开样例。授权 Agent 可以用 `loomind_data` 读取 `usage` 和 `connections`，或访问 `/llms.txt?resource=usage`。
 
 ## 在 MCP 客户端演示写入
 

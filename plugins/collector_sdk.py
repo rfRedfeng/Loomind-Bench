@@ -42,6 +42,18 @@ def post_json(url: str, token: str, body: dict, attempts: int = 3) -> dict:
     raise RuntimeError("No delivery attempts configured")
 
 
+def register(server_url: str, plugin_id: str, token: str, registration: dict) -> dict:
+    """Register a producer and its sources using a workspace write credential."""
+    url = server_url.rstrip("/") + "/api/v1/plugins/" + quote(plugin_id, safe="") + "/register"
+    return post_json(url, token, registration)
+
+
+def send_report(server_url: str, plugin_id: str, token: str, body: dict) -> dict:
+    """Send a snapshot with a plugin-scoped credential and return its receipt."""
+    url = server_url.rstrip("/") + "/api/v1/ingest/" + quote(plugin_id, safe="")
+    return post_json(url, token, body)
+
+
 def deliver(cfg: dict, default_id: str, report: dict, dry_run: bool = False, count: int | None = None) -> int:
     pid = str(cfg.get("plugin_id") or default_id)
     registration: dict[str, Any] = {
@@ -63,7 +75,7 @@ def deliver(cfg: dict, default_id: str, report: dict, dry_run: bool = False, cou
     token = os.environ.get(cfg.get("token_env") or "LOOMIND_WRITE_TOKEN", "")
     report_token = os.environ.get(cfg.get("report_token_env") or cfg.get("token_env") or "LOOMIND_WRITE_TOKEN", "")
     base = (cfg.get("server_url") or "http://127.0.0.1:8130").rstrip("/")
-    post_json(base + "/api/v1/plugins/" + quote(pid, safe="") + "/register", token, registration)
-    post_json(base + "/api/v1/ingest/" + quote(pid, safe=""), report_token, report)
+    register(base, pid, token, registration)
+    send_report(base, pid, report_token, report)
     print("Ingested %s snapshot (%s)." % (pid, report["status"]))
     return 1 if report["status"] == "failed" else 0

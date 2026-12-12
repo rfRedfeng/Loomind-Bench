@@ -1,0 +1,99 @@
+{
+  "formatVersion": 1,
+  "schemaVersion": 1,
+  "revision": "3",
+  "id": "projects",
+  "route": "/projects",
+  "label": "项目",
+  "purpose": "查看主攻项目和按状态分组的项目",
+  "when": "业务数据更新后刷新",
+  "schema": {
+    "type": "object",
+    "required": [
+      "main",
+      "others"
+    ],
+    "properties": {
+      "main": {
+        "type": "array"
+      },
+      "others": {
+        "type": "array"
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "main",
+      "type": "List",
+      "props": {
+        "title": "name",
+        "tags": [
+          "status"
+        ],
+        "meta": "days_left",
+        "suffix": " 天",
+        "subtitle": "what",
+        "heading": "主攻项目",
+        "linkTo": "slug",
+        "linkPrefix": "/projects/",
+        "view": "cards",
+        "columns": 2,
+        "footer": "next",
+        "metadata": "domain",
+        "frame": "panel",
+        "searchable": false,
+        "count": true
+      },
+      "defaultSize": [
+        12,
+        5
+      ],
+      "minSize": [
+        4,
+        4
+      ],
+      "maxSize": [
+        12,
+        null
+      ]
+    },
+    {
+      "id": "all",
+      "type": "List",
+      "props": {
+        "title": "name",
+        "tags": [
+          "status"
+        ],
+        "meta": "days_left",
+        "suffix": " 天",
+        "subtitle": "what",
+        "groupBy": "status",
+        "heading": "其他项目",
+        "linkTo": "slug",
+        "linkPrefix": "/projects/",
+        "view": "cards",
+        "columns": 2,
+        "footer": "next",
+        "metadata": "domain",
+        "frame": "panel",
+        "searchable": true,
+        "count": true
+      },
+      "defaultSize": [
+        12,
+        9
+      ],
+      "minSize": [
+        4,
+        4
+      ],
+      "maxSize": [
+        12,
+        null
+      ]
+    }
+  ],
+  "order": 1
+}

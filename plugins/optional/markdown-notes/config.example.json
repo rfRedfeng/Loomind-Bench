@@ -1,0 +1,18 @@
+{
+  "server_url": "http://127.0.0.1:8130",
+  "plugin_id": "markdown-notes",
+  "token_env": "LOOMIND_WRITE_TOKEN",
+  "notes_dir": "/path/to/your/notes-folder",
+  "registration": {
+    "name": "markdown-notes",
+    "heartbeat_timeout_seconds": 3600,
+    "stale_after_seconds": 86400,
+    "sources": [
+      {
+        "id": "markdown-notes",
+        "name": "markdown-notes snapshot",
+        "scope": "Grouped snapshot from the configured inputs"
+      }
+    ]
+  }
+}

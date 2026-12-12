@@ -1,0 +1,33 @@
+{
+  "server_url": "http://127.0.0.1:8130",
+  "token_env": "LOOMIND_WRITE_TOKEN",
+  "repos": [
+    {
+      "slug": "atlas-core",
+      "mode": "local",
+      "path": "/path/to/your/repo",
+      "visibility": "public"
+    },
+    {
+      "slug": "remote-service",
+      "mode": "ssh",
+      "ssh_host": "example.internal",
+      "ssh_user": "deploy",
+      "ssh_port": 22,
+      "path": "/srv/repos/remote-service",
+      "visibility": "internal"
+    }
+  ],
+  "registration": {
+    "name": "git-tracker",
+    "heartbeat_timeout_seconds": 3600,
+    "stale_after_seconds": 86400,
+    "sources": [
+      {
+        "id": "git-tracker",
+        "name": "git-tracker snapshot",
+        "scope": "Grouped snapshot from the configured inputs"
+      }
+    ]
+  }
+}

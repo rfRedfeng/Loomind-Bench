@@ -1,0 +1,17 @@
+{
+  "tiles": {
+    "data": "/tiles"
+  },
+  "progress": {
+    "data": "/progress"
+  },
+  "heat": {
+    "data": "/heat"
+  },
+  "bars": {
+    "data": "/bars"
+  },
+  "sources": {
+    "data": "/sources"
+  }
+}

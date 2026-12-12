@@ -1,0 +1,70 @@
+{
+  "formatVersion": 1,
+  "id": "graphite",
+  "name": "Graphite",
+  "description": "低彩度石墨色，适合专注阅读与长时间工作。",
+  "version": "1.0.0",
+  "author": "Loomind",
+  "schemes": {
+    "light": {
+      "colors": {
+        "bg": "#f5f5f5",
+        "panel": "#ffffff",
+        "panel2": "#eeeeef",
+        "line": "#dce0ea",
+        "ink": "#182033",
+        "dim": "#505b70",
+        "faint": "#58647a",
+        "accent": "#35445f",
+        "accent2": "#233149",
+        "onAccent": "#ffffff",
+        "ok": "#207443",
+        "warn": "#8d5c0b",
+        "bad": "#b9364a"
+      },
+      "typography": {
+        "font": "system",
+        "scale": 1
+      },
+      "shape": {
+        "radius": 14
+      },
+      "effects": {
+        "shadow": "subtle"
+      },
+      "background": {
+        "type": "solid"
+      }
+    },
+    "dark": {
+      "colors": {
+        "bg": "#111214",
+        "panel": "#1b1d20",
+        "panel2": "#282b30",
+        "line": "#364156",
+        "ink": "#eef2fa",
+        "dim": "#b3bfd2",
+        "faint": "#a8b5cb",
+        "accent": "#d6dbe5",
+        "accent2": "#e8edf5",
+        "onAccent": "#1b1d20",
+        "ok": "#88d7ab",
+        "warn": "#edc77a",
+        "bad": "#f4a1ac"
+      },
+      "typography": {
+        "font": "system",
+        "scale": 1
+      },
+      "shape": {
+        "radius": 14
+      },
+      "effects": {
+        "shadow": "subtle"
+      },
+      "background": {
+        "type": "solid"
+      }
+    }
+  }
+}

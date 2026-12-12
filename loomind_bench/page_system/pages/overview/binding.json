@@ -1,0 +1,20 @@
+{
+  "focus": {
+    "data": "/focus"
+  },
+  "decisions": {
+    "data": "/blocked"
+  },
+  "projects": {
+    "data": "/projects"
+  },
+  "recent": {
+    "data": "/recent"
+  },
+  "ideas": {
+    "data": "/ideas"
+  },
+  "summary": {
+    "data": "/summary"
+  }
+}

@@ -1,0 +1,184 @@
+{
+  "projects": [
+    {
+      "slug": "atlas-core",
+      "name": "Atlas Core · Telemetry Engine",
+      "kind": "code",
+      "path": "projects/atlas-core",
+      "status": "收尾",
+      "domain": "Backend / Distributed Systems",
+      "visibility": "public",
+      "deadline": "2026-12-30",
+      "what": "High-throughput telemetry ingestion pipeline with deterministic replay and health checks",
+      "doing": "Streaming parser and SQLite WAL checkpoint tests pass across 14 integration scenarios.",
+      "next": "Finalize retention compaction CLI → Write deployment guide → Tag v1.0 release",
+      "note": "Primary focus project for Q4 milestone.",
+      "main": true,
+      "agent_claimable": true,
+      "detail_type": "delivery",
+      "goal": "Deliver a reliable single-binary telemetry collector and query workbench with zero external broker dependencies.",
+      "brief": "Uses async worker pools and WAL-backed local storage for resilient edge telemetry buffering. Core ingestion and query routes are verified."
+    },
+    {
+      "slug": "docs-portal",
+      "name": "Docs Portal · Public Knowledge Base",
+      "kind": "doc",
+      "path": "projects/docs-portal",
+      "status": "进行",
+      "domain": "Documentation",
+      "visibility": "public",
+      "what": "Structured technical documentation portal and architecture decision log for team onboarding",
+      "doing": "Information architecture and API contract reference pages drafted and reviewed.",
+      "next": "Add quickstart walkthrough → Verify search index generation → Publish changelog",
+      "agent_claimable": true,
+      "detail_type": "operations",
+      "goal": "Keep onboarding guides and protocol specs aligned with shipped code.",
+      "brief": "Markdown-driven portal compiled into fast navigable reference sections."
+    },
+    {
+      "slug": "sensor-node",
+      "name": "Sensor Node · Edge Firmware",
+      "kind": "hardware",
+      "path": "projects/sensor-node",
+      "status": "进行",
+      "domain": "Embedded Firmware",
+      "visibility": "public",
+      "what": "Low-power environmental sensor firmware supporting deep sleep scheduling and OTA checksum verification",
+      "doing": "Power profile baseline measured at 18uA sleep draw; awaiting carrier board pinout sign-off.",
+      "next": "Review I2C pull-up resistor BOM → Flash prototype v0.4 → Run 24h stability burn-in",
+      "agent_claimable": true,
+      "detail_type": "engineering",
+      "goal": "Stabilize battery-backed environmental telemetry hardware before field pilot.",
+      "brief": "Interrupt-driven firmware sampling temperature and humidity over low-power I2C bus."
+    },
+    {
+      "slug": "archive-lab",
+      "name": "Archive Lab · Experimental Sandbox",
+      "kind": "code",
+      "path": "projects/archive-lab",
+      "status": "暂停",
+      "domain": "Research",
+      "visibility": "public",
+      "what": "Experimental sandbox exploring alternative graph query evaluators and layout algorithms",
+      "doing": "Prototype evaluator archived pending Q4 delivery focus.",
+      "next": "Revisit benchmark harness after Q4 release",
+      "agent_claimable": true,
+      "detail_type": "engineering",
+      "goal": "Explore lightweight embedded graph traversal primitives.",
+      "brief": "Paused during Atlas Core release window."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "sensor-pinout-signoff",
+      "project_slug": "sensor-node",
+      "project": "Sensor Node",
+      "question": "Select I2C bus voltage level for Sensor Node rev B",
+      "options": [
+        "Use 3.3V native bus with direct MCU pull-ups",
+        "Add level shifter for 1.8V ultra-low-power sensor variant"
+      ],
+      "evidence": "Rev A prototype runs at 3.3V cleanly, while target barometer datasheet supports 1.8V-3.6V.",
+      "impact": "Blocks hardware schematic freeze and PCB fabrication.",
+      "blocking": true
+    },
+    {
+      "id": "docs-search-engine",
+      "project_slug": "docs-portal",
+      "project": "Docs Portal",
+      "question": "Choose client-side or server-side search indexing for Docs Portal",
+      "options": [
+        "Server-side SQLite FTS5 query endpoint",
+        "Static prebuilt JSON search index"
+      ],
+      "evidence": "Current corpus is under 200 pages; FTS5 scales without client bundle bloat.",
+      "impact": "Affects navigation UX but does not block content authoring.",
+      "blocking": false
+    }
+  ],
+  "ideas": [
+    {
+      "slug": "agent-handoff-protocol",
+      "title": "Lightweight Agent Handoff Protocol",
+      "type": "技术思考",
+      "stage": "方案",
+      "project_slug": "atlas-core",
+      "summary": "File and SQLite lease pattern allowing parallel agents to claim, update, and release work safely.",
+      "body": "## Core Idea\n\nSeparate read-only status views from atomic lease tables with a 30-minute TTL."
+    },
+    {
+      "slug": "zero-build-ui",
+      "title": "Zero-Build Server-Rendered Workbench",
+      "type": "产品构思",
+      "stage": "构思中",
+      "project_slug": "docs-portal",
+      "summary": "Combine Jinja2 templates, SSE live updates, and progressive WebMCP registration without frontend build tools.",
+      "body": "## Motivation\n\nKeep deployment self-contained in a single Python package."
+    }
+  ],
+  "actions": [
+    {
+      "id": "act-1",
+      "project_slug": "atlas-core",
+      "project": "Atlas Core",
+      "title": "Benchmark WAL compaction under 10k events/sec",
+      "why": "Verify zero reader stalls during background checkpointing",
+      "source": "QA checklist"
+    },
+    {
+      "id": "act-2",
+      "project_slug": "docs-portal",
+      "project": "Docs Portal",
+      "title": "Document MCP Streamable HTTP setup",
+      "why": "Help external agents connect without custom REST glue",
+      "source": "Onboarding feedback"
+    }
+  ],
+  "events": [
+    {
+      "slug": "atlas-core",
+      "kind": "progress",
+      "actor": "demo-seed",
+      "summary": "Initialized Atlas Core milestone tracking and WAL health suite."
+    }
+  ],
+  "schedule": {
+    "updated_at": "2026-12-04",
+    "items": [
+      {
+        "date": "2026-12-15",
+        "title": "Atlas Core Feature Freeze",
+        "note": "Release candidate validation"
+      }
+    ]
+  },
+  "project_types": {
+    "types": {
+      "delivery": {
+        "label": "交付型项目",
+        "blocks": ["任务书", "功能清单", "系统架构", "交付要求", "实现进度"]
+      },
+      "engineering": {
+        "label": "工程维护型项目",
+        "blocks": ["设备型号", "固件版本", "故障跟踪", "测试结果", "发布记录"]
+      },
+      "operations": {
+        "label": "持续运营型项目",
+        "blocks": ["网站状态", "内容规划", "文章列表", "功能改进", "部署记录"]
+      }
+    }
+  },
+  "sources": {
+    "sources": [
+      {
+        "id": "git-tracker",
+        "name": "Git Tracker Plugin",
+        "mode": "auto",
+        "scope": "Local and SSH repository status & commits",
+        "probe": "plugins/git-tracker/collector.py",
+        "serves": [{"label": "Activity", "href": "/activity"}],
+        "note": "Runs externally and reports via /api/v1/ingest/git-tracker"
+      }
+    ]
+  }
+}

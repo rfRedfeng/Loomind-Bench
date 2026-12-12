@@ -1,0 +1,82 @@
+{
+  "id": "usage",
+  "label": "用量",
+  "purpose": "各 AI 工具的 token 消耗与花费。",
+  "when": "看今天用了多少、这一周比上周多还是少、是哪个工具在烧。",
+  "route": "/usage",
+  "icon": "chart",
+  "components": [
+    {
+      "id": "tiles",
+      "type": "Tiles",
+      "props": {
+        "heading": "",
+        "frame": "section",
+        "variant": "cards"
+      }
+    },
+    {
+      "id": "progress",
+      "type": "Progress",
+      "props": {
+        "heading": "今日进度"
+      }
+    },
+    {
+      "id": "heat",
+      "type": "Heatmap",
+      "props": {
+        "heading": "每日用量 · 近 26 周",
+        "hint": "点格子看当天明细"
+      }
+    },
+    {
+      "id": "bars",
+      "type": "StackedBars",
+      "props": {
+        "heading": "最近 14 天 · 按工具叠加"
+      }
+    },
+    {
+      "id": "sources",
+      "type": "DataTable",
+      "props": {
+        "heading": "各工具今日 / 近 7 天",
+        "columns": [
+          {
+            "key": "name",
+            "label": "来源",
+            "dot": "color"
+          },
+          {
+            "key": "today",
+            "label": "今日",
+            "align": "right"
+          },
+          {
+            "key": "w7",
+            "label": "近 7 天",
+            "align": "right"
+          },
+          {
+            "key": "tokens",
+            "label": "累计 Token",
+            "align": "right"
+          },
+          {
+            "key": "cost",
+            "label": "花费",
+            "align": "right"
+          },
+          {
+            "key": "share",
+            "label": "占比",
+            "format": "percent",
+            "align": "right",
+            "type": "bar"
+          }
+        ]
+      }
+    }
+  ]
+}

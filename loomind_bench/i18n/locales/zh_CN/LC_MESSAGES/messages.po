@@ -1,0 +1,1446 @@
+# Chinese (Simplified, China) translations for Loomind.
+# Copyright (C) 2026 ORGANIZATION
+# This file is distributed under the same license as the Loomind project.
+# FIRST AUTHOR <EMAIL@ADDRESS>, 2026.
+#
+msgid ""
+msgstr ""
+"Project-Id-Version: Loomind 2.0.0\n"
+"Report-Msgid-Bugs-To: EMAIL@ADDRESS\n"
+"POT-Creation-Date: 2026-12-04 18:42+0800\n"
+"PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
+"Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
+"Language: zh_CN\n"
+"Language-Team: zh_CN <LL@li.org>\n"
+"Plural-Forms: nplurals=1; plural=0;\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=utf-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Generated-By: Babel 2.19.0\n"
+
+#: browser_messages.py:6
+msgid "Characters"
+msgstr "字符数"
+
+#: browser_messages.py:6
+msgid "Changes saved"
+msgstr "操作已保存"
+
+#: browser_messages.py:6
+msgid "Claim released"
+msgstr "已释放任务锁定"
+
+#: browser_messages.py:7 templates/partials/now_board.html:68 templates/project_detail.html:32
+msgid "Confirm force release?"
+msgstr "确认强释？"
+
+#: browser_messages.py:7 templates/partials/now_board.html:68
+msgid "Force release"
+msgstr "强释"
+
+#: browser_messages.py:8
+msgid "The operation failed. Please try again."
+msgstr "操作失败，请重试。"
+
+#: browser_messages.py:9
+msgid "Live connection"
+msgstr "实时连接"
+
+#: browser_messages.py:9
+msgid "Reconnecting"
+msgstr "重连中"
+
+#: browser_messages.py:10
+msgid "Your draft could not be kept in this browser. Save your work before leaving this page."
+msgstr "当前浏览器无法保留草稿，请先保存内容再离开此页面。"
+
+#: db.py:1216
+msgid "Workspace export"
+msgstr "工作空间导出"
+
+#: db.py:1217
+#, python-format
+msgid "Generated: %(time)s"
+msgstr "生成时间：%(time)s"
+
+#: db.py:1218 web_render.py:18
+msgid "Collaboration"
+msgstr "协作"
+
+#: db.py:1221
+#, python-format
+msgid "Focus: %(name)s"
+msgstr "焦点：%(name)s"
+
+#: db.py:1222 templates/overview.html:67 templates/projects.html:22
+#, python-format
+msgid "Next: %(text)s"
+msgstr "下一步：%(text)s"
+
+#: db.py:1223
+#, python-format
+msgid "Status: %(status)s · Deadline: %(deadline)s · Days remaining: %(days)s"
+msgstr "状态：%(status)s · 截止：%(deadline)s · 剩余天数：%(days)s"
+
+#: db.py:1226
+#, python-format
+msgid "Claim: %(slug)s · %(actor)s · %(minutes)s min remaining · %(action)s"
+msgstr "认领：%(slug)s · %(actor)s · 剩余 %(minutes)s 分钟 · %(action)s"
+
+#: db.py:1228
+#, python-format
+msgid "Available: %(slug)s · %(action)s"
+msgstr "可领取：%(slug)s · %(action)s"
+
+#: db.py:1231 templates/projects.html:4 web_render.py:20
+msgid "Projects"
+msgstr "项目"
+
+#: db.py:1236
+msgid "Purpose"
+msgstr "定位"
+
+#: db.py:1236 templates/overview.html:32 templates/partials/now_board.html:24
+msgid "Current status"
+msgstr "现状"
+
+#: db.py:1236 templates/overview.html:33 templates/partials/now_board.html:25
+msgid "Next step"
+msgstr "下一步"
+
+#: db.py:1236
+msgid "Deadline"
+msgstr "期限"
+
+#: db.py:1240
+msgid "Path"
+msgstr "路径"
+
+#: db.py:1241 templates/overview.html:77 templates/partials/now_board.html:5
+#: templates/project_detail.html:163
+msgid "Open decisions"
+msgstr "待拍板"
+
+#: db.py:1243 templates/partials/now_board.html:131
+msgid "Blocking"
+msgstr "阻塞"
+
+#: db.py:1245 server.py:346 templates/ideas.html:4 web_render.py:21
+msgid "Ideas"
+msgstr "想法"
+
+#: db.py:1247 templates/ideas.html:18 templates/ideas.html:20 templates/ideas.html:53
+#: templates/overview.html:108
+msgid "Uncategorized"
+msgstr "未分类"
+
+#: db.py:1248
+msgid "Actions"
+msgstr "行动项"
+
+#: db.py:1250 templates/connections.html:4 web_render.py:28
+msgid "Connections"
+msgstr "数据连接"
+
+#: db.py:1253
+#, python-format
+msgid "Last report: %(time)s"
+msgstr "最近上报：%(time)s"
+
+#: db.py:1253 i18n.py:103 i18n.py:119 server.py:493 templates/connections.html:24
+#: templates/connections.html:50
+msgid "Unknown"
+msgstr "未知"
+
+#: db.py:1255 templates/connections.html:9 templates/connections.html:49
+msgid "Unbound"
+msgstr "未关联"
+
+#: i18n.py:135 templates/usage.html:61 web_render.py:304
+msgid "Today"
+msgstr "今日"
+
+#: i18n.py:137 web_render.py:306
+msgid "Yesterday"
+msgstr "昨日"
+
+#: i18n.py:144
+#, python-format
+msgid "Unknown status: %(value)s"
+msgstr "未知状态：%(value)s"
+
+#: i18n.py:148
+#, python-format
+msgid "Unknown stage: %(value)s"
+msgstr "未知阶段：%(value)s"
+
+#: messages.py:9
+msgid "Active"
+msgstr "进行"
+
+#: messages.py:9
+msgid "Wrapping up"
+msgstr "收尾"
+
+#: messages.py:10
+msgid "Deadline driven"
+msgstr "限期"
+
+#: messages.py:10
+msgid "Maintained"
+msgstr "维持"
+
+#: messages.py:10
+msgid "Paused"
+msgstr "暂停"
+
+#: messages.py:11
+msgid "Idea"
+msgstr "想法"
+
+#: messages.py:11
+msgid "Developing"
+msgstr "构思中"
+
+#: messages.py:11
+msgid "Proposal"
+msgstr "方案"
+
+#: messages.py:12
+msgid "Drafted"
+msgstr "成稿"
+
+#: messages.py:12
+msgid "Untriaged"
+msgstr "待整理"
+
+#: messages.py:14
+#, python-format
+msgid "%(field)s is required."
+msgstr "%(field)s 不能为空。"
+
+#: messages.py:15
+#, python-format
+msgid "%(field)s must be at most %(max)d characters (received %(actual)d)."
+msgstr "%(field)s 最多 %(max)d 字（当前 %(actual)d 字）。"
+
+#: messages.py:16
+#, python-format
+msgid "%(field)s contains a disallowed phrase: %(phrase)s."
+msgstr "%(field)s 包含禁用词：%(phrase)s。"
+
+#: messages.py:17
+#, python-format
+msgid "%(field)s must not contain HH:MM timestamps."
+msgstr "%(field)s 禁止包含 HH:MM 时间戳。"
+
+#: messages.py:18
+#, python-format
+msgid "%(field)s has an unknown value."
+msgstr "%(field)s 包含未知值。"
+
+#: messages.py:19
+msgid "stage and stage_code must identify the same stage."
+msgstr "stage 和 stage_code 必须指向同一阶段。"
+
+#: messages.py:20
+#, python-format
+msgid "Invalid value for %(field)s."
+msgstr "%(field)s 的值无效。"
+
+#: messages.py:23
+#, python-format
+msgid "Project %(slug)s was not found."
+msgstr "项目 %(slug)s 不存在。"
+
+#: messages.py:24
+#, python-format
+msgid "Claim the parent project %(parent)s instead."
+msgstr "请认领父项目 %(parent)s。"
+
+#: messages.py:25
+#, python-format
+msgid "Project %(slug)s is paused."
+msgstr "项目 %(slug)s 已暂停。"
+
+#: messages.py:26
+#, python-format
+msgid "Project %(slug)s has an unknown status and cannot be claimed."
+msgstr "项目 %(slug)s 状态未知，不能认领。"
+
+#: messages.py:27
+#, python-format
+msgid "Project %(slug)s is not available to agents."
+msgstr "项目 %(slug)s 不可由 Agent 认领。"
+
+#: messages.py:28
+#, python-format
+msgid "Project %(slug)s is blocked by an open decision."
+msgstr "项目 %(slug)s 被待决事项阻塞。"
+
+#: messages.py:29
+#, python-format
+msgid "Project %(slug)s is already claimed by %(claimed_by)s."
+msgstr "项目 %(slug)s 已被 %(claimed_by)s 认领。"
+
+#: messages.py:30 messages.py:31
+msgid "Only the claim owner can release this project."
+msgstr "仅认领者可以归还该项目。"
+
+#: messages.py:32
+#, python-format
+msgid "Project %(slug)s has no active claim."
+msgstr "项目 %(slug)s 当前未被认领。"
+
+#: messages.py:35
+msgid "Imported snapshot only; no protocol report has been received."
+msgstr "仅有导入快照，尚未收到协议上报。"
+
+#: messages.py:36
+msgid "No collection report has been received."
+msgstr "尚未收到采集上报。"
+
+#: messages.py:37
+msgid "No new report within the configured timeout."
+msgstr "超过配置的上报超时阈值。"
+
+#: messages.py:38
+msgid "Collection failed."
+msgstr "采集失败。"
+
+#: messages.py:39
+msgid "Some collection inputs failed."
+msgstr "部分采集输入失败。"
+
+#: messages.py:40
+msgid "Heartbeat received; no usable snapshot yet."
+msgstr "已收到心跳，尚无可用快照。"
+
+#: messages.py:41
+msgid "No data timestamp; freshness cannot be verified."
+msgstr "缺少数据时间，无法验证新鲜度。"
+
+#: messages.py:42
+msgid "The data timestamp exceeds the freshness threshold."
+msgstr "数据时间超过新鲜度阈值。"
+
+#: messages.py:43
+msgid "Collection succeeded and the data is fresh."
+msgstr "采集成功且数据未过期。"
+
+#: messages.py:44
+msgid "Manually maintained; no automatic collection."
+msgstr "人工维护，没有自动采集。"
+
+#: messages.py:45
+msgid "Registered but not connected yet."
+msgstr "已登记，尚未接入。"
+
+#: messages.py:46
+msgid "No collector is bound to this source."
+msgstr "该来源尚未绑定采集器。"
+
+#: messages.py:47
+msgid "No independent result has been reported for this source."
+msgstr "尚未上报该来源的独立结果。"
+
+#: messages.py:65
+msgid "Internal project commit (details withheld)"
+msgstr "内部项目提交（细节不公开）"
+
+#: messages.py:66
+#, python-format
+msgid "Claimed: %(action)s"
+msgstr "认领：%(action)s"
+
+#: messages.py:67
+msgid "Claim returned"
+msgstr "归还任务"
+
+#: messages.py:68
+msgid "Claim released by an administrator"
+msgstr "管理员释放锁定"
+
+#: messages.py:69
+msgid "Completed and returned"
+msgstr "完成并归还"
+
+#: messages.py:70
+#, python-format
+msgid "Idea recorded: %(title)s"
+msgstr "记录想法：%(title)s"
+
+#: messages.py:71
+#, python-format
+msgid "Decision opened: %(question)s"
+msgstr "新增待决事项：%(question)s"
+
+#: messages.py:91
+msgid "Awaiting decision"
+msgstr "待拍板"
+
+#: server.py:147
+msgid "Authentication required."
+msgstr "请先认证。"
+
+#: server.py:147
+msgid "You do not have permission for this operation."
+msgstr "无权执行此操作。"
+
+#: server.py:148
+msgid "The requested resource was not found."
+msgstr "请求的资源不存在。"
+
+#: server.py:148
+msgid "The request conflicts with the current state."
+msgstr "请求与当前状态冲突。"
+
+#: server.py:149
+msgid "The request contains invalid values."
+msgstr "请求包含无效值。"
+
+#: server.py:204
+#, python-format
+msgid "Project: %(name)s"
+msgstr "项目：%(name)s"
+
+#: server.py:264
+msgid "Invalid token. Check your read or write token."
+msgstr "口令无效，请核对只读或可写 Token。"
+
+#: server.py:293
+msgid "Filter available projects"
+msgstr "过滤可领项目"
+
+#: server.py:341
+#, python-format
+msgid "Current focus: %(name)s"
+msgstr "当前聚焦：%(name)s"
+
+#: server.py:341 templates/overview.html:46 templates/partials/now_board.html:38
+msgid "No primary project selected"
+msgstr "暂无主攻项目"
+
+#: server.py:343
+msgid "Days remaining"
+msgstr "剩余天数"
+
+#: server.py:344 templates/partials/now_board.html:44
+msgid "Active claims"
+msgstr "进行中认领"
+
+#: server.py:345 templates/overview.html:51
+msgid "Active projects"
+msgstr "推进中项目"
+
+#: server.py:394
+msgid "Search projects"
+msgstr "搜索项目"
+
+#: server.py:525
+#, python-format
+msgid "Workspace: %(name)s"
+msgstr "工作空间：%(name)s"
+
+#: templates/overview.html:5 templates/project_detail.html:59 web_render.py:19
+msgid "Overview"
+msgstr "项目概况"
+
+#: templates/calendar.html:4 web_render.py:22
+msgid "Calendar"
+msgstr "日程"
+
+#: templates/activity.html:4 web_render.py:23
+msgid "Activity"
+msgstr "动态"
+
+#: templates/usage.html:4 web_render.py:24
+msgid "Usage"
+msgstr "用量"
+
+#: web_render.py:29
+msgid "Settings"
+msgstr "设置"
+
+#: web_render.py:209
+#, python-format
+msgid "%(name)s delivery"
+msgstr "%(name)s 交付"
+
+#: web_render.py:250
+msgid "Delivery"
+msgstr "交付"
+
+#: web_render.py:250
+msgid "Scheduled"
+msgstr "安排"
+
+#: web_render.py:298
+msgid "New"
+msgstr "新增"
+
+#: web_render.py:305
+#, python-format
+msgid "%(cost)s · Yesterday: %(tokens)s"
+msgstr "%(cost)s · 昨日：%(tokens)s"
+
+#: templates/usage.html:61 web_render.py:307
+msgid "Last 7 days"
+msgstr "近 7 天"
+
+#: web_render.py:308 web_render.py:310
+#, python-format
+msgid "%(cost)s · Active days: %(days)s"
+msgstr "%(cost)s · 活跃日：%(days)s"
+
+#: web_render.py:309
+msgid "All time"
+msgstr "累计"
+
+#: web_render.py:311
+msgid "Daily average"
+msgstr "日均"
+
+#: web_render.py:312
+msgid "Total divided by active days"
+msgstr "累计除以活跃天数"
+
+#: web_render.py:348
+msgid "No records"
+msgstr "无记录"
+
+#: templates/activity.html:5
+msgid "Workbench events and repository commits grouped by date."
+msgstr "按日期聚合的工作台事件（认领/进展/归还）与仓库提交时间线。"
+
+#: templates/activity.html:25 templates/overview.html:96
+msgid "No activity yet"
+msgstr "暂无动态"
+
+#: templates/base.html:14
+msgid "Skip to main content"
+msgstr "跳至主内容"
+
+#: templates/base.html:19
+msgid "Open menu"
+msgstr "打开菜单"
+
+#: templates/base.html:21
+msgid "Live workbench"
+msgstr "实时工作台"
+
+#: templates/base.html:24
+msgid "Main navigation"
+msgstr "主导航"
+
+#: templates/base.html:43
+msgid "Writable"
+msgstr "可写"
+
+#: templates/base.html:43
+msgid "Read only"
+msgstr "只读"
+
+#: templates/base.html:45
+msgid "Toggle light / dark theme"
+msgstr "切换浅色 / 深色"
+
+#: templates/base.html:45
+msgid "Toggle light or dark theme"
+msgstr "切换浅色或深色主题"
+
+#: templates/base.html:49
+msgid "Quick navigation"
+msgstr "快捷导航"
+
+#: templates/base.html:57
+msgid "Workspace menu"
+msgstr "工作空间菜单"
+
+#: templates/base.html:61
+msgid "Close menu"
+msgstr "关闭菜单"
+
+#: templates/base.html:63
+msgid "Main menu"
+msgstr "抽屉主导航"
+
+#: templates/base.html:71
+msgid "System menu"
+msgstr "抽屉系统导航"
+
+#: templates/base.html:79
+#, python-format
+msgid "Live service · %(date)s"
+msgstr "实时服务 · %(date)s"
+
+#: templates/calendar.html:5
+msgid "Confirmed delivery deadlines and scheduled events."
+msgstr "已确认的刚性时间节点：交付期限与固定日程。"
+
+#: templates/calendar.html:7
+msgid "Delivery deadline"
+msgstr "交付期限"
+
+#: templates/calendar.html:7
+msgid "Personal schedule"
+msgstr "个人安排"
+
+#: templates/calendar.html:31
+msgid "Dates"
+msgstr "时间点"
+
+#: templates/calendar.html:37
+msgid "No scheduled dates"
+msgstr "暂无时间点"
+
+#: templates/connections.html:5
+msgid ""
+"Collector connectivity, data freshness and source bindings. Failed collections retain the last "
+"usable snapshot."
+msgstr "查看插件连通性、数据新鲜度与来源绑定。失败时保留上次可用快照。"
+
+#: templates/connections.html:6
+msgid "Health refreshes every minute"
+msgstr "每分钟刷新健康状态"
+
+#: templates/connections.html:6
+msgid "JSON API"
+msgstr "JSON 接口"
+
+#: templates/connections.html:6
+msgid "Agents can call loomind_connections"
+msgstr "Agent 可调用 loomind_connections"
+
+#: templates/connections.html:9
+msgid "Healthy"
+msgstr "正常"
+
+#: templates/connections.html:9
+msgid "Partial failure"
+msgstr "部分失败"
+
+#: templates/connections.html:9
+msgid "Collection failed"
+msgstr "采集失败"
+
+#: templates/connections.html:9
+msgid "Report timed out"
+msgstr "上报超时"
+
+#: templates/connections.html:9
+msgid "Stale data"
+msgstr "数据过期"
+
+#: templates/connections.html:9
+msgid "Unverified"
+msgstr "待验证"
+
+#: templates/connections.html:9
+msgid "No collection yet"
+msgstr "尚未采集"
+
+#: templates/connections.html:9
+msgid "Manual"
+msgstr "人工维护"
+
+#: templates/connections.html:9
+msgid "Not connected"
+msgstr "尚未接入"
+
+#: templates/connections.html:11
+#, python-format
+msgid "Health evaluated at %(time)s"
+msgstr "状态计算时间：%(time)s"
+
+#: templates/connections.html:12
+msgid "Collector health"
+msgstr "插件健康状态"
+
+#: templates/connections.html:18 templates/connections.html:46
+msgid "Collector diagnostic"
+msgstr "采集器原始诊断"
+
+#: templates/connections.html:19
+msgid "Unregistered: default timeout and freshness thresholds apply."
+msgstr "未注册：使用默认超时与新鲜度阈值。"
+
+#: templates/connections.html:21
+msgid "Collector ID"
+msgstr "插件 ID"
+
+#: templates/connections.html:22
+msgid "Last report"
+msgstr "最近上报"
+
+#: templates/connections.html:22
+msgid "No protocol report"
+msgstr "未收到协议上报"
+
+#: templates/connections.html:23 templates/connections.html:51
+msgid "Last full success"
+msgstr "最近完整成功"
+
+#: templates/connections.html:23 templates/connections.html:28 templates/connections.html:51
+msgid "None"
+msgstr "无"
+
+#: templates/connections.html:24
+msgid "Data timestamp"
+msgstr "数据时间"
+
+#: templates/connections.html:25
+msgid "Recent success rate"
+msgstr "近期完整成功率"
+
+#: templates/connections.html:25
+#, python-format
+msgid "%(count)d collection"
+msgid_plural "%(count)d collections"
+msgstr[0] "%(count)d 次采集"
+
+#: templates/connections.html:26
+msgid "Consecutive incomplete collections"
+msgstr "连续非完整成功"
+
+#: templates/connections.html:27
+msgid "Report timeout / Freshness limit"
+msgstr "上报超时 / 数据过期"
+
+#: templates/connections.html:28
+msgid "Bound sources"
+msgstr "绑定来源"
+
+#: templates/connections.html:30
+#, python-format
+msgid "Retained snapshot from %(time)s; the latest collection failed."
+msgstr "保留 %(time)s 的旧快照；最近一次采集失败。"
+
+#: templates/connections.html:31
+msgid "Report history"
+msgstr "最近上报历史"
+
+#: templates/connections.html:34
+msgid "No collectors or snapshots yet. Register a collector and submit a report."
+msgstr "尚未注册插件或收到采集快照。请按采集协议完成注册并上报。"
+
+#: templates/connections.html:38
+msgid "Registered sources"
+msgstr "登记来源"
+
+#: templates/connections.html:48
+msgid "Source ID / Mode"
+msgstr "来源 ID / 模式"
+
+#: templates/connections.html:49
+msgid "Collector"
+msgstr "采集插件"
+
+#: templates/connections.html:50
+msgid "Data timestamp / Count"
+msgstr "数据时间 / 条目数"
+
+#: templates/connections.html:55
+msgid "No sources registered."
+msgstr "尚未登记来源。"
+
+#: templates/ideas.html:5
+msgid "Ideas and drafts with shared web and MCP editing."
+msgstr "思维与文章储备库，正文、分类与阶段统一存储，支持网页与 MCP 协同写入。"
+
+#: templates/ideas.html:9
+msgid "Search ideas"
+msgstr "搜索想法"
+
+#: templates/ideas.html:11
+msgid "All"
+msgstr "全部"
+
+#: templates/ideas.html:24 templates/overview.html:113
+msgid "No ideas yet"
+msgstr "还没有想法记录"
+
+#: templates/ideas.html:29
+msgid "＋ Add an idea"
+msgstr "＋ 记录新想法"
+
+#: templates/ideas.html:31
+msgid "Idea title"
+msgstr "想法标题"
+
+#: templates/ideas.html:31 templates/settings.html:24
+msgid "Title"
+msgstr "标题"
+
+#: templates/ideas.html:32
+msgid "Idea category"
+msgstr "想法类型"
+
+#: templates/ideas.html:32
+msgid "Category (optional)"
+msgstr "类型（如 技术思考/产品构思/文章构思）"
+
+#: templates/ideas.html:33
+msgid "Idea stage"
+msgstr "想法阶段"
+
+#: templates/ideas.html:40 templates/partials/now_board.html:144
+msgid "Related project"
+msgstr "关联项目"
+
+#: templates/ideas.html:40
+msgid "Project slug (optional)"
+msgstr "关联项目 slug（可选）"
+
+#: templates/ideas.html:41
+msgid "Summary"
+msgstr "一句话摘要"
+
+#: templates/ideas.html:41
+msgid "Summary (up to 150 characters)"
+msgstr "一句话摘要（≤150 字）"
+
+#: templates/ideas.html:42
+msgid "Idea body"
+msgstr "想法正文"
+
+#: templates/ideas.html:42
+msgid "Body (Markdown supported)"
+msgstr "正文（支持 Markdown）"
+
+#: templates/ideas.html:43
+msgid "Save idea"
+msgstr "保存想法"
+
+#: templates/ideas.html:53
+msgid "· Related project"
+msgstr "· 关联"
+
+#: templates/ideas.html:53 templates/overview.html:110
+#, python-format
+msgid "Updated %(date)s"
+msgstr "更新于 %(date)s"
+
+#: templates/ideas.html:55
+msgid "Key point"
+msgstr "重点"
+
+#: templates/ideas.html:58
+#, python-format
+msgid "Source: %(source)s"
+msgstr "来源：%(source)s"
+
+#: templates/ideas.html:58
+#, python-format
+msgid "%(count)d discussion"
+msgid_plural "%(count)d discussions"
+msgstr[0] "%(count)d 次讨论"
+
+#: templates/ideas.html:61
+msgid "Discussion"
+msgstr "讨论记录"
+
+#: templates/login.html:7
+msgid "Sign in ·"
+msgstr "登录 ·"
+
+#: templates/login.html:16
+msgid "Enter your access token"
+msgstr "请输入访问口令"
+
+#: templates/login.html:22
+msgid "Access token"
+msgstr "访问口令"
+
+#: templates/login.html:23
+msgid "Read or write token"
+msgstr "只读或可写 Token"
+
+#: templates/login.html:24
+msgid "Open workbench"
+msgstr "进入工作台"
+
+#: templates/now.html:5
+msgid "Collaboration workbench"
+msgstr "协作工作台"
+
+#: templates/now.html:6
+msgid "Live claims, progress updates and timeline shared with MCP tools."
+msgstr "实时任务认领、进展写回与事件时间线（与 MCP 工具共享同一状态库）。"
+
+#: templates/now.html:9
+msgid "Connecting"
+msgstr "连接中"
+
+#: templates/overview.html:17 templates/partials/now_board.html:11
+msgid "Current focus"
+msgstr "当前焦点"
+
+#: templates/overview.html:17
+msgid "Primary focus · Delivery first"
+msgstr "唯一主攻 · 优先交付"
+
+#: templates/overview.html:22 templates/partials/now_board.html:18
+msgid "Primary focus"
+msgstr "主攻"
+
+#: templates/overview.html:26 templates/projects.html:19
+#, python-format
+msgid "Claimed by %(actor)s"
+msgstr "由 %(actor)s 认领"
+
+#: templates/overview.html:38 templates/partials/now_board.html:30
+msgid "Time remaining"
+msgstr "距离截止"
+
+#: templates/overview.html:38 templates/partials/now_board.html:30 templates/project_detail.html:76
+msgid "day"
+msgid_plural "days"
+msgstr[0] "天"
+
+#: templates/overview.html:38 templates/project_detail.html:20
+#, python-format
+msgid "Due %(date)s"
+msgstr "截止 %(date)s"
+
+#: templates/overview.html:40 templates/partials/now_board.html:32
+msgid "Current stage"
+msgstr "当前阶段"
+
+#: templates/overview.html:40 templates/partials/now_board.html:32
+msgid "No fixed deadline"
+msgstr "无硬期限"
+
+#: templates/overview.html:42
+msgid "Open workspace →"
+msgstr "进入工作空间 →"
+
+#: templates/overview.html:51
+msgid "View all projects →"
+msgstr "查看全部项目 →"
+
+#: templates/overview.html:61 templates/projects.html:16
+#, python-format
+msgid "Due %(date)s · %(days)s day remaining"
+msgid_plural "Due %(date)s · %(days)s days remaining"
+msgstr[0] "截止 %(date)s · 剩余 %(days)s 天"
+
+#: templates/overview.html:62 templates/partials/now_board.html:98 templates/projects.html:17
+msgid "Internal"
+msgstr "内部"
+
+#: templates/overview.html:63 templates/project_detail.html:22 templates/projects.html:18
+#, python-format
+msgid "%(count)d child project"
+msgid_plural "%(count)d child projects"
+msgstr[0] "%(count)d 个子项目"
+
+#: templates/overview.html:67 templates/projects.html:22
+msgid "Workspace →"
+msgstr "工作空间 →"
+
+#: templates/overview.html:70
+msgid "No active projects"
+msgstr "暂无推进中项目"
+
+#: templates/overview.html:77
+msgid "Open workbench →"
+msgstr "去工作台处理 →"
+
+#: templates/overview.html:83 templates/partials/now_board.html:136 templates/project_detail.html:110
+msgid "No open decisions"
+msgstr "暂无待拍板事项"
+
+#: templates/overview.html:90 templates/project_detail.html:115
+msgid "Recent progress"
+msgstr "最近进展"
+
+#: templates/overview.html:90 templates/partials/now_board.html:162
+msgid "All activity →"
+msgstr "完整动态 →"
+
+#: templates/overview.html:104
+msgid "Recent ideas"
+msgstr "最近想法"
+
+#: templates/overview.html:104
+#, python-format
+msgid "All ideas (%(count)s) →"
+msgstr "全部想法（%(count)s）→"
+
+#: templates/project_detail.html:4
+#, python-format
+msgid "← Back to %(name)s"
+msgstr "← 返回 %(name)s"
+
+#: templates/project_detail.html:6
+msgid "← Projects"
+msgstr "← 项目"
+
+#: templates/project_detail.html:14
+#, python-format
+msgid "Claimed by %(actor)s (%(minutes)s min)"
+msgstr "由 %(actor)s 认领（%(minutes)s 分钟）"
+
+#: templates/project_detail.html:21
+msgid "Internal project"
+msgstr "内部项目"
+
+#: templates/project_detail.html:31
+#, python-format
+msgid "Claimed by %(actor)s: %(elapsed)s min elapsed, %(remaining)s min remaining"
+msgstr "由 %(actor)s 认领：已持续 %(elapsed)s 分钟，剩余 %(remaining)s 分钟"
+
+#: templates/project_detail.html:32
+msgid "Release claim"
+msgstr "释放锁定"
+
+#: templates/project_detail.html:38
+msgid "Record project progress"
+msgstr "记录项目进展"
+
+#: templates/project_detail.html:38
+msgid "Record progress (up to 140 characters)"
+msgstr "记录进展（≤140 字，更新 doing 并写入时间线）"
+
+#: templates/project_detail.html:39
+msgid "Release when saved"
+msgstr "同时归还"
+
+#: templates/partials/now_board.html:67 templates/project_detail.html:40
+msgid "Save progress"
+msgstr "提交进展"
+
+#: templates/project_detail.html:49
+msgid "Claim note"
+msgstr "认领备注"
+
+#: templates/partials/now_board.html:105 templates/project_detail.html:49
+msgid "Claim note (optional)"
+msgstr "认领备注（可选）"
+
+#: templates/project_detail.html:50
+msgid "Claim project"
+msgstr "领取此项目"
+
+#: templates/project_detail.html:58
+msgid "Project workspace tabs"
+msgstr "项目工作空间分区"
+
+#: templates/project_detail.html:60
+msgid "Modules"
+msgstr "功能模块"
+
+#: templates/project_detail.html:61
+msgid "Issues and decisions"
+msgstr "问题与决策"
+
+#: templates/project_detail.html:62
+msgid "Resources"
+msgstr "项目资料"
+
+#: templates/project_detail.html:63
+msgid "History"
+msgstr "历史记录"
+
+#: templates/project_detail.html:69
+msgid "Project brief"
+msgstr "当前项目简报"
+
+#: templates/project_detail.html:71
+#, python-format
+msgid "Current status: %(text)s"
+msgstr "现状：%(text)s"
+
+#: templates/project_detail.html:75
+msgid "Time to delivery"
+msgstr "距离交付"
+
+#: templates/project_detail.html:83
+msgid "Child projects"
+msgstr "子项目"
+
+#: templates/project_detail.html:89
+msgid "Details →"
+msgstr "详情 →"
+
+#: templates/project_detail.html:97
+msgid "Next actions"
+msgstr "下一步行动"
+
+#: templates/project_detail.html:106
+msgid "Issues and open decisions"
+msgstr "问题与待决策"
+
+#: templates/project_detail.html:121
+msgid "No recent progress"
+msgstr "暂无最近进展"
+
+#: templates/project_detail.html:132
+#, python-format
+msgid "%(count)d item"
+msgid_plural "%(count)d items"
+msgstr[0] "%(count)d 项"
+
+#: templates/project_detail.html:153
+msgid "Known issues"
+msgstr "已知问题"
+
+#: templates/project_detail.html:158
+#, python-format
+msgid "Evidence: %(text)s"
+msgstr "依据：%(text)s"
+
+#: templates/project_detail.html:169
+#, python-format
+msgid "Impact: %(text)s"
+msgstr "影响：%(text)s"
+
+#: templates/project_detail.html:182
+msgid "Working directory"
+msgstr "工作目录"
+
+#: templates/project_detail.html:196
+msgid "No history yet"
+msgstr "暂无历史记录"
+
+#: templates/projects.html:5
+msgid "Top-level projects with live claims and progress."
+msgstr "全部顶层项目目录，实时同步认领锁定与最新进展。"
+
+#: templates/projects.html:25
+msgid "No projects yet"
+msgstr "暂无项目"
+
+#: templates/settings.html:4
+msgid "Settings and MCP"
+msgstr "设置与 MCP 接入"
+
+#: templates/settings.html:5
+msgid "Instance configuration and MCP runtime information."
+msgstr "当前运行配置、MCP 协议运行时与模块启用状态。"
+
+#: templates/settings.html:9
+msgid "Display preferences"
+msgstr "显示偏好"
+
+#: templates/settings.html:11
+msgid "Website language"
+msgstr "网站语言"
+
+#: templates/settings.html:15
+msgid ""
+"Choose the interface language for this browser. Your projects, notes and entered text stay "
+"unchanged."
+msgstr "选择当前浏览器的网站界面语言。项目、笔记和已填写内容保持不变。"
+
+#: templates/settings.html:16
+msgid "Save preferences"
+msgstr "保存设置"
+
+#: templates/settings.html:22
+msgid "Site instance"
+msgstr "站点实例"
+
+#: templates/settings.html:25
+msgid "Owner"
+msgstr "所有者"
+
+#: templates/settings.html:26
+msgid "Claim TTL"
+msgstr "锁定 TTL"
+
+#: templates/settings.html:26
+#, python-format
+msgid "%(count)d minute"
+msgid_plural "%(count)d minutes"
+msgstr[0] "%(count)d 分钟"
+
+#: templates/settings.html:27
+msgid "Authentication"
+msgstr "鉴权模式"
+
+#: templates/settings.html:27
+msgid "Read and write tokens enabled"
+msgstr "双角色 Token 启用"
+
+#: templates/settings.html:27
+msgid "Open access (authentication disabled)"
+msgstr "开放模式（未启鉴权）"
+
+#: templates/settings.html:28
+msgid "Current access"
+msgstr "当前权限"
+
+#: templates/settings.html:33
+msgid "MCP connection and protocol"
+msgstr "MCP 接入与协议信息"
+
+#: templates/settings.html:35
+msgid "SDK version"
+msgstr "SDK 版本"
+
+#: templates/settings.html:36
+msgid "Latest protocol"
+msgstr "最新协议版本"
+
+#: templates/settings.html:37
+msgid "Supported protocols"
+msgstr "兼容协议集合"
+
+#: templates/settings.html:39
+msgid "Streamable HTTP endpoint:"
+msgstr "Streamable HTTP 端点："
+
+#: templates/settings.html:40
+msgid "Local stdio command:"
+msgstr "本地 stdio 命令："
+
+#: templates/settings.html:41
+msgid "Read-only snapshot:"
+msgstr "只读快照："
+
+#: templates/settings.html:41
+msgid "Full export:"
+msgstr "全量导出："
+
+#: templates/settings.html:41
+msgid "Health check:"
+msgstr "健康检查："
+
+#: templates/usage.html:5
+#, python-format
+msgid "Token usage and costs reported by %(plugin)s."
+msgstr "由 %(plugin)s 上报的 Token 用量和成本统计。"
+
+#: templates/usage.html:7
+#, python-format
+msgid "Generated %(time)s · Status: %(status)s"
+msgstr "生成于 %(time)s · 状态：%(status)s"
+
+#: templates/usage.html:13
+msgid "No usage data yet. Run the usage collector to submit a snapshot."
+msgstr "尚无用量数据，请运行用量采集器提交快照。"
+
+#: templates/usage.html:27
+#, python-format
+msgid "Tokens today: %(tokens)s"
+msgstr "今日 Token：%(tokens)s"
+
+#: templates/usage.html:27
+#, python-format
+msgid "7-day daily average: %(tokens)s"
+msgstr "近 7 天日均：%(tokens)s"
+
+#: templates/usage.html:29
+#, python-format
+msgid "%(percent)s of the daily average"
+msgstr "占日均的 %(percent)s"
+
+#: templates/usage.html:33
+msgid "Daily usage · Last 26 weeks"
+msgstr "每日用量 · 近 26 周"
+
+#: templates/usage.html:33
+msgid "Select a cell for details"
+msgstr "点格子看当天明细"
+
+#: templates/usage.html:43
+msgid "Last 14 days · By tool"
+msgstr "最近 14 天 · 按工具叠加"
+
+#: templates/usage.html:57
+msgid "Usage by tool: today and last 7 days"
+msgstr "各工具今日 / 近 7 天"
+
+#: templates/usage.html:61 templates/usage.html:87
+msgid "Tool"
+msgstr "工具"
+
+#: templates/usage.html:61
+msgid "Input"
+msgstr "输入"
+
+#: templates/usage.html:61
+msgid "Output"
+msgstr "输出"
+
+#: templates/usage.html:61
+msgid "Cache reads"
+msgstr "缓存读"
+
+#: templates/usage.html:61 templates/usage.html:87
+msgid "Cost"
+msgstr "成本"
+
+#: templates/usage.html:61
+msgid "Share"
+msgstr "占比"
+
+#: templates/usage.html:83
+msgid "Model usage"
+msgstr "模型消耗明细"
+
+#: templates/usage.html:87
+msgid "Model"
+msgstr "模型"
+
+#: templates/usage.html:92
+msgid "Unpriced"
+msgstr "未定价"
+
+#: templates/partials/now_board.html:2
+msgid "Collaboration overview"
+msgstr "协作态势概览"
+
+#: templates/partials/now_board.html:3
+msgid "Available"
+msgstr "可领取"
+
+#: templates/partials/now_board.html:4
+msgid "In progress"
+msgstr "进行中"
+
+#: templates/partials/now_board.html:6 templates/partials/now_board.html:161
+msgid "Recent events"
+msgstr "最新事件流"
+
+#: templates/partials/now_board.html:12
+#, python-format
+msgid "Generated %(time)s"
+msgstr "生成于 %(time)s"
+
+#: templates/partials/now_board.html:34
+msgid "Open project →"
+msgstr "进入项目 →"
+
+#: templates/partials/now_board.html:45
+#, python-format
+msgid "Claims expire after %(minutes)s minutes without updates"
+msgstr "%(minutes)s 分钟未更新自动释放"
+
+#: templates/partials/now_board.html:53
+#, python-format
+msgid "%(actor)s · %(elapsed)s min / %(remaining)s min left"
+msgstr "%(actor)s · 已持续 %(elapsed)s 分钟 / 剩余 %(remaining)s 分钟"
+
+#: templates/partials/now_board.html:55
+#, python-format
+msgid "Action: %(text)s"
+msgstr "动作：%(text)s"
+
+#: templates/partials/now_board.html:57
+#, python-format
+msgid "Note: %(text)s"
+msgstr "备注：%(text)s"
+
+#: templates/partials/now_board.html:63
+#, python-format
+msgid "Progress for %(name)s"
+msgstr "%(name)s 进展内容"
+
+#: templates/partials/now_board.html:63
+msgid "Objective progress (up to 140 characters, no HH:MM timestamps)"
+msgstr "写客观进展（≤140 字，无 HH:MM 与人称词）"
+
+#: templates/partials/now_board.html:64
+#, python-format
+msgid "Next steps for %(name)s"
+msgstr "%(name)s 下一步动作"
+
+#: templates/partials/now_board.html:64
+msgid "Next steps (optional, separated by →)"
+msgstr "可选：更新下一步动作（用 → 分隔）"
+
+#: templates/partials/now_board.html:66
+msgid "Release claim when saved"
+msgstr "完成后归还锁定"
+
+#: templates/partials/now_board.html:77
+msgid "No active claims"
+msgstr "当前没有正在认领的任务"
+
+#: templates/partials/now_board.html:83
+msgid "Available work"
+msgstr "可领取任务"
+
+#: templates/partials/now_board.html:84
+msgid "Unclaimed · Active · Unblocked"
+msgstr "未锁定 · 非暂停 · 无阻塞决策"
+
+#: templates/partials/now_board.html:105
+#, python-format
+msgid "Claim note for %(name)s"
+msgstr "%(name)s 认领备注"
+
+#: templates/partials/now_board.html:106
+msgid "Claim"
+msgstr "领取"
+
+#: templates/partials/now_board.html:115
+msgid "No available projects"
+msgstr "当前没有可领取项目"
+
+#: templates/partials/now_board.html:122
+msgid "Decisions and blockers"
+msgstr "待拍板 / 阻塞项"
+
+#: templates/partials/now_board.html:123
+msgid "Blocking decisions prevent claims"
+msgstr "标红为阻塞项目不可领"
+
+#: templates/partials/now_board.html:131
+msgid "Notice"
+msgstr "提醒"
+
+#: templates/partials/now_board.html:142
+msgid "＋ Add a decision"
+msgstr "＋ 发起新待拍板"
+
+#: templates/partials/now_board.html:144
+msgid "Project slug or name"
+msgstr "关联项目 slug 或名称"
+
+#: templates/partials/now_board.html:145
+msgid "Decision question"
+msgstr "待拍板问题"
+
+#: templates/partials/now_board.html:145
+msgid "Decision to make"
+msgstr "需要拍板的问题（建议 ≤36 字）"
+
+#: templates/partials/now_board.html:146
+msgid "Options"
+msgstr "候选方案列表"
+
+#: templates/partials/now_board.html:146
+msgid "Options (one per line)"
+msgstr "候选方案（每行一项）"
+
+#: templates/partials/now_board.html:147
+msgid "Evidence"
+msgstr "客观依据"
+
+#: templates/partials/now_board.html:147
+msgid "Evidence (optional)"
+msgstr "客观依据（可选）"
+
+#: templates/partials/now_board.html:148
+msgid "Impact"
+msgstr "影响范围"
+
+#: templates/partials/now_board.html:148
+msgid "Impact (optional)"
+msgstr "影响范围（可选）"
+
+#: templates/partials/now_board.html:150
+msgid "Block claims for this project"
+msgstr "阻塞该项目不可被认领"
+
+#: templates/partials/now_board.html:151
+msgid "Save decision"
+msgstr "提交待拍板"
+
+#: templates/partials/now_board.html:173
+msgid "No recent events"
+msgstr "暂无最近事件"

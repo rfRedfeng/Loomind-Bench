@@ -1,0 +1,134 @@
+{
+  "revision": "6",
+  "desktop": [
+    {
+      "id": "default",
+      "mode": "grid",
+      "items": [
+        {
+          "id": "summary",
+          "x": 0,
+          "y": 0,
+          "w": 12,
+          "h": 2
+        },
+        {
+          "id": "focus",
+          "x": 0,
+          "y": 2,
+          "w": 12,
+          "h": 4
+        },
+        {
+          "id": "projects",
+          "x": 0,
+          "y": 6,
+          "w": 12,
+          "h": 13
+        },
+        {
+          "id": "decisions",
+          "x": 0,
+          "y": 19,
+          "w": 5,
+          "h": 9
+        },
+        {
+          "id": "recent",
+          "x": 5,
+          "y": 19,
+          "w": 7,
+          "h": 9
+        },
+        {
+          "id": "ideas",
+          "x": 0,
+          "y": 28,
+          "w": 12,
+          "h": 7
+        }
+      ]
+    }
+  ],
+  "mobile": [
+    {
+      "id": "summary",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "summary",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "focus",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "focus",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "projects",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "projects",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "updates",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "decisions",
+              "h": "auto"
+            },
+            {
+              "id": "recent",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ideas",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "ideas",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

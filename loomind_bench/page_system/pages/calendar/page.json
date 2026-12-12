@@ -1,0 +1,80 @@
+{
+  "formatVersion": 1,
+  "schemaVersion": 1,
+  "revision": "2",
+  "id": "calendar",
+  "route": "/calendar",
+  "label": "日程",
+  "purpose": "查看日程和项目截止日期",
+  "when": "业务数据更新后刷新",
+  "schema": {
+    "type": "object",
+    "required": [
+      "months"
+    ],
+    "properties": {
+      "months": {
+        "type": "array"
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "current",
+      "type": "Calendar",
+      "props": {
+        "title": "本月",
+        "heading": "本月",
+        "monthHeading": true,
+        "legend": true
+      },
+      "defaultSize": [
+        6,
+        9
+      ],
+      "minSize": [
+        4,
+        6
+      ],
+      "maxSize": [
+        12,
+        null
+      ]
+    },
+    {
+      "id": "next",
+      "type": "Calendar",
+      "props": {
+        "title": "下月",
+        "heading": "下月",
+        "monthHeading": true,
+        "legend": false
+      },
+      "defaultSize": [
+        6,
+        9
+      ],
+      "minSize": [
+        4,
+        6
+      ],
+      "maxSize": [
+        12,
+        null
+      ]
+    },
+    {
+      "id": "agenda",
+      "type": "Calendar",
+      "minSize": [
+        4,
+        6
+      ],
+      "props": {
+        "heading": "时间点",
+        "frame": "card"
+      }
+    }
+  ],
+  "order": 3
+}

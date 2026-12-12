@@ -1,0 +1,53 @@
+{
+  "formatVersion": 1,
+  "schemaVersion": 1,
+  "revision": "3",
+  "id": "ideas",
+  "route": "/ideas",
+  "label": "想法",
+  "purpose": "浏览想法清单与正文",
+  "when": "业务数据更新后刷新",
+  "schema": {
+    "type": "object",
+    "required": [
+      "ideas"
+    ],
+    "properties": {
+      "ideas": {
+        "type": "array"
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "ideas",
+      "type": "MasterDetail",
+      "props": {
+        "listTitle": "title",
+        "detailTitle": "title",
+        "detailTags": [
+          "type",
+          "stage",
+          "updated_at"
+        ],
+        "detailSummary": "summary",
+        "detailBody": "body",
+        "frame": "section",
+        "filterBy": "stage"
+      },
+      "defaultSize": [
+        12,
+        11
+      ],
+      "minSize": [
+        4,
+        6
+      ],
+      "maxSize": [
+        12,
+        null
+      ]
+    }
+  ],
+  "order": 2
+}

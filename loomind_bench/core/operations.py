@@ -1,0 +1,413 @@
+"""Shared, transactional business operations for HTTP, MCP and SDK adapters."""
+from __future__ import annotations
+
+import hashlib
+import json
+import sqlite3
+import time
+from typing import Any
+
+import jsonschema
+
+from loomind_bench.core.identity import Principal, can_confirm
+from loomind_bench.core.data_shape import shape_of
+from loomind_bench.core.resources import READING_RESOURCE_SCHEMA, get_resource, list_resources, public_definition
+from loomind_bench.core.validator import StyleValidationError, validate_progress_text
+from loomind_bench.core.db import iso_from_ts
+
+
+RECEIPT_TTL_SECONDS = 30 * 24 * 60 * 60
+READING_KEY = "resource:custom.reading"
+
+
+class OperationFailure(Exception):
+    def __init__(self, reason: str, status: int, **details: Any):
+        self.reason = reason
+        self.status = status
+        self.details = details
+        super().__init__(reason)
+
+
+def _error(reason: str, status: int, **details: Any) -> dict[str, Any]:
+    return {"ok": False, "reason": reason, "status": status, **details}
+
+
+def _json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+class OperationService:
+    """Dispatches explicitly registered business operations through shared policy."""
+
+    def __init__(self, db, page_store=None, locale: str | None = None):
+        self.db = db
+        self.page_store = page_store
+        self.locale = locale or db.config.agent_locale
+
+    def definitions(self, principal: Principal) -> dict[str, Any]:
+        items = []
+        for spec in list_resources():
+            read = principal.allows("read", spec["id"])
+            write = principal.allows("write", spec["id"])
+            if read:
+                definition = public_definition(spec["id"])
+                definition["availableOperations"] = [
+                    op for op in spec["operations"]
+                    if op in ("read", "describe")
+                    or (op == "override_release" and "admin" in principal.permissions and write)
+                    or (op != "override_release" and write
+                        and (not (spec["id"] == "decisions" and op == "resolve") or can_confirm(principal)))
+                ]
+                items.append(definition)
+        return {"resources": items}
+
+    def execute(self, resource_id: str, request: dict[str, Any], principal: Principal, *,
+                source: str = "", actor_label: str | None = None) -> dict[str, Any]:
+        spec = get_resource(resource_id)
+        if spec is None:
+            return _error("resource_not_found", 404, resource=resource_id)
+        operation = str(request.get("operation") or "").strip()
+        if operation not in spec["operations"]:
+            return _error("invalid_operation", 422, resource=resource_id, operation=operation)
+        permission = "read" if operation in ("read", "describe") else "write"
+        if not principal.allows(permission, resource_id):
+            return _error("forbidden", 403, resource=resource_id, operation=operation)
+        if resource_id == "decisions" and operation == "resolve" and not can_confirm(principal):
+            return _error("human_confirmation_required", 403, resource=resource_id)
+        if operation == "describe":
+            try:
+                self._check_fields(request, {"operation"})
+            except OperationFailure as exc:
+                return _error(exc.reason, exc.status, **exc.details)
+            return {"ok": True, "resource": public_definition(resource_id)}
+        if resource_id == "custom.reading":
+            try:
+                reading_fields = {
+                    "read": {"operation", "collection", "id"},
+                    "create": {"operation", "collection", "request_id", "data"},
+                    "update": {"operation", "collection", "id", "expected_revision", "request_id", "data"},
+                    "delete": {"operation", "collection", "id", "expected_revision", "request_id"},
+                }
+                self._check_fields(request, reading_fields[operation])
+                return self._reading(operation, request, principal, source or principal.source,
+                                     actor_label if actor_label is not None else principal.actor_label)
+            except OperationFailure as exc:
+                return _error(exc.reason, exc.status, **exc.details)
+            except jsonschema.ValidationError as exc:
+                return _error("validation_failed", 422, errors=[{
+                    "path": "/" + "/".join(str(p) for p in exc.absolute_path),
+                    "message": exc.message,
+                }])
+        if resource_id in {"pages", "connections", "usage"}:
+            if operation != "read":
+                return _error("invalid_operation", 422, resource=resource_id, operation=operation)
+            try:
+                from loomind_bench.core.business_ops.observability import read
+                return read(self, resource_id, request)
+            except OperationFailure as exc:
+                return _error(exc.reason, exc.status, **exc.details)
+        if resource_id in {"projects", "claims", "ideas", "decisions", "schedules", "actions"}:
+            from loomind_bench.core import business_ops as business_operations
+            return business_operations.execute(
+                self, resource_id, operation, request, principal,
+                source or principal.source,
+                actor_label if actor_label is not None else principal.actor_label,
+            )
+        return _error("resource_not_found", 404, resource=resource_id)
+
+    def _check_fields(self, request: dict[str, Any], allowed: set[str]) -> None:
+        unknown = sorted(key for key, value in request.items() if key not in allowed and value is not None)
+        if unknown:
+            raise OperationFailure("validation_failed", 422, errors=[{
+                "path": "/" + key, "message": "unknown field",
+            } for key in unknown])
+
+    def _read_resource(self, conn: sqlite3.Connection) -> tuple[dict[str, Any], int]:
+        row = conn.execute("SELECT value_json, revision FROM site_kv WHERE key=?", (READING_KEY,)).fetchone()
+        if row is None:
+            data, revision = {"records": []}, 0
+        else:
+            try:
+                data = json.loads(row["value_json"])
+            except (TypeError, json.JSONDecodeError):
+                raise OperationFailure("resource_corrupt", 500, resource="custom.reading")
+            revision = int(row["revision"])
+        jsonschema.validate(data, READING_RESOURCE_SCHEMA)
+        return data, revision
+
+    def _reading(self, operation: str, request: dict[str, Any], principal: Principal,
+                 source: str, actor_label: str) -> dict[str, Any]:
+        collection = request.get("collection")
+        if collection not in (None, "/records"):
+            raise OperationFailure("invalid_collection", 422, collection=collection)
+        if operation == "read":
+            with self.db._connect() as conn:
+                data, revision = self._read_resource(conn)
+            record_id = request.get("id")
+            if record_id:
+                record = next((item for item in data["records"] if item["id"] == record_id), None)
+                if record is None:
+                    return _error("record_not_found", 404, resource="custom.reading", id=record_id)
+                payload = record
+            else:
+                payload = data
+            return {
+                "ok": True, "resource": "custom.reading", "id": record_id,
+                "revision": revision, "resource_revision": revision,
+                "shape": shape_of(payload), "data": payload,
+            }
+
+        request_id = self._require_request_id(request)
+        request_hash = self._request_hash("custom.reading", operation, request)
+        now_ts = time.time()
+        now_iso = iso_from_ts(now_ts)
+        with self.db._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                prior = self._receipt(conn, principal.principal_id, request_id, request_hash)
+                if prior is not None:
+                    conn.execute("ROLLBACK")
+                    return prior
+                data, revision = self._read_resource(conn)
+                expected = request.get("expected_revision")
+                if operation != "create" and type(expected) is not int:
+                    raise OperationFailure("revision_required", 422, expected_revision=revision)
+                if expected is not None and expected != revision:
+                    raise OperationFailure("revision_conflict", 409, current_revision=revision)
+
+                records = list(data["records"])
+                changed = True
+                if operation == "create":
+                    if request.get("id") is not None:
+                        raise OperationFailure("invalid_operation", 422, message="create ids are assigned by the server")
+                    fields = request.get("data")
+                    if not isinstance(fields, dict) or "title" not in fields:
+                        raise OperationFailure("validation_failed", 422, errors=[{"path": "/data/title", "message": "required"}])
+                    if set(fields) - {"title", "note"}:
+                        raise OperationFailure("validation_failed", 422, errors=[{"path": "/data", "message": "unknown field"}])
+                    record_id = self._next_reading_id(conn, records)
+                    record = {"id": record_id, "title": fields["title"]}
+                    if "note" in fields:
+                        record["note"] = fields["note"]
+                    records.append(record)
+                    result_record = record
+                elif operation == "update":
+                    record_id = str(request.get("id") or "")
+                    index = next((i for i, record in enumerate(records) if record["id"] == record_id), None)
+                    if index is None:
+                        raise OperationFailure("record_not_found", 404, id=record_id)
+                    fields = request.get("data")
+                    if not isinstance(fields, dict) or not fields or set(fields) - {"title", "note"}:
+                        raise OperationFailure("validation_failed", 422, errors=[{"path": "/data", "message": "expected title and/or note"}])
+                    result_record = dict(records[index])
+                    result_record.update(fields)
+                    changed = result_record != records[index]
+                    records[index] = result_record
+                else:  # delete
+                    record_id = str(request.get("id") or "")
+                    index = next((i for i, record in enumerate(records) if record["id"] == record_id), None)
+                    if index is None:
+                        raise OperationFailure("record_not_found", 404, id=record_id)
+                    result_record = records.pop(index)
+
+                new_data = {"records": records}
+                jsonschema.validate(new_data, READING_RESOURCE_SCHEMA)
+                new_revision = revision + 1 if changed else revision
+                event_id = None
+                if changed:
+                    conn.execute(
+                        "INSERT INTO site_kv (key,value_json,updated_at,revision) VALUES (?,?,?,?) "
+                        "ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,updated_at=excluded.updated_at,revision=excluded.revision",
+                        (READING_KEY, _json(new_data), now_iso, new_revision),
+                    )
+                    event_cursor = conn.execute(
+                        "INSERT INTO events (slug,kind,actor,summary,detail,created_at,created_ts,source,actor_label) "
+                        "VALUES ('','resource',?,?,?, ?,?,?,?)",
+                        (principal.principal_id, "Reading record " + operation, record_id,
+                         now_iso, now_ts, source, actor_label),
+                    )
+                    event_id = int(event_cursor.lastrowid)
+                result = {
+                    "ok": True, "resource": "custom.reading", "id": record_id,
+                    "revision": new_revision, "resource_revision": new_revision,
+                    "data": result_record if operation != "delete" else None,
+                    "shape": shape_of(result_record), "changed": changed,
+                    "effects": ([{"resource": "events", "id": str(event_id)}] if event_id else []),
+                    "affected_pages": [], "duplicate": False,
+                }
+                self._store_receipt(conn, principal.principal_id, request_id, request_hash, result, now_iso, now_ts)
+                conn.execute("COMMIT")
+            except OperationFailure:
+                conn.execute("ROLLBACK")
+                raise
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        if changed:
+            self.db._publish("resource", {"resource": "custom.reading", "id": record_id, "revision": new_revision})
+        return result
+
+    def _read_project(self, request: dict[str, Any]) -> dict[str, Any]:
+        slug = str(request.get("slug") or request.get("id") or "").strip()
+        if not slug:
+            raise OperationFailure("validation_failed", 422, errors=[{"path": "/slug", "message": "required"}])
+        with self.db._connect() as conn:
+            row = conn.execute("SELECT slug,name,doing,next,revision FROM projects WHERE slug=?", (slug,)).fetchone()
+        if row is None:
+            return _error("record_not_found", 404, resource="projects", id=slug)
+        record = dict(row)
+        return {"ok": True, "resource": "projects", "id": slug, "revision": record["revision"], "data": record}
+
+    def _project_progress(self, request: dict[str, Any], principal: Principal,
+                          source: str, actor_label: str) -> dict[str, Any]:
+        request_id = self._require_request_id(request)
+        expected = request.get("expected_revision")
+        if type(expected) is not int:
+            raise OperationFailure("revision_required", 422)
+        slug = str(request.get("slug") or "").strip()
+        text = str(request.get("text") or "")
+        next_step = request.get("next_step")
+        if not slug:
+            raise OperationFailure("validation_failed", 422, errors=[{"path": "/slug", "message": "required"}])
+        validate_progress_text(text, self.db.config, next_step)
+        clean_text = text.strip()
+        clean_next = next_step.strip() if isinstance(next_step, str) and next_step.strip() else None
+        request_hash = self._request_hash("projects", "progress", request)
+        now_ts = time.time()
+        now_iso = iso_from_ts(now_ts)
+
+        with self.db._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                prior = self._receipt(conn, principal.principal_id, request_id, request_hash)
+                if prior is not None:
+                    conn.execute("ROLLBACK")
+                    return prior
+                project = conn.execute("SELECT slug,doing,next,revision,extra_json FROM projects WHERE slug=?", (slug,)).fetchone()
+                if project is None:
+                    raise OperationFailure("record_not_found", 404, resource="projects", id=slug)
+                try:
+                    archived = bool(json.loads(project["extra_json"] or "{}").get("archived"))
+                except (TypeError, json.JSONDecodeError, AttributeError):
+                    archived = False
+                if archived:
+                    raise OperationFailure("project_archived", 409, resource="projects", id=slug)
+                current_revision = int(project["revision"])
+                if expected != current_revision:
+                    raise OperationFailure("revision_conflict", 409, current_revision=current_revision)
+
+                conn.execute("DELETE FROM claims WHERE expires_at<=?", (now_ts,))
+                claim = conn.execute("SELECT claimed_by,principal_id FROM claims WHERE slug=?", (slug,)).fetchone()
+                if principal.kind == "agent" and (claim is None or claim["principal_id"] != principal.principal_id):
+                    raise OperationFailure("claim_required", 403, resource="projects", id=slug)
+                if claim and claim["principal_id"] and claim["principal_id"] != principal.principal_id:
+                    raise OperationFailure("held_by_other", 409, resource="projects", id=slug)
+                if claim and not claim["principal_id"] and principal.kind == "agent":
+                    raise OperationFailure("claim_required", 403, resource="projects", id=slug)
+                if (claim and not claim["principal_id"] and principal.kind == "human"
+                        and claim["claimed_by"] not in {"web", "workspace-user"}):
+                    raise OperationFailure("held_by_other", 409, resource="projects", id=slug)
+                target_next = clean_next if clean_next is not None else project["next"]
+                changed = project["doing"] != clean_text or project["next"] != target_next
+                new_revision = current_revision
+                event_id = None
+                if changed:
+                    new_revision += 1
+                    conn.execute(
+                        "UPDATE projects SET doing=?,next=?,updated_at=?,revision=? WHERE slug=? AND revision=?",
+                        (clean_text,target_next,now_iso,new_revision,slug,current_revision),
+                    )
+                    event_cursor = conn.execute(
+                        "INSERT INTO events (slug,kind,actor,summary,detail,created_at,created_ts,source,actor_label) "
+                        "VALUES (?,'progress',?,?,?,?,?,?,?)",
+                        (slug, principal.principal_id, clean_text, clean_next or "", now_iso,
+                         now_ts, source, actor_label),
+                    )
+                    event_id = int(event_cursor.lastrowid)
+                result = {
+                    "ok": True, "resource": "projects", "id": slug,
+                    "revision": new_revision, "resource_revision": new_revision,
+                    "data": {"slug": slug, "doing": clean_text, "next": target_next},
+                    "changed": changed,
+                    "effects": ([{"resource": "events", "id": str(event_id)}] if event_id else []),
+                    "affected_pages": ["overview", "projects", "activity"],
+                    "duplicate": False,
+                }
+                self._store_receipt(conn, principal.principal_id, request_id, request_hash, result, now_iso, now_ts)
+                conn.execute("COMMIT")
+            except OperationFailure:
+                conn.execute("ROLLBACK")
+                raise
+            except Exception:
+                conn.execute("ROLLBACK")
+                raise
+        if changed:
+            self.db._publish("progress", result)
+        return result
+
+    def _next_reading_id(self, conn: sqlite3.Connection, records: list[dict[str, Any]]) -> str:
+        row = conn.execute("SELECT next_value FROM resource_sequences WHERE resource_id='custom.reading'").fetchone()
+        value = int(row["next_value"]) if row else 1
+        largest_existing = 0
+        for record in records:
+            record_id = record.get("id")
+            if isinstance(record_id, str) and record_id.startswith("reading-"):
+                suffix = record_id.removeprefix("reading-")
+                if suffix.isdigit():
+                    largest_existing = max(largest_existing, int(suffix))
+        value = max(value, largest_existing + 1)
+        conn.execute(
+            "INSERT INTO resource_sequences(resource_id,next_value) VALUES('custom.reading',?) "
+            "ON CONFLICT(resource_id) DO UPDATE SET next_value=excluded.next_value",
+            (value + 1,),
+        )
+        return f"reading-{value:04d}"
+
+    def _require_request_id(self, request: dict[str, Any]) -> str:
+        value = request.get("request_id")
+        if not isinstance(value, str) or not value.strip() or len(value) > 128:
+            raise OperationFailure("request_id_required", 422)
+        return value.strip()
+
+    def _request_hash(self, resource_id: str, operation: str, request: dict[str, Any]) -> str:
+        collection = request.get("collection")
+        if resource_id == "custom.reading" and collection is None:
+            collection = "/records"
+        canonical = {
+            "resource": resource_id,
+            "operation": operation,
+            "collection": collection,
+            "id": request.get("id"),
+            "expected_revision": request.get("expected_revision"),
+            "data": request.get("data"),
+            "slug": request.get("slug"),
+            "text": request.get("text"),
+            "next_step": request.get("next_step"),
+        }
+        return hashlib.sha256(_json(canonical).encode("utf-8")).hexdigest()
+
+    def _receipt(self, conn, principal_id: str, request_id: str, request_hash: str) -> dict[str, Any] | None:
+        row = conn.execute(
+            "SELECT request_hash,result_json,expires_at FROM operation_receipts WHERE principal_id=? AND request_id=?",
+            (principal_id, request_id),
+        ).fetchone()
+        if row is None:
+            return None
+        if float(row["expires_at"]) <= time.time():
+            conn.execute(
+                "DELETE FROM operation_receipts WHERE principal_id=? AND request_id=?",
+                (principal_id, request_id),
+            )
+            return None
+        if row["request_hash"] != request_hash:
+            raise OperationFailure("request_id_conflict", 409, request_id=request_id)
+        result = json.loads(row["result_json"])
+        result["duplicate"] = True
+        return result
+
+    def _store_receipt(self, conn, principal_id, request_id, request_hash, result, now_iso, now_ts) -> None:
+        conn.execute("DELETE FROM operation_receipts WHERE expires_at<=?", (now_ts,))
+        conn.execute(
+            "INSERT INTO operation_receipts(principal_id,request_id,request_hash,result_json,committed_at,expires_at) VALUES(?,?,?,?,?,?)",
+            (principal_id, request_id, request_hash, _json(result), now_iso, now_ts + RECEIPT_TTL_SECONDS),
+        )

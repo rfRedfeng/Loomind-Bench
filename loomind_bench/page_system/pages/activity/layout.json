@@ -1,0 +1,37 @@
+{
+  "revision": "1",
+  "desktop": [
+    {
+      "id": "activity",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "timeline",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "mobile": [
+    {
+      "id": "activity",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "timeline",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

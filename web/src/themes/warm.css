@@ -1,0 +1,36 @@
+/* Warm — default. Cream paper, brown ink, subtle grain via gradient. */
+[data-theme="warm"], :root {
+  /* palette */
+  --c-bg:       244 242 237;
+  --c-panel:    255 255 255;
+  --c-panel2:   241 238 231;
+  --c-line:     223 220 213;
+  --c-ink:      26 24 22;
+  --c-dim:      101 93 85;
+  --c-faint:    115 106 97;
+  --c-accent:   184 86 35;
+  --c-on-accent: 255 255 255;
+  --c-accent2:  143 79 40;
+  --c-ok:       63 125 79;
+  --c-warn:     168 118 31;
+  --c-bad:      162 73 58;
+
+  /* page background — override `--bg-image` with url(...) for a texture */
+  --bg-image: none;
+  --bg-size: cover;
+  --bg-position: center;
+  --bg-repeat: no-repeat;
+  --bg-attachment: fixed;
+  --bg-blend: normal;
+
+  /* typography */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+               "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-size-base: 14px;
+  --line-height-base: 1.6;
+
+  /* shape & density */
+  --radius-card: 14px;
+  --panel-blur: none;
+}

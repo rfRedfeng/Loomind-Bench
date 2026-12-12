@@ -1,0 +1,28 @@
+.theme-manager { display: flex; flex-direction: column; gap: 20px; }
+.theme-manager-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 14px; }
+.theme-manager-header h2 { font-weight: 650; font-size: 18px; }
+.theme-manager-header p { margin-top: 5px; color: rgb(var(--c-dim)); font-size: 13px; }
+.theme-mode { display: flex; align-items: center; gap: 16px; font-size: 13px; }
+.theme-mode select { max-width: 180px; }
+.theme-gallery { display: grid; grid-template-columns: repeat(auto-fit,minmax(210px,1fr)); gap: 16px; }
+.theme-card { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 10px; border-radius: 12px; text-align: left; border: 1px solid rgb(var(--c-line)); transition: border-color .16s,box-shadow .16s; }
+.theme-card.is-selected { border-color: rgb(var(--c-accent)); box-shadow: 0 0 0 2px rgb(var(--c-accent) / .1); }
+.theme-card-preview { height: 120px; padding: 12px; border: 1px solid; border-radius: 8px; overflow: hidden; }
+.theme-card-preview > div:first-child { height: 12px; width: 65%; border-radius: 3px; }
+.theme-preview-body { display: flex; gap: 8px; margin-top: 12px; }
+.theme-preview-body > div { width: 50%; height: 65px; border: 1px solid; border-radius: 7px; padding: 9px; }
+.theme-preview-body i { display: block; width: 14px; height: 14px; border-radius: 4px; margin-bottom: 7px; }
+.theme-preview-body span { display: block; width: 80%; height: 3px; margin-top: 5px; border-radius: 3px; opacity: .6; }
+.theme-card-label { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 13px; }
+.theme-card-label > span { font-size: 11px; }
+.theme-card-description { color: rgb(var(--c-dim)); font-size: 12px; line-height: 1.6; }
+.theme-swatches { display: flex; gap: 5px; margin-top: auto; }
+.theme-swatches i { height: 15px; width: 15px; border: 1px solid; border-radius: 50%; }
+.theme-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.theme-install { padding: 20px; display: flex; flex-direction: column; gap: 14px; border: 1px solid rgb(var(--c-accent)); border-radius: 12px; }
+.theme-install .theme-card { max-width: 260px; width: 100%; }
+.theme-install > p { font-size: 12px; color: rgb(var(--c-dim)); }
+.theme-format { font-size: 12px; }
+.theme-format summary { cursor: pointer; }
+.theme-format p { margin-block: 10px; line-height: 1.7; color: rgb(var(--c-dim)); }
+.theme-format pre { padding: 14px; background: rgb(var(--c-panel2)); border-radius: 8px; overflow: auto; }

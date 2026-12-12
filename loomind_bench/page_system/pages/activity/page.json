@@ -1,0 +1,51 @@
+{
+  "formatVersion": 1,
+  "schemaVersion": 1,
+  "revision": "3",
+  "id": "activity",
+  "route": "/activity",
+  "label": "动态",
+  "purpose": "查看近 14 天的协作动态与采集记录",
+  "when": "业务数据更新后刷新",
+  "schema": {
+    "type": "object",
+    "required": [
+      "items"
+    ],
+    "properties": {
+      "items": {
+        "type": "array"
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "timeline",
+      "type": "Timeline",
+      "props": {
+        "date": "date",
+        "time": "at",
+        "title": "summary",
+        "kind": "kind",
+        "meta": "project_name",
+        "code": "hash",
+        "heading": "近 14 天动态",
+        "frame": "section",
+        "collapseDays": true
+      },
+      "defaultSize": [
+        12,
+        12
+      ],
+      "minSize": [
+        4,
+        6
+      ],
+      "maxSize": [
+        12,
+        null
+      ]
+    }
+  ],
+  "order": 4
+}

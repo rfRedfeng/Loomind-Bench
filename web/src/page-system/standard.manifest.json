@@ -1,0 +1,1182 @@
+{
+  "version": 1,
+  "components": [
+    {
+      "id": "Metric",
+      "dataSchema": {
+        "type": [
+          "number",
+          "string",
+          "null"
+        ]
+      },
+      "minSize": [
+        2,
+        2
+      ],
+      "inputs": {
+        "data": {
+          "type": [
+            "number",
+            "string",
+            "null"
+          ]
+        }
+      },
+      "name": "指标",
+      "description": "展示单个数值或文本",
+      "defaultSize": [
+        3,
+        2
+      ],
+      "maxSize": [
+        12,
+        6
+      ],
+      "heightModes": [
+        "fixed"
+      ],
+      "defaultHeightMode": "fixed",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "label": {
+          "label": "指标名称"
+        },
+        "unit": {
+          "label": "单位"
+        },
+        "hint": {
+          "label": "说明"
+        },
+        "format": {
+          "label": "数字格式",
+          "options": [
+            "plain",
+            "compact",
+            "currency"
+          ]
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        }
+      }
+    },
+    {
+      "id": "Markdown",
+      "dataSchema": {
+        "type": "string"
+      },
+      "inputs": {
+        "data": {
+          "type": "string"
+        }
+      },
+      "name": "文字",
+      "description": "持续增长的 Markdown 正文",
+      "defaultSize": [
+        6,
+        4
+      ],
+      "minSize": [
+        3,
+        2
+      ],
+      "maxSize": [
+        12,
+        null
+      ],
+      "heightModes": [
+        "fixed",
+        "auto"
+      ],
+      "defaultHeightMode": "auto",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "hint": {
+          "label": "标题行提示"
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        }
+      }
+    },
+    {
+      "id": "DataTable",
+      "dataSchema": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      },
+      "inputs": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "name": "表格",
+      "description": "按字段展示数据记录",
+      "defaultSize": [
+        6,
+        5
+      ],
+      "minSize": [
+        3,
+        3
+      ],
+      "maxSize": [
+        12,
+        null
+      ],
+      "heightModes": [
+        "fixed",
+        "auto"
+      ],
+      "defaultHeightMode": "auto",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "columns": {
+          "label": "列定义（JSON）",
+          "type": "json"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "hint": {
+          "label": "标题行提示"
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        }
+      }
+    },
+    {
+      "id": "BarChart",
+      "dataSchema": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "label",
+            "value"
+          ],
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "value": {
+              "type": "number",
+              "minimum": 0
+            }
+          }
+        }
+      },
+      "inputs": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "label",
+              "value"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": "number",
+                "minimum": 0
+              }
+            }
+          }
+        }
+      },
+      "name": "柱状图",
+      "description": "比较带 label / value 的数值",
+      "defaultSize": [
+        6,
+        5
+      ],
+      "minSize": [
+        3,
+        3
+      ],
+      "maxSize": [
+        12,
+        16
+      ],
+      "heightModes": [
+        "fixed"
+      ],
+      "defaultHeightMode": "fixed",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "format": {
+          "label": "数字格式",
+          "options": [
+            "plain",
+            "compact",
+            "currency"
+          ]
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "hint": {
+          "label": "标题行提示"
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        }
+      }
+    },
+    {
+      "id": "Progress",
+      "dataSchema": {
+        "type": [
+          "number",
+          "object",
+          "null"
+        ]
+      },
+      "inputs": {
+        "data": {
+          "type": [
+            "number",
+            "object",
+            "null"
+          ]
+        },
+        "completed": {
+          "type": "number",
+          "minimum": 0
+        },
+        "total": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        }
+      },
+      "name": "进度",
+      "description": "百分比或已完成 / 总量",
+      "defaultSize": [
+        4,
+        2
+      ],
+      "minSize": [
+        2,
+        2
+      ],
+      "maxSize": [
+        12,
+        6
+      ],
+      "heightModes": [
+        "fixed"
+      ],
+      "defaultHeightMode": "fixed",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "label": {
+          "label": "名称"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "hint": {
+          "label": "标题行提示"
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        }
+      },
+      "inputAlternatives": [
+        [
+          "data"
+        ],
+        [
+          "completed",
+          "total"
+        ]
+      ]
+    },
+    {
+      "id": "StatusList",
+      "dataSchema": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "label",
+            "status"
+          ],
+          "properties": {
+            "label": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "inputs": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "label",
+              "status"
+            ],
+            "properties": {
+              "label": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "name": "状态列表",
+      "description": "展示条目的 label / status",
+      "defaultSize": [
+        6,
+        4
+      ],
+      "minSize": [
+        3,
+        2
+      ],
+      "maxSize": [
+        12,
+        null
+      ],
+      "heightModes": [
+        "fixed",
+        "auto"
+      ],
+      "defaultHeightMode": "auto",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "hint": {
+          "label": "标题行提示"
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        }
+      }
+    },
+    {
+      "id": "Card",
+      "dataSchema": {},
+      "inputs": {
+        "data": {}
+      },
+      "name": "卡片",
+      "description": "展示对象、数组或文本",
+      "defaultSize": [
+        6,
+        4
+      ],
+      "minSize": [
+        2,
+        2
+      ],
+      "maxSize": [
+        12,
+        null
+      ],
+      "heightModes": [
+        "fixed",
+        "auto"
+      ],
+      "defaultHeightMode": "auto",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "hint": {
+          "label": "标题行提示"
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        }
+      }
+    },
+    {
+      "id": "List",
+      "dataSchema": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      },
+      "minSize": [
+        3,
+        4
+      ],
+      "inputs": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "name": "列表",
+      "description": "按可配置字段展示记录",
+      "defaultSize": [
+        6,
+        4
+      ],
+      "maxSize": [
+        12,
+        null
+      ],
+      "heightModes": [
+        "fixed",
+        "auto"
+      ],
+      "defaultHeightMode": "auto",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "title": {
+          "label": "标题字段"
+        },
+        "subtitle": {
+          "label": "副标题字段"
+        },
+        "meta": {
+          "label": "附注字段",
+          "type": "json"
+        },
+        "suffix": {
+          "label": "附注单位"
+        },
+        "groupBy": {
+          "label": "分组字段"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "view": {
+          "label": "展示形式",
+          "options": [
+            "rows",
+            "cards"
+          ]
+        },
+        "columns": {
+          "label": "卡片列数",
+          "type": "number"
+        },
+        "footer": {
+          "label": "下一步字段"
+        },
+        "metadata": {
+          "label": "分类字段"
+        },
+        "hint": {
+          "label": "标题行提示"
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        },
+        "limit": {
+          "label": "最多显示条目数",
+          "type": "number"
+        },
+        "tags": {
+          "label": "标签字段",
+          "type": "json"
+        },
+        "linkPrefix": {
+          "label": "链接前缀"
+        },
+        "linkTo": {
+          "label": "链接字段"
+        },
+        "searchable": {
+          "label": "允许搜索",
+          "type": "boolean"
+        }
+      }
+    },
+    {
+      "id": "Timeline",
+      "dataSchema": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      },
+      "minSize": [
+        3,
+        4
+      ],
+      "inputs": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "name": "时间线",
+      "description": "按日期排列动态记录",
+      "defaultSize": [
+        6,
+        5
+      ],
+      "maxSize": [
+        12,
+        null
+      ],
+      "heightModes": [
+        "fixed",
+        "auto"
+      ],
+      "defaultHeightMode": "auto",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "date": {
+          "label": "日期字段"
+        },
+        "time": {
+          "label": "时间字段"
+        },
+        "title": {
+          "label": "内容字段"
+        },
+        "kind": {
+          "label": "类型字段"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "hint": {
+          "label": "标题行提示"
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        },
+        "collapseDays": {
+          "label": "折叠早于昨天的动态",
+          "type": "boolean"
+        },
+        "limit": {
+          "label": "最多显示条目数",
+          "type": "number"
+        },
+        "code": {
+          "label": "标识字段"
+        },
+        "meta": {
+          "label": "附注字段",
+          "type": "json"
+        },
+        "grouped": {
+          "label": "按日期分组",
+          "type": "boolean"
+        }
+      }
+    },
+    {
+      "id": "Calendar",
+      "dataSchema": {
+        "oneOf": [
+          {
+            "type": "object",
+            "required": [
+              "cells"
+            ],
+            "properties": {
+              "cells": {
+                "type": "array"
+              }
+            }
+          },
+          {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "cells"
+              ],
+              "properties": {
+                "cells": {
+                  "type": "array"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "minSize": [
+        4,
+        6
+      ],
+      "inputs": {
+        "data": {
+          "oneOf": [
+            {
+              "type": "object",
+              "required": [
+                "cells"
+              ],
+              "properties": {
+                "cells": {
+                  "type": "array"
+                }
+              }
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": [
+                  "cells"
+                ],
+                "properties": {
+                  "cells": {
+                    "type": "array"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "name": "月历",
+      "description": "展示月份与事件",
+      "defaultSize": [
+        8,
+        7
+      ],
+      "maxSize": [
+        12,
+        null
+      ],
+      "heightModes": [
+        "fixed",
+        "auto"
+      ],
+      "defaultHeightMode": "fixed",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "hint": {
+          "label": "标题行提示"
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        },
+        "legend": {
+          "label": "显示事件图例",
+          "type": "boolean"
+        },
+        "monthHeading": {
+          "label": "使用月份作为标题",
+          "type": "boolean"
+        },
+        "title": {
+          "label": "标题字段"
+        }
+      }
+    },
+    {
+      "id": "Detail",
+      "dataSchema": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "minSize": [
+        3,
+        2
+      ],
+      "inputs": {
+        "data": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "name": "详情",
+      "description": "展示对象的标题与字段",
+      "defaultSize": [
+        6,
+        4
+      ],
+      "maxSize": [
+        12,
+        null
+      ],
+      "heightModes": [
+        "fixed",
+        "auto"
+      ],
+      "defaultHeightMode": "auto",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "title": {
+          "label": "标题字段"
+        },
+        "fields": {
+          "label": "展示字段（JSON）",
+          "type": "json"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "description": {
+          "label": "描述字段"
+        },
+        "asideValue": {
+          "label": "侧边数值字段"
+        },
+        "asideLabel": {
+          "label": "侧边名称"
+        },
+        "asideUnit": {
+          "label": "侧边单位"
+        },
+        "linkTo": {
+          "label": "链接 ID 字段"
+        },
+        "linkPrefix": {
+          "label": "链接前缀"
+        },
+        "hint": {
+          "label": "标题行提示"
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        },
+        "tags": {
+          "label": "标签字段",
+          "type": "json"
+        }
+      }
+    },
+    {
+      "id": "MasterDetail",
+      "dataSchema": {
+        "type": "array",
+        "items": {
+          "type": "object"
+        }
+      },
+      "minSize": [
+        4,
+        6
+      ],
+      "inputs": {
+        "data": {
+          "type": "array",
+          "items": {
+            "type": "object"
+          }
+        }
+      },
+      "name": "主从列表",
+      "description": "列表选择与详情阅读",
+      "defaultSize": [
+        12,
+        8
+      ],
+      "maxSize": [
+        12,
+        null
+      ],
+      "heightModes": [
+        "fixed",
+        "auto"
+      ],
+      "defaultHeightMode": "auto",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "listTitle": {
+          "label": "列表标题字段"
+        },
+        "detailTitle": {
+          "label": "详情标题字段"
+        },
+        "detailBody": {
+          "label": "正文字段"
+        },
+        "detailSummary": {
+          "label": "摘要字段"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "filterBy": {
+          "label": "筛选字段"
+        },
+        "hint": {
+          "label": "标题行提示"
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        },
+        "detailTags": {
+          "label": "详情标签字段",
+          "type": "json"
+        }
+      }
+    },
+    {
+      "id": "Tiles",
+      "dataSchema": {
+        "type": [
+          "array",
+          "object"
+        ]
+      },
+      "inputs": {
+        "data": {
+          "type": [
+            "array",
+            "object"
+          ]
+        }
+      },
+      "name": "指标组",
+      "description": "并排展示多项指标",
+      "defaultSize": [
+        12,
+        3
+      ],
+      "minSize": [
+        4,
+        2
+      ],
+      "maxSize": [
+        12,
+        null
+      ],
+      "heightModes": [
+        "fixed",
+        "auto"
+      ],
+      "defaultHeightMode": "fixed",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "hint": {
+          "label": "标题行提示"
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        },
+        "variant": {
+          "label": "指标组样式",
+          "options": [
+            "cards",
+            "strip"
+          ]
+        },
+        "fields": {
+          "label": "对象字段（key / label / unit / note / tone）",
+          "type": "json"
+        }
+      }
+    },
+    {
+      "id": "Heatmap",
+      "dataSchema": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "inputs": {
+        "data": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "name": "热力图",
+      "description": "每日用量热力分布",
+      "defaultSize": [
+        12,
+        4
+      ],
+      "minSize": [
+        6,
+        3
+      ],
+      "maxSize": [
+        12,
+        10
+      ],
+      "heightModes": [
+        "fixed"
+      ],
+      "defaultHeightMode": "fixed",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "hint": {
+          "label": "标题行提示"
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        }
+      }
+    },
+    {
+      "id": "StackedBars",
+      "dataSchema": {
+        "type": [
+          "object",
+          "null"
+        ]
+      },
+      "inputs": {
+        "data": {
+          "type": [
+            "object",
+            "null"
+          ]
+        }
+      },
+      "name": "堆叠趋势",
+      "description": "按来源分层展示趋势",
+      "defaultSize": [
+        12,
+        5
+      ],
+      "minSize": [
+        4,
+        3
+      ],
+      "maxSize": [
+        12,
+        16
+      ],
+      "heightModes": [
+        "fixed"
+      ],
+      "defaultHeightMode": "fixed",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        },
+        "hint": {
+          "label": "标题行提示"
+        },
+        "count": {
+          "label": "显示条目数",
+          "type": "boolean"
+        },
+        "more": {
+          "label": "标题行链接（label / to）",
+          "type": "json"
+        }
+      }
+    }
+  ]
+}

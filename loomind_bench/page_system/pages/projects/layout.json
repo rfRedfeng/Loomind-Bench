@@ -1,0 +1,45 @@
+{
+  "revision": "1",
+  "desktop": [
+    {
+      "id": "projects",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "main",
+              "h": "auto"
+            },
+            {
+              "id": "all",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "mobile": [
+    {
+      "id": "projects",
+      "mode": "columns",
+      "columns": [
+        {
+          "width": 12,
+          "items": [
+            {
+              "id": "main",
+              "h": "auto"
+            },
+            {
+              "id": "all",
+              "h": "auto"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

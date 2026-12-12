@@ -1,0 +1,32 @@
+/* Cool — slate blue, tighter corners, glassy panels. */
+[data-theme="cool"] {
+  --c-bg:       244 246 249;
+  --c-panel:    255 255 255;
+  --c-panel2:   236 240 246;
+  --c-line:     214 221 231;
+  --c-ink:      26 31 40;
+  --c-dim:      84 94 110;
+  --c-faint:    97 109 126;
+  --c-accent:   60 110 180;
+  --c-on-accent: 255 255 255;
+  --c-accent2:  40 84 145;
+  --c-ok:       45 122 82;
+  --c-warn:     168 124 24;
+  --c-bad:      178 60 50;
+
+  --bg-image: linear-gradient(180deg, rgb(248 250 253), rgb(238 243 250));
+  --bg-size: cover;
+  --bg-position: center;
+  --bg-repeat: no-repeat;
+  --bg-attachment: fixed;
+  --bg-blend: normal;
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+               "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font-size-base: 14px;
+  --line-height-base: 1.6;
+
+  --radius-card: 6px;
+  --panel-blur: none;
+}

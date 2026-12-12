@@ -1,0 +1,11 @@
+{
+  "current": {
+    "data": "/months/0"
+  },
+  "next": {
+    "data": "/months/1"
+  },
+  "agenda": {
+    "data": "/months"
+  }
+}

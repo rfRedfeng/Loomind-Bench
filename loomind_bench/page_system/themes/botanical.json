@@ -1,0 +1,75 @@
+{
+  "formatVersion": 1,
+  "id": "botanical",
+  "name": "Botanical",
+  "description": "柔和的自然背景与沉静的森林绿。",
+  "version": "1.0.0",
+  "author": "Loomind",
+  "schemes": {
+    "light": {
+      "colors": {
+        "bg": "#f4f7f5",
+        "panel": "#ffffff",
+        "panel2": "#eaf1ed",
+        "line": "#dce0ea",
+        "ink": "#182033",
+        "dim": "#505b70",
+        "faint": "#58647a",
+        "accent": "#216149",
+        "accent2": "#184b38",
+        "onAccent": "#ffffff",
+        "ok": "#207443",
+        "warn": "#8d5c0b",
+        "bad": "#b9364a"
+      },
+      "typography": {
+        "font": "system",
+        "scale": 1
+      },
+      "shape": {
+        "radius": 14
+      },
+      "effects": {
+        "shadow": "subtle"
+      },
+      "background": {
+        "type": "gradient",
+        "colors": [
+          "#f4f7f5",
+          "#edf2f5"
+        ],
+        "angle": 135
+      }
+    },
+    "dark": {
+      "colors": {
+        "bg": "#0f1715",
+        "panel": "#18241f",
+        "panel2": "#24382e",
+        "line": "#364156",
+        "ink": "#eef2fa",
+        "dim": "#b3bfd2",
+        "faint": "#a8b5cb",
+        "accent": "#9bd8b5",
+        "accent2": "#b6edcf",
+        "onAccent": "#15251c",
+        "ok": "#88d7ab",
+        "warn": "#edc77a",
+        "bad": "#f4a1ac"
+      },
+      "typography": {
+        "font": "system",
+        "scale": 1
+      },
+      "shape": {
+        "radius": 14
+      },
+      "effects": {
+        "shadow": "subtle"
+      },
+      "background": {
+        "type": "solid"
+      }
+    }
+  }
+}

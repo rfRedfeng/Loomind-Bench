@@ -38,6 +38,16 @@ def create_context_router(db: LoomindDB, page_store, config: SiteConfig) -> APIR
                            resource: str | None = Query(default=None),
                            offset: int = Query(default=0, ge=0),
                            limit: int | None = Query(default=None, ge=1, le=500)):
+        if config.dashboard_view != "off" and resource is None:
+            from loomind_bench.dashboard.routes import text_index
+
+            try:
+                context = _context(request, mode="summary", resource=resource, offset=offset, limit=limit)
+            except HTTPException as exc:
+                if exc.status_code != 401 or config.dashboard_view != "demo":
+                    raise
+                return PlainTextResponse(text_index())
+            return PlainTextResponse(text_index() + "\n" + render_context_text(context, config.site_title, full=False))
         context = _context(request, mode="summary", resource=resource, offset=offset, limit=limit)
         return PlainTextResponse(render_context_text(context, config.site_title, full=False),
                                  media_type="text/plain; charset=utf-8")

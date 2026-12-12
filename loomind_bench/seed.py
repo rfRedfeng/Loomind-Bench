@@ -17,7 +17,11 @@ def _read_json(path: Path, default: Any = None) -> Any:
 
 def seed_from_json(seed_path: Path, db: LoomindDB) -> Dict[str, int]:
     """Seed a clean LoomindDB from a demo or custom seed JSON file."""
-    doc = _read_json(Path(seed_path), {}) or {}
+    return seed_records(_read_json(Path(seed_path), {}) or {}, db)
+
+
+def seed_records(doc: dict, db: LoomindDB) -> Dict[str, int]:
+    """Store an already decoded initial set of business records."""
     now_iso = iso_from_ts()
     ts_now = now_ts_val()
     counts = {"projects": 0, "decisions": 0, "ideas": 0, "actions": 0, "events": 0}

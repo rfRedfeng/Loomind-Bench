@@ -45,6 +45,8 @@ def create_app(
     db: Optional[LoomindDB] = None,
 ) -> FastAPI:
     cfg = config or load_config()
+    if cfg.dashboard_view != "off" and not cfg.auth.enabled:
+        raise ValueError("Dashboard requires authentication for data and MCP writes")
     if cfg.auth.enabled and cfg.auth.user_token and cfg.auth.user_token in (cfg.auth.read_token, cfg.auth.write_token):
         raise ValueError("auth.user_token must be different from the AI read and write tokens")
     if cfg.auth.enabled:
@@ -95,6 +97,10 @@ def create_app(
     app.state.mcp_info = mcp_info
     app.include_router(create_data_router(store, cfg, pages))
     app.include_router(create_context_router(store, pages, cfg))
+    if cfg.dashboard_view != "off":
+        from loomind_bench.dashboard.routes import create_dashboard_router, owns_path
+
+        app.include_router(create_dashboard_router(store, cfg))
 
     # CORS for local dev tools & MCP Inspector (credentials disabled to keep cookie auth strictly same-origin)
     cors_origins = [
@@ -723,7 +729,8 @@ def create_app(
         async def spa_shell(request: Request, call_next):
             path = request.url.path
             if (
-                path.startswith(("/api/", "/mcp", "/static/", "/custom-static/", "/assets/", "/custom-pages/", "/custom-components/"))
+                (cfg.dashboard_view != "off" and owns_path(path))
+                or path.startswith(("/api/", "/mcp", "/static/", "/custom-static/", "/assets/", "/custom-pages/", "/custom-components/"))
                 or path in ("/healthz", "/now.json", "/llms.txt", "/llms-full.txt")
             ):
                 return await call_next(request)

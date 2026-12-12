@@ -120,6 +120,7 @@ class RedactRule(BaseModel):
 
 
 class SiteConfig(BaseModel):
+    dashboard_view: Literal["off", "private", "demo"] = "off"
     site_title: str = "Loomind"
     site_subtitle: str = "Personal Workspace"
     owner: str = "Owner"

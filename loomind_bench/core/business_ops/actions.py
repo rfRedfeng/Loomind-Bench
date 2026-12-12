@@ -74,7 +74,7 @@ def execute(service, operation: str, request: dict[str, Any], principal,
             record = dict(conn.execute("SELECT * FROM actions WHERE id=?", (action_id,)).fetchone())
             return Mutation(action_id, 1, record, event_kind="action", event_slug=project_slug,
                             summary="新增行动项：" + title, detail=action_id,
-                            affected_pages=("projects", "activity"))
+                            affected_pages=("overview", "projects", "activity"))
 
         row = conn.execute("SELECT * FROM actions WHERE id=?", (record_id,)).fetchone()
         if row is None:
@@ -116,7 +116,7 @@ def execute(service, operation: str, request: dict[str, Any], principal,
                    "archive": "归档行动项"}[operation]
         return Mutation(record_id, new_revision, fresh, changed=changed, event_kind="action",
                         event_slug=fresh.get("project_slug") or "", summary=summary,
-                        detail=record_id, affected_pages=("projects", "activity"))
+                        detail=record_id, affected_pages=("overview", "projects", "activity"))
 
     return mutate(service, "actions", operation, request, principal, source, actor_label,
                   load_revision, apply, create=operation == "create", event_kind="action")

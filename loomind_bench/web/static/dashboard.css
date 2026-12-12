@@ -3256,3 +3256,26 @@ table.dt td.num {
     gap: 4px;
   }
 }
+
+.task-form { display: grid; gap: .5rem; margin-block-start: .6rem; }
+.task-form input:not([type="hidden"]), .task-form textarea {
+  inline-size: 100%; min-inline-size: 0; min-block-size: 3rem; padding: .5rem .75rem;
+  font: inherit; font-size: max(1rem, 1em); color: inherit; background: transparent;
+  border: 1px solid var(--line); border-radius: .4rem;
+}
+.task-form textarea { resize: vertical; }
+.task-form :focus-visible, .task-controls :focus-visible {
+  outline: 2px solid currentColor; outline-offset: 3px;
+}
+.task-button {
+  justify-self: start; min-block-size: 3rem; padding: .35rem .75rem;
+  font: inherit; color: inherit; background: transparent;
+  border: 1px solid var(--line); border-radius: .4rem; cursor: pointer;
+}
+.task-controls { display: flex; flex-wrap: wrap; align-items: start; gap: .75rem; }
+.task-edit { min-inline-size: 0; }
+.task-edit[open] { flex: 1 1 100%; }
+.task-edit summary { display: list-item; min-block-size: 3rem; padding: .65rem .5rem; cursor: pointer; }
+.task-row .row-main, .task-note, .task-message { overflow-wrap: anywhere; }
+.task-note { white-space: pre-wrap; }
+.task-message { padding: .65rem .75rem; border-inline-start: 3px solid currentColor; }

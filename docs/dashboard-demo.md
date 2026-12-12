@@ -71,3 +71,9 @@ unset LOOMIND_COLLECTOR_TOKEN
 打开或刷新 `/ideas.html` 查看新记录，在 `/activity.html` 查看写入事件。用读取凭据访问 `/llms.txt` 可以看到索引及授权记录摘要，`/llms-full.txt?resource=ideas` 可读取详细内容。修改记录时使用读取返回的 `revision` 作为 `expected_revision`，并为新操作提供新的 `request_id`。相同请求重试复用原请求 ID，过期版本会被拒绝。
 
 这个闭环使用现有业务资源，项目进展、想法、待办、待确认事项及日程的操作方式可用 `loomind_data` 的 `describe` 查询。
+
+## 在网页维护待办
+
+打开「待办」并使用浏览器用户令牌登录。页面支持新增、修改标题和备注、标记完成及重新打开。总览展示待完成数、已完成数和最近记录。登录后的总览复用现有事件通道更新该区域。
+
+网页和 MCP 的 `actions` 使用相同的 SQLite 记录。如果 Agent 先保存了同一条待办，浏览器会提示冲突，保留输入并显示当前标题及备注，用户对照后可以再次保存。写入无需在线模型或 Agent 宿主。

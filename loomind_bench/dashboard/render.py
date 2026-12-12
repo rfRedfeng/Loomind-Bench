@@ -8,6 +8,7 @@ from html import escape, unescape
 from urllib.parse import quote, urlsplit
 
 NAV = [("overview", "总览", "index.html"), ("projects", "项目", "projects.html"),
+       ("tasks", "待办", "tasks.html"),
         ("finance", "财务", "finance.html"),
        ("ideas", "想法", "ideas.html"), ("calendar", "日程", "calendar.html"),
        ("activity", "动态", "activity.html"),
@@ -15,6 +16,7 @@ NAV = [("overview", "总览", "index.html"), ("projects", "项目", "projects.ht
         ("usage", "用量", "usage.html")]
 NAV_LOW = [("connections", "数据连接", "connections.html"), ("settings", "设置", "settings.html")]
 ICON = {
+    "tasks": "M5 4h14v16H5zM8 9l2 2 4-4M8 15h8",
     "finance": "M3 20h18M6 20V11M12 20V5M18 20v-6",
     "overview": "M3 3h7v7H3zM14 3h7v4h-7zM14 10h7v11h-7zM3 13h7v8H3z",
     "projects": "M3 6h6l2 2h10v11H3z",
@@ -297,7 +299,7 @@ def _render_hero_focus(p, dl, meta_txt=None, label="当前重点", cta="进入�
 
 
 # ── 总览：清晰四层结构（指标条 → 通栏主攻 → 双列推进 → 运维脉搏 & 想法带） ──
-def page_overview(pc, ev, sch, stamp, actions, decs):
+def page_overview(pc, ev, sch, stamp, actions, decs, *, tasks_summary=""):
     pjs = pc["projects"]
     top_pjs = [p for p in pjs if not p.get("parent")]
     children_map = {}
@@ -389,6 +391,7 @@ def page_overview(pc, ev, sch, stamp, actions, decs):
     <div class="sechead"><h2>正在推进 <span class="h2n">%d</span></h2><a class="link" href="projects.html">查看全部项目 →</a></div>
     <div class="proj-grid">%s</div>
   </section>
+  %s
   <div class="ov-split">
     <section class="ov-sec" id="ov-decs">
       <div class="sechead"><h2>待确认 <span class="h2n">%d</span></h2><a class="link" href="projects.html">去项目页处理 →</a></div>
@@ -404,7 +407,7 @@ def page_overview(pc, ev, sch, stamp, actions, decs):
     <div class="ideas-strip">%s</div>
   </section>
 </div>""" % (brief, stat_strip, focus_card, len(doing), "".join(cards) or '<div class="empty">无</div>',
-             len(decs), todo or '<li class="empty">无待确认事项</li>',
+             tasks_summary, len(decs), todo or '<li class="empty">无待确认事项</li>',
              prog or '<li class="empty">暂无</li>', len(ideas),
              idea_cards or '<div class="empty">无</div>')
     return shell("overview", "工作空间 / 总览", center, prefix="", page_class="page--wide")

@@ -3,9 +3,11 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
 import re
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
 from urllib.parse import quote
 
 from fastapi import APIRouter, Form, HTTPException, Request
@@ -13,10 +15,11 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from loomind_bench.core.business_ops.observability import usage_snapshot
 from loomind_bench.core.domain_codes import legacy_project
+from loomind_bench.core.operations import OperationService
 from loomind_bench.web.auth import principal_from_request
 from loomind_bench.web.user_session import issue_user_session, user_token_matches
 
-from . import project_page, render
+from . import project_page, render, tasks
 from .importer import SNAPSHOT
 
 
@@ -52,7 +55,7 @@ def _script_policy() -> str:
     # Hash the scripts in the bundled templates, never scripts from a response
     # containing business data. Keep the original view's inline chart styling.
     scripts = (
-        script for module in (render, project_page)
+        script for module in (render, project_page, tasks)
         for script in re.findall(r"<script>(.*?)</script>", Path(module.__file__).read_text(encoding="utf-8"), re.S)
     )
     hashes = " ".join("'sha256-" + base64.b64encode(hashlib.sha256(js.encode()).digest()).decode() + "'"
@@ -105,33 +108,111 @@ def _projection(db, snapshot):
 def create_dashboard_router(db, cfg) -> APIRouter:
     router = APIRouter(include_in_schema=False)
     headers = {"Content-Security-Policy": _script_policy(), "Referrer-Policy": "no-referrer"}
+    operations = OperationService(db)
 
-    def html(body, status=200):
-        return HTMLResponse(body, status_code=status, headers=headers)
+    def html(body, status=200, *, live=False, form=False):
+        policy = dict(headers)
+        if live:
+            policy["Content-Security-Policy"] += "; connect-src 'self'"
+        if form:
+            # With no-referrer, Chromium sends Origin: null on native form POSTs.
+            # Keep the origin available for CSRF checks, without sending path/query.
+            policy["Referrer-Policy"] = "strict-origin"
+        return HTMLResponse(body, status_code=status, headers=policy)
 
-    def login_page(message="", status=200):
+    def login_page(message="", status=200, return_to="/"):
+        target = tasks.PATH if return_to == tasks.PATH else "/"
         body = """<h1>登录 Loomind</h1><div class="panel">
 <form method="post" action="/dashboard-login">
+  <input type="hidden" name="return_to" value="%s">
   <label for="token">用户令牌</label>
   <input class="search" id="token" name="token" type="password" autocomplete="current-password" required>
   <button class="icon" type="submit">登录</button>
-</form>%s</div>""" % (f'<p role="alert">{message}</p>' if message else "")
-        return html(render.shell("", "登录", body), status)
+</form>%s</div>""" % (target, f'<p role="alert">{render.esc(message)}</p>' if message else "")
+        return html(render.shell("", "登录", body), status, form=True)
 
     @router.get("/dashboard-login")
-    def login():
-        return login_page()
+    def login(return_to: str = "/"):
+        return login_page(return_to=return_to)
 
     @router.post("/dashboard-login")
-    def sign_in(request: Request, token: str = Form(max_length=512)):
+    def sign_in(request: Request, token: str = Form(max_length=512), return_to: str = Form("/")):
         origin = request.headers.get("origin")
         if origin and origin != str(request.base_url).rstrip("/"):
             raise HTTPException(403, "Invalid origin")
         if not user_token_matches(token, cfg.auth):
-            return login_page("用户令牌无效。", 401)
-        response = RedirectResponse("/", status_code=303)
+            return login_page("用户令牌无效。", 401, return_to)
+        response = RedirectResponse(tasks.PATH if return_to == tasks.PATH else "/", status_code=303)
         issue_user_session(request, response, cfg.auth)
         return response
+
+    def _task_csrf(request: Request) -> str:
+        # Bind the native form to the signed browser session. The JSON API
+        # continues to require its existing CSRF header for cookie writes.
+        cookie = request.cookies[cfg.auth.cookie_name]
+        return hmac.digest(cfg.auth.user_token.encode(), ("loomind:tasks-form:" + cookie).encode(), "sha256").hex()
+
+    @router.get(tasks.PATH)
+    def task_page(request: Request, saved: Literal["create", "update", "complete", "reopen"] | None = None):
+        try:
+            principal = principal_from_request(request, cfg)
+        except HTTPException:
+            if request.headers.get("authorization"):
+                raise
+            return RedirectResponse("/dashboard-login?return_to=/tasks.html", status_code=303)
+        if not principal.allows("read", "*"):
+            raise HTTPException(403, "Dashboard pages need whole-workspace read access")
+        csrf = _task_csrf(request) if principal.source == "cookie" else ""
+        captions = {"create": "已添加待办。", "update": "已保存修改。",
+                    "complete": "已标记完成。", "reopen": "已重新打开。"}
+        return html(tasks.page(tasks.active_tasks(db.list_actions()), csrf, message=captions.get(saved, "")), form=bool(csrf))
+
+    @router.get("/api/v1/dashboard/tasks-summary")
+    def task_summary(request: Request):
+        if not principal_from_request(request, cfg).allows("read", "*"):
+            raise HTTPException(403, "Dashboard pages need whole-workspace read access")
+        return html(tasks.summary(tasks.active_tasks(db.list_actions())))
+
+    @router.post(tasks.PATH)
+    def task_form(
+        request: Request,
+        operation: Literal["create", "update", "complete", "reopen"] = Form(),
+        csrf_token: str = Form(max_length=64),
+        request_id: str = Form(min_length=1, max_length=128),
+        id: str | None = Form(None, max_length=128),
+        expected_revision: int | None = Form(None, ge=1),
+        title: str = Form("", max_length=500),
+        why: str = Form("", max_length=10000),
+    ):
+        principal = principal_from_request(request, cfg)
+        if principal.source != "cookie":
+            raise HTTPException(403, "A browser session is required")
+        origin = request.headers.get("origin")
+        if ((origin and origin != str(request.base_url).rstrip("/"))
+                or not hmac.compare_digest(csrf_token.encode(), _task_csrf(request).encode())):
+            raise HTTPException(403, "Invalid form token")
+        payload = {"operation": operation, "request_id": request_id}
+        if id is not None:
+            payload["id"] = id
+        if expected_revision is not None:
+            payload["expected_revision"] = expected_revision
+        if operation in {"create", "update"}:
+            payload["data"] = {"title": title, "why": why}
+        result = operations.execute("actions", payload, principal, source="web", actor_label=principal.actor_label)
+        if result["ok"]:
+            return RedirectResponse(f"{tasks.PATH}?saved={operation}", status_code=303)
+
+        status = int(result.get("status", 422))
+        if status == 409:
+            message = ("待办已被其他人或 Agent 修改。你的输入已保留，请对照当前内容后再保存。"
+                       if operation == "update" else "待办状态已变化，请确认当前状态后再操作。")
+        elif status == 404:
+            message = "该待办已不存在。"
+        else:
+            message = "未能保存，请检查标题和备注。"
+        draft = {"operation": operation, "id": id, "revision": expected_revision, "title": title, "why": why}
+        return html(tasks.page(tasks.active_tasks(db.list_actions()), _task_csrf(request),
+                               message=message, error=True, draft=draft), status, form=True)
 
     @router.get("/")
     @router.get("/{name}.html")
@@ -140,7 +221,7 @@ def create_dashboard_router(db, cfg) -> APIRouter:
     def page(request: Request, name: str = "index", slug: str = "", idea_slug: str = ""):
         principal = None
         private = cfg.dashboard_view == "private"
-        if private or name in {"usage", "connections"}:
+        if private or name in {"index", "usage", "connections"}:
             try:
                 principal = principal_from_request(request, cfg)
             except HTTPException:
@@ -179,14 +260,19 @@ def create_dashboard_router(db, cfg) -> APIRouter:
             if not any(idea["slug"] == idea_slug for idea in evidence["ideas"]["items"]):
                 raise HTTPException(404, "Idea not found")
             return RedirectResponse("/ideas.html#" + quote(idea_slug, safe=""), status_code=302)
-        if name in {"tasks", "evidence"}:
-            return RedirectResponse("/projects.html" if name == "tasks" else "/connections.html", status_code=302)
+        if name == "evidence":
+            return RedirectResponse("/connections.html", status_code=302)
         locale = request.state.locale_context.locale
         usage = usage_snapshot(db, locale) if name == "usage" and can_read_live else {}
         live_plugins = (db.get_connections(locale=locale)["plugins"]
                         if name == "connections" and can_read_live else [])
+        live_overview = bool(name == "index" and can_read_live and principal.source == "cookie")
+        overview_tasks = tasks.summary(tasks.active_tasks(db.list_actions())) if name == "index" and can_read_live else ""
+        if live_overview:
+            overview_tasks += tasks.OVERVIEW_REFRESH
         views = {
-            "index": lambda: render.page_overview(pc, evidence, schedule, stamp, actions, decisions),
+            "index": lambda: render.page_overview(pc, evidence, schedule, stamp, actions, decisions,
+                                                  tasks_summary=overview_tasks),
             "projects": lambda: render.page_projects(pc, evidence, stamp),
             "ideas": lambda: render.page_ideas(evidence, stamp),
             "calendar": lambda: render.page_calendar(pc, schedule, stamp, snapshot.get("courses")),
@@ -206,6 +292,6 @@ def create_dashboard_router(db, cfg) -> APIRouter:
         }
         if name not in views:
             raise HTTPException(404, "Page not found")
-        return html(views[name]())
+        return html(views[name](), live=live_overview)
 
     return router

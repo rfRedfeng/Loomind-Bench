@@ -142,6 +142,20 @@ _RESOURCES: dict[str, dict[str, Any]] = {
         },
         "context": {"include": True, "mode": "summary"}, "storage": "site_kv:schedule",
     },
+    "associations": {
+        "id": "associations",
+        "description": "带版本依赖、理由、限制和验证步骤的候选关联。只有可信确认主体可以审阅。",
+        "operations": ["describe", "read", "create", "confirm", "reject"],
+        "operationSchemas": {
+            "create": {"required": ["request_id", "data.source", "data.target", "data.rationale",
+                                    "data.limitations", "data.verification"],
+                       "sourceAndTarget": {"required": ["resource", "id", "revision"],
+                                           "resources": ["projects", "ideas", "actions"]}},
+            "confirm": {"required": ["id", "expected_revision", "request_id", "data.note"]},
+            "reject": {"required": ["id", "expected_revision", "request_id", "data.note"]},
+        },
+        "context": {"include": False}, "storage": "associations",
+    },
     "actions": {
         "id": "actions", "description": "可跟踪状态、项目关联和来源的行动项。",
         "when": "新增、更新、完成、重开或归档行动项时。",

@@ -1,0 +1,27 @@
+{
+  "projects": [
+    {"slug": "sensor-bench", "name": "Sensor bench", "status": "active",
+     "what": "Field sensors intermittently lose readings. The hardware test is difficult to repeat in a lab."},
+    {"slug": "test-kit", "name": "Protocol test kit", "status": "active",
+     "what": "A reusable tool captures and plays back network traffic for regression experiments."}
+  ],
+  "ideas": [
+    {"slug": "packet-replay", "title": "Deterministic packet replayer", "stage": "proposal",
+     "project_slug": "test-kit",
+     "body": "Record original network messages with their timing and play the trace back to reproduce intermittent telemetry failures without a physical device."},
+    {"slug": "expense-ledger", "title": "Expense ledger", "stage": "proposal",
+     "body": "Classify costs by category, track spending over time and compare the monthly total to the budget."},
+    {"slug": "static-handbook", "title": "Offline reference handbook", "stage": "developing",
+     "body": "Export Markdown notes as portable HTML documentation, and add a search index for finding reference pages without internet access."},
+    {"slug": "ui-theme", "title": "Theme palette", "stage": "idea",
+     "body": "Check dark and light color contrast and give every button a visible focus indicator."}
+  ],
+  "actions": [
+    {"id": "action-telemetry-failure", "title": "Reproduce dropped sensor readings without field hardware",
+     "project_slug": "sensor-bench",
+     "why": "Use captured traces so another developer can recreate the intermittent loss."},
+    {"id": "action-invoice", "title": "Review last month's spending against the budget",
+     "why": "Separate one-off expenses from regular subscriptions."},
+    {"id": "action-readme", "title": "Review links in the developer documentation"}
+  ]
+}

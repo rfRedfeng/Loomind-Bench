@@ -153,7 +153,7 @@ def cmd_export_oss(args: argparse.Namespace) -> int:
         if src.exists():
             shutil.copy2(src, out_dir / fname)
     shutil.copy2(readme, out_dir / "README.md")
-    for name in ("i18n-design.md", "i18n.md", "architecture-2026-12-09/README.md", "page-system.md", "dashboard-demo.md"):
+    for name in ("i18n-design.md", "i18n.md", "architecture-2026-12-09/README.md", "page-system.md", "dashboard-demo.md", "semantic-discovery.md"):
         src = src_root / "docs" / name
         if src.is_file():
             target = out_dir / "docs" / name
@@ -177,6 +177,29 @@ def cmd_export_oss(args: argparse.Namespace) -> int:
     ) + "\n"
     (out_dir / ".gitignore").write_text(gitignore, encoding="utf-8")
     print("Exported clean open-source tree to %s" % out_dir)
+    return 0
+
+
+def cmd_semantic(args: argparse.Namespace) -> int:
+    from loomind_bench.semantic.index import SemanticIndex
+    from loomind_bench.semantic.provider import SemanticUnavailable
+
+    cfg = load_config(args.config)
+    index = SemanticIndex(LoomindDB(cfg.resolved_db_path(), cfg))
+    try:
+        if args.action == "purge":
+            result = index.purge(args.resource, args.id)
+        else:
+            if not 1 <= args.limit <= 64 or (args.id and not args.resource):
+                raise ValueError("Use limit 1–64 and provide --resource with --id")
+            if args.action == "rebuild":
+                index.check_ready(args.resource)
+                index.purge(args.resource, args.id)
+            result = index.sync(args.resource, args.id, limit=args.limit)
+    except (SemanticUnavailable, ValueError) as exc:
+        print(f"Unavailable: {exc}", file=sys.stderr)
+        return 2
+    print(json.dumps(result, ensure_ascii=False))
     return 0
 
 
@@ -571,6 +594,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_doc = sub.add_parser("doctor", help="Check config and database health")
     p_doc.add_argument("--config", default=None, help="Path to site.json")
     p_doc.set_defaults(func=cmd_doctor)
+
+    p_semantic = sub.add_parser("semantic", help="Maintain the optional local vector index")
+    p_semantic.add_argument("action", choices=("sync", "purge", "rebuild"))
+    p_semantic.add_argument("--config", default=None)
+    p_semantic.add_argument("--resource", choices=("projects", "ideas", "actions"))
+    p_semantic.add_argument("--id")
+    p_semantic.add_argument("--limit", type=int, default=32)
+    p_semantic.set_defaults(func=cmd_semantic)
 
     p_exp = sub.add_parser("export-oss", help="Export clean parameter-free open-source bundle")
     p_exp.add_argument("--out", required=True, help="Output directory")

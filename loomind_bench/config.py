@@ -9,6 +9,8 @@ from typing import Dict, List, Literal, Optional, Union
 from pydantic import BaseModel, Field, field_validator, model_validator
 from zoneinfo import ZoneInfo
 
+from loomind_bench.semantic.contracts import SemanticConfig
+
 DEFAULT_BANNED_PHRASES: List[str] = [
     "他让", "他说", "他问", "他定", "他要", "他确认", "他反馈",
     "他把", "他发", "他嫌", "他纠正", "他提出",
@@ -120,6 +122,7 @@ class RedactRule(BaseModel):
 
 
 class SiteConfig(BaseModel):
+    semantic_search: SemanticConfig = Field(default_factory=SemanticConfig)
     dashboard_view: Literal["off", "private", "demo"] = "off"
     site_title: str = "Loomind"
     site_subtitle: str = "Personal Workspace"

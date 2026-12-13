@@ -3279,3 +3279,6 @@ table.dt td.num {
 .task-row .row-main, .task-note, .task-message { overflow-wrap: anywhere; }
 .task-note { white-space: pre-wrap; }
 .task-message { padding: .65rem .75rem; border-inline-start: 3px solid currentColor; }
+
+.task-row .row-main { flex: 1 1 auto; min-inline-size: 0; white-space: normal; }
+.task-row .row-main .link { white-space: normal; }

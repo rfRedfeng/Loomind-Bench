@@ -966,7 +966,7 @@ def page_settings(pc, sch, ev, stamp):
 </div>
 <h2>系统文档（AI 可读）</h2>
 <div class="panel">
-  <p><a class="link" href="/llms.txt">/llms.txt</a> · <a class="link" href="/llms-full.txt">授权数据详情</a> · MCP 入口 <code>/mcp</code></p>
+  <p><a class="link" href="/discover.html">发现与联想</a> · <a class="link" href="/llms.txt">/llms.txt</a> · <a class="link" href="/llms-full.txt">授权数据详情</a> · MCP 入口 <code>/mcp</code></p>
 </div>
 <details class="acc"><summary>高级信息</summary>
   <div class="acc-body">

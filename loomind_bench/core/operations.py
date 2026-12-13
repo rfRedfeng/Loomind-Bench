@@ -45,6 +45,8 @@ class OperationService:
         self.locale = locale or db.config.agent_locale
 
     def definitions(self, principal: Principal) -> dict[str, Any]:
+        from loomind_bench.core.business_ops.associations import can_review
+
         items = []
         for spec in list_resources():
             read = principal.allows("read", spec["id"])
@@ -56,13 +58,40 @@ class OperationService:
                     if op in ("read", "describe")
                     or (op == "override_release" and "admin" in principal.permissions and write)
                     or (op != "override_release" and write
-                        and (not (spec["id"] == "decisions" and op == "resolve") or can_confirm(principal)))
+                        and (not (spec["id"] == "decisions" and op == "resolve") or can_confirm(principal))
+                        and (not (spec["id"] == "associations" and op in {"confirm", "reject"})
+                             or can_review(principal)))
                 ]
                 items.append(definition)
+        cfg = self.db.config.semantic_search
+        if cfg.enabled and any(principal.allows("read", resource) for resource in cfg.resources):
+            from loomind_bench.semantic.index import DEFINITION
+            items.append(DEFINITION)
         return {"resources": items}
+
+    def _discover(self, request, principal):
+        from loomind_bench.semantic.index import DEFINITION, SemanticIndex
+        operation = request.get("operation")
+        try:
+            if operation == "describe":
+                self._check_fields(request, {"operation"})
+                cfg = self.db.config.semantic_search
+                if not cfg.enabled:
+                    return _error("semantic_disabled", 503, mode="semantic")
+                if not any(principal.allows("read", resource) for resource in cfg.resources):
+                    return _error("forbidden", 403)
+                return {"ok": True, "resource": DEFINITION}
+            if operation not in ("search", "similar"):
+                return _error("invalid_operation", 422, resource="context")
+            self._check_fields(request, {"operation", "data"})
+            return SemanticIndex(self.db).search(operation, request.get("data"), principal)
+        except OperationFailure as exc:
+            return _error(exc.reason, exc.status, **exc.details)
 
     def execute(self, resource_id: str, request: dict[str, Any], principal: Principal, *,
                 source: str = "", actor_label: str | None = None) -> dict[str, Any]:
+        if resource_id == "context":
+            return self._discover(request, principal)
         spec = get_resource(resource_id)
         if spec is None:
             return _error("resource_not_found", 404, resource=resource_id)
@@ -106,7 +135,7 @@ class OperationService:
                 return read(self, resource_id, request)
             except OperationFailure as exc:
                 return _error(exc.reason, exc.status, **exc.details)
-        if resource_id in {"projects", "claims", "ideas", "decisions", "schedules", "actions"}:
+        if resource_id in {"projects", "claims", "ideas", "decisions", "schedules", "actions", "associations"}:
             from loomind_bench.core import business_ops as business_operations
             return business_operations.execute(
                 self, resource_id, operation, request, principal,

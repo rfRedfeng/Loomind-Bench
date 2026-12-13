@@ -1,0 +1,254 @@
+import asyncio
+from dataclasses import replace
+import struct
+
+import httpx
+import pytest
+
+from loomind_bench.config import AuthConfig, SiteConfig
+from loomind_bench.core.db import LoomindDB
+from loomind_bench.core.identity import principal_for_role
+from loomind_bench.core.operations import OperationService
+from loomind_bench.seed import seed_records
+from loomind_bench.semantic.contracts import SemanticConfig
+from loomind_bench.semantic.index import SemanticIndex
+from loomind_bench.semantic.provider import Embeddings, SemanticUnavailable
+from loomind_bench.web.server import create_app
+
+
+@pytest.fixture
+def workspace(tmp_path):
+    cfg = SiteConfig(config_file=str(tmp_path / "site.json"), db_path=str(tmp_path / "store.db"),
+                     auth=AuthConfig(enabled=True, read_token="example-reader", write_token="example-writer"),
+                     semantic_search=SemanticConfig(enabled=True, endpoint="http://127.0.0.1:9000/v1/embeddings",
+                                                    model="test-model", dimensions=3,
+                                                    resources=["ideas", "projects", "actions"]))
+    db = LoomindDB(cfg.db_path, cfg)
+    seed_records({
+        "projects": [{"slug": "collector", "name": "Replay collector", "what": "telemetry replay"}],
+        "ideas": [{"slug": "repro", "title": "Telemetry replay", "body": "Build deterministic replays."},
+                  {"slug": "billing", "title": "Billing ledger", "body": "Compute totals in cents."}],
+        "actions": [{"id": "action-a", "title": "Debug telemetry replay"}],
+    }, db)
+    return cfg, db, OperationService(db)
+
+
+@pytest.fixture
+def fake_embed(monkeypatch):
+    seen = []
+
+    def embed(self, texts):
+        seen.extend(texts)
+        return [struct.pack("<3f", *((1, 0, 0) if "replay" in text.casefold() else (0, 1, 0)))
+                for text in texts]
+
+    monkeypatch.setattr(Embeddings, "embed", embed)
+    return seen
+
+
+def test_derived_index_updates_filters_and_rebuilds(workspace, fake_embed):
+    pytest.importorskip("sqlite_vec")
+    cfg, db, service = workspace
+    admin = principal_for_role("write", "open")
+    reader = replace(principal_for_role("read", "bearer"), resource_grants=frozenset({"ideas"}))
+    index = SemanticIndex(db)
+    initial = index.sync(limit=2)
+    assert initial["embedded"] == initial["remaining"] == 2
+    assert index.sync()["embedded"] == 2
+    assert index.sync()["embedded"] == 0
+
+    payload = {"operation": "search", "data": {"query": "telemetry replay"}}
+    found = service.execute("context", payload, reader)
+    assert found["coverage"] == {"resources": ["ideas"], "available": 2, "indexed": 2, "incomplete": False}
+    assert found["results"][0]["source"] == {"resource": "ideas", "id": "repro", "revision": 1}
+    before = len(fake_embed)
+    forbidden = service.execute("context", {"operation": "search", "data": {
+        "query": "telemetry replay", "resources": ["projects"]}}, reader)
+    assert forbidden["status"] == 403 and len(fake_embed) == before
+    related = service.execute("context", {"operation": "similar", "data": {
+        "source": {"resource": "ideas", "id": "repro"}, "resources": ["actions", "projects"]}}, admin)
+    assert {item["source"]["id"] for item in related["results"]} == {"collector", "action-a"}
+    assert len(fake_embed) == before  # similar reuses the source embedding
+
+    before = len(fake_embed)
+    assert service.execute("ideas", {"operation": "update", "id": "repro", "expected_revision": 1,
+                                    "request_id": "r2-update", "data": {"title": "Corrected title"}}, admin)["ok"]
+    assert len(fake_embed) == before  # business writes never embed
+    invalid = service.execute("context", payload, reader)
+    assert invalid["coverage"]["incomplete"]
+    assert all(item["source"]["id"] != "repro" for item in invalid["results"])
+    assert index.sync()["embedded"] == 1
+
+    assert service.execute("ideas", {"operation": "update", "id": "repro", "expected_revision": 2,
+                                    "request_id": "r2-stage", "data": {"stage": "方案"}}, admin)["ok"]
+    unchanged_text = index.sync()
+    assert unchanged_text["updated"] == 1 and unchanged_text["embedded"] == 0
+    assert index.purge("ideas", "repro")["deleted"] == 1
+    assert index.sync("ideas", "repro")["embedded"] == 1
+    assert service.execute("ideas", {"operation": "archive", "id": "repro", "expected_revision": 3,
+                                    "request_id": "r2-archive"}, admin)["ok"]
+    assert service.execute("context", payload, reader)["coverage"]["available"] == 1
+    cfg.semantic_search.model = "new-model"
+    assert service.execute("context", payload, reader)["coverage"]["indexed"] == 0
+
+
+def test_provider_failure_does_not_break_base_reads_and_permission_recheck(workspace, fake_embed, monkeypatch):
+    pytest.importorskip("sqlite_vec")
+    _, db, service = workspace
+    admin = principal_for_role("write", "open")
+    SemanticIndex(db).sync()
+
+    def unavailable(self, texts):
+        raise SemanticUnavailable("embedding_unreachable")
+
+    monkeypatch.setattr(Embeddings, "embed", unavailable)
+    query = {"operation": "search", "data": {"query": "telemetry replay"}}
+    assert service.execute("context", query, admin)["reason"] == "embedding_unreachable"
+    assert service.execute("ideas", {"operation": "read", "id": "repro"}, admin)["ok"]
+
+    db.config.semantic_search.enabled = False
+    assert service.execute("context", query, admin)["reason"] == "semantic_disabled"
+    assert service.execute("actions", {"operation": "read", "id": "action-a"}, admin)["ok"]
+
+
+def test_changed_source_during_embedding_never_commits(workspace, monkeypatch):
+    pytest.importorskip("sqlite_vec")
+    _, db, service = workspace
+    admin = principal_for_role("write", "open")
+
+    def change(self, texts):
+        assert service.execute("ideas", {"operation": "update", "id": "repro", "expected_revision": 1,
+                                        "request_id": "during-embed", "data": {"title": "New source"}}, admin)["ok"]
+        return [struct.pack("<3f", 1, 0, 0)]
+
+    monkeypatch.setattr(Embeddings, "embed", change)
+    assert SemanticIndex(db).sync("ideas", "repro") == {
+        "updated": 0, "embedded": 1, "remaining": 1, "scope_truncated": False,
+    }
+
+
+def test_association_review_binds_to_source_revisions_and_needs_human_authority(workspace):
+    _, db, service = workspace
+    agent = principal_for_role("write", "bearer")
+    human = principal_for_role("write", "cookie")
+    limited = replace(agent, resource_grants=frozenset({"associations", "ideas"}))
+    proposal = {"operation": "create", "request_id": "proposal-001", "data": {
+        "source": {"resource": "ideas", "id": "repro", "revision": 1},
+        "target": {"resource": "actions", "id": "action-a", "revision": 1},
+        "rationale": "Replay may reproduce the failure.",
+        "limitations": "Only if input order was saved.",
+        "verification": "Replay a fixture and compare the two outputs.",
+    }}
+    created = service.execute("associations", proposal, agent)
+    assert created["data"]["status"] == "candidate"
+    assert service.execute("associations", proposal, agent)["duplicate"]
+    assert service.execute("associations", proposal, limited)["status"] == 403
+    record = {"operation": "read", "id": created["id"]}
+    assert service.execute("associations", record, limited)["status"] == 404
+
+    confirm = {"operation": "confirm", "id": created["id"], "expected_revision": 1,
+               "request_id": "review-001", "data": {"note": "Approve an experiment, not the conclusion."}}
+    assert service.execute("associations", confirm, agent)["reason"] == "human_confirmation_required"
+    assert service.execute("associations", confirm, human)["data"]["status"] == "confirmed"
+    assert service.execute("actions", {"operation": "update", "id": "action-a", "expected_revision": 1,
+                                      "request_id": "change-source", "data": {"title": "Different problem"}}, agent)["ok"]
+    outdated = service.execute("associations", record, human)["data"]
+    assert outdated["freshness"] == outdated["status"] == "stale"
+    assert outdated["previous_status"] == "confirmed"
+    assert not service.execute("associations", {"operation": "read"}, human)["data"]["records"]
+    assert service.execute("associations", confirm, human)["reason"] == "association_sources_changed"
+
+
+def test_search_http_accepts_read_token_and_respects_existing_json_api(workspace, fake_embed):
+    pytest.importorskip("sqlite_vec")
+    cfg, db, _ = workspace
+    SemanticIndex(db).sync()
+    app = create_app(cfg, db)
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+            path = "/api/v1/data/context/operations"
+            body = {"operation": "search", "data": {"query": "telemetry replay", "resources": ["ideas"]}}
+            assert (await client.post(path, json=body)).status_code == 401
+            read = {"Authorization": "Bearer example-reader"}
+            found = await client.post(path, json=body, headers=read)
+            assert found.status_code == 200
+            assert found.json()["results"][0]["source"]["id"] == "repro"
+            assert (await client.get("/api/v1/data/actions", headers=read)).status_code == 200
+
+    asyncio.run(exercise())
+
+
+
+def test_external_embedding_is_never_used_without_explicit_authorization(workspace, fake_embed):
+    cfg, db, service = workspace
+    cfg.semantic_search.endpoint = "https://embedding.example.org/v1/embeddings"
+    reader = principal_for_role("read", "bearer")
+    assert service.execute("context", {"operation": "search", "data": {"query": "one"}}, reader)["reason"] == (
+        "embedding_destination_not_allowed")
+    assert not fake_embed
+    assert service.execute("ideas", {"operation": "read"}, reader)["ok"]
+
+
+def test_dashboard_review_requires_signed_user_session(workspace):
+    import re
+
+    cfg, db, service = workspace
+    cfg.dashboard_view = "demo"
+    cfg.auth.user_token = "example-human"
+    app = create_app(cfg, db)
+    proposed = service.execute("associations", {"operation": "create", "request_id": "web-proposal", "data": {
+        "source": {"resource": "ideas", "id": "repro", "revision": 1},
+        "target": {"resource": "actions", "id": "action-a", "revision": 1},
+        "rationale": "Replay can help explain a failure.",
+        "limitations": "The fixture must include the original input order.",
+        "verification": "Run two replays and compare output.",
+    }}, principal_for_role("write", "bearer"))
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+            location = "/discover.html"
+            assert (await client.get(location)).headers["location"] == "/dashboard-login?return_to=/discover.html"
+            login = await client.post("/dashboard-login", data={"token": cfg.auth.user_token, "return_to": location})
+            assert login.headers["location"] == location
+            page = await client.get(location)
+            assert "Run two replays" in page.text
+            csrf = re.search(r'name="csrf_token" value="([0-9a-f]{64})"', page.text)[1]
+            form = {"operation": "confirm", "csrf_token": csrf, "record_id": proposed["id"],
+                    "expected_revision": 1, "request_id": "web-review", "note": "Approve a fixture experiment."}
+            assert (await client.post(location, data={**form, "csrf_token": "invalid"})).status_code == 403
+            assert (await client.post(location, data=form)).headers["location"] == "/discover.html?reviewed=confirm"
+            assert "已确认关联" in (await client.get(location)).text
+
+    asyncio.run(exercise())
+
+
+
+def test_missing_optional_extension_keeps_workspace_running(workspace, monkeypatch, fake_embed):
+    import sys
+
+    _, db, service = workspace
+    monkeypatch.setitem(sys.modules, "sqlite_vec", None)
+    admin = principal_for_role("write", "open")
+    find = service.execute("context", {"operation": "search", "data": {"query": "replay"}}, admin)
+    assert find["reason"] == "vector_extension_unavailable"
+    assert not fake_embed
+    assert service.execute("projects", {"operation": "read", "id": "collector"}, admin)["ok"]
+    with db._connect() as conn:
+        assert not conn.execute("SELECT 1 FROM sqlite_master WHERE name='semantic_vectors'").fetchone()
+
+
+
+def test_embedding_adapter_rejects_reported_model_mismatch(workspace, monkeypatch):
+    from io import BytesIO
+    from loomind_bench.semantic import provider
+
+    cfg, _, _ = workspace
+
+    class FixtureTransport:
+        def open(self, request, timeout):
+            return BytesIO(b'{"model":"different-model","data":[{"index":0,"embedding":[1,0,0]}]}')
+
+    monkeypatch.setattr(provider, "build_opener", lambda *_handlers: FixtureTransport())
+    with pytest.raises(SemanticUnavailable, match="embedding_invalid_response"):
+        Embeddings(cfg.semantic_search).embed(["synthetic sample"])

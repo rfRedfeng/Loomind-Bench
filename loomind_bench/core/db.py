@@ -243,6 +243,26 @@ class LoomindDB(ConnectionsMixin):
                     revision INTEGER NOT NULL DEFAULT 1
                 );
 
+                CREATE TABLE IF NOT EXISTS associations (
+                    id TEXT PRIMARY KEY,
+                    source_resource TEXT NOT NULL,
+                    source_id TEXT NOT NULL,
+                    source_revision INTEGER NOT NULL,
+                    target_resource TEXT NOT NULL,
+                    target_id TEXT NOT NULL,
+                    target_revision INTEGER NOT NULL,
+                    rationale TEXT NOT NULL,
+                    limitations TEXT NOT NULL,
+                    verification TEXT NOT NULL,
+                    proposed_by TEXT NOT NULL,
+                    reviewed_by TEXT NOT NULL DEFAULT '',
+                    review_note TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'candidate',
+                    revision INTEGER NOT NULL DEFAULT 1,
+                    updated_at TEXT NOT NULL,
+                    UNIQUE(source_resource,source_id,source_revision,target_resource,target_id,target_revision)
+                );
+
                 CREATE TABLE IF NOT EXISTS plugin_data (
                     plugin_id TEXT PRIMARY KEY,
                     payload_json TEXT NOT NULL,

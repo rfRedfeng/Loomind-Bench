@@ -54,6 +54,20 @@ class Client:
             "mode": mode, "resource": resource, "offset": offset, "limit": limit,
         })
 
+    def search(self, query: str, *, resources: list[str] | None = None, limit: int = 6) -> dict[str, Any]:
+        """Return authorized semantic candidates with source references."""
+        return self._request("POST", "/api/v1/data/context/operations", body={
+            "operation": "search", "data": {"query": query, "resources": resources, "limit": limit},
+        })
+
+    def similar(self, resource: str, record_id: str, *,
+                resources: list[str] | None = None, limit: int = 6) -> dict[str, Any]:
+        """Find candidates using the current index for an authorized record."""
+        return self._request("POST", "/api/v1/data/context/operations", body={
+            "operation": "similar", "data": {"source": {"resource": resource, "id": record_id},
+                                              "resources": resources, "limit": limit},
+        })
+
     def _request(self, method: str, path: str, *, query: dict[str, Any] | None = None,
                  body: dict[str, Any] | None = None) -> dict[str, Any]:
         url = self.base_url + path
@@ -102,7 +116,7 @@ class DataClient:
         return self._client._request("GET", f"/api/v1/data/{quote(resource_id, safe='')}",
                                      query={"collection": collection, "id": id, "slug": slug})
 
-    def create(self, resource_id: str, *, collection: str, data: dict[str, Any],
+    def create(self, resource_id: str, *, collection: str | None = None, data: dict[str, Any],
                request_id: str | None = None) -> dict[str, Any]:
         return self._operate(resource_id, "create", collection=collection, data=data,
                              request_id=request_id)

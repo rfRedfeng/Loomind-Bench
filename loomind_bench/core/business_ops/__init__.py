@@ -28,6 +28,9 @@ def execute(service, resource_id: str, operation: str, request: dict[str, Any], 
         elif resource_id == "actions":
             from loomind_bench.core.business_ops import actions
             handler = actions
+        elif resource_id == "associations":
+            from loomind_bench.core.business_ops import associations
+            handler = associations
         else:
             return _error("resource_not_found", 404, resource=resource_id)
         return handler.execute(service, operation, request, principal, source, actor_label)

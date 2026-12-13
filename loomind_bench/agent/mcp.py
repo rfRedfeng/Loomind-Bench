@@ -440,7 +440,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         return present_result(db.get_status(), lc)
 
     @mcp.tool()
-    def loomind_data(
+    async def loomind_data(
         resource_id: str,
         operation: str,
         collection: Optional[str] = None,
@@ -458,7 +458,9 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
 
         Call with resource_id="*" and operation="list" to discover permitted resources when needed.
         Use operation="describe" to inspect a resource, "read" to fetch it,
-        and the resource-specific write operation for changes. Writes return
+        and the resource-specific write operation for changes. When enabled,
+        context supports search and similar. Associations are separately reviewed
+        hypotheses with versioned source references. Writes return
         the committed revision and an idempotent receipt.
         """
         request = {
@@ -471,6 +473,9 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         service = OperationService(db, _page_store())
         if resource_id == "*" and operation == "list":
             return service.definitions(principal)
+        if resource_id == "context" and operation in {"search", "similar"}:
+            import asyncio
+            return await asyncio.to_thread(service.execute, resource_id, request, principal, source="mcp")
         return service.execute(resource_id, request, principal, source="mcp")
 
     @mcp.tool()

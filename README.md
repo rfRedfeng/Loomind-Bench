@@ -89,6 +89,8 @@ WebMCP 等实验接口不作为基础业务或发布前置；自动整理、应�
 
 需要展示原版个人工作台时，可用 Dashboard 演示启动完整页面并通过 MCP 写入。参见 [Dashboard 演示](docs/dashboard-demo.md)。
 
+可选的向量检索以及带来源版本的关联提案见[语义发现与关联审阅](docs/semantic-discovery.md)。
+
 ### 让人装
 
 ```bash

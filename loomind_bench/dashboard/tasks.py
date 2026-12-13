@@ -116,7 +116,7 @@ def _row(row, index, csrf, draft):
     <button class="task-button" type="submit">{save_label}</button>
   </form>
 </details></div>"""
-    return f"""<li class="row row--block task-row" data-task-id="{task_id}">
+    return f"""<li class="row row--block task-row" id="action-{task_id}" data-task-id="{task_id}">
 <div class="row-head"><strong class="row-main">{title}</strong><span class="row-meta">{label}</span></div>
 {note}{controls}</li>"""
 

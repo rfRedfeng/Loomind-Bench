@@ -20,6 +20,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+semantic = ["sqlite-vec>=0.1.6,<0.2"]
 dev = [
     "pytest>=7.0",
     "httpx>=0.27",

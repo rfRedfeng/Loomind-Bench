@@ -5,6 +5,7 @@ from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from loomind_bench.config import SiteConfig
 from loomind_bench.core.db import LoomindDB
@@ -65,11 +66,15 @@ def create_data_router(db: LoomindDB, config: SiteConfig, page_store=None) -> AP
 
     @router.post("/{resource_id}/operations")
     async def execute_operation(resource_id: str, request: Request, body: DataOperationRequest):
-        principal = _principal(request, write=body.operation not in ("read", "describe"))
+        is_search = resource_id == "context" and body.operation in ("search", "similar")
+        principal = _principal(request, write=not is_search and body.operation not in ("read", "describe"))
         payload = body.model_dump(exclude_none=True)
         # OperationService uses a protocol-neutral field name internally.
         if "next" in payload:
             payload["next_step"] = payload.pop("next")
+        if is_search:
+            return _response(await run_in_threadpool(operations.execute, resource_id, payload, principal,
+                                                    source="http", actor_label=principal.actor_label))
         return _response(operations.execute(resource_id, payload, principal, source="http",
                                             actor_label=principal.actor_label))
 

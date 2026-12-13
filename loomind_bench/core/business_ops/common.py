@@ -24,7 +24,8 @@ class Mutation:
 
 def mutate(service, resource_id: str, operation: str, request: dict[str, Any], principal,
            source: str, actor_label: str, revision_loader: Callable,
-           apply: Callable, *, create: bool = False, event_kind: str = "resource") -> dict[str, Any]:
+           apply: Callable, *, create: bool = False, event_kind: str = "resource",
+           preflight: Callable | None = None) -> dict[str, Any]:
     """Run a record mutation, event, revision and idempotency receipt atomically."""
     request_id = service._require_request_id(request)
     request_hash = service._request_hash(resource_id, operation, request)
@@ -35,6 +36,8 @@ def mutate(service, resource_id: str, operation: str, request: dict[str, Any], p
     with service.db._connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
+            if preflight is not None:
+                preflight(conn)
             prior = service._receipt(conn, principal.principal_id, request_id, request_hash)
             if prior is not None:
                 conn.execute("ROLLBACK")

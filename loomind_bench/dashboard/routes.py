@@ -19,12 +19,12 @@ from loomind_bench.core.operations import OperationService
 from loomind_bench.web.auth import principal_from_request
 from loomind_bench.web.user_session import issue_user_session, user_token_matches
 
-from . import project_page, render, tasks
+from . import discovery, project_page, render, tasks
 from .importer import SNAPSHOT
 
 
 PAGES = {href: label for _, label, href in render.NAV + render.NAV_LOW}
-ROOT_PATHS = {"/", "/dashboard-login", "/tasks.html", "/evidence.html", *("/" + href for href in PAGES)}
+ROOT_PATHS = {"/", "/dashboard-login", discovery.PATH, "/tasks.html", "/evidence.html", *("/" + href for href in PAGES)}
 DETAIL_PATH = re.compile(r"/(?:projects|ideas)/[^/]+\.html\Z")
 
 
@@ -34,6 +34,8 @@ def owns_path(path: str) -> bool:
 
 def text_index(cfg) -> str:
     links = [f"- [{label}](/{href})" for href, label in PAGES.items()]
+    if cfg.semantic_search.enabled:
+        links.append("- [发现与联想](/discover.html)：语义发现与关联审阅。")
     if cfg.module_enabled("usage"):
         links.append("- [标准用量页](/usage)：通过 V2 页面定义、绑定和布局渲染采集快照。")
     if cfg.module_enabled("connections"):
@@ -120,8 +122,11 @@ def create_dashboard_router(db, cfg) -> APIRouter:
             policy["Referrer-Policy"] = "strict-origin"
         return HTMLResponse(body, status_code=status, headers=policy)
 
+    def _login_target(path):
+        return path if path in {tasks.PATH, discovery.PATH} else "/"
+
     def login_page(message="", status=200, return_to="/"):
-        target = tasks.PATH if return_to == tasks.PATH else "/"
+        target = _login_target(return_to)
         body = """<h1>登录 Loomind</h1><div class="panel">
 <form method="post" action="/dashboard-login">
   <input type="hidden" name="return_to" value="%s">
@@ -142,15 +147,15 @@ def create_dashboard_router(db, cfg) -> APIRouter:
             raise HTTPException(403, "Invalid origin")
         if not user_token_matches(token, cfg.auth):
             return login_page("用户令牌无效。", 401, return_to)
-        response = RedirectResponse(tasks.PATH if return_to == tasks.PATH else "/", status_code=303)
+        response = RedirectResponse(_login_target(return_to), status_code=303)
         issue_user_session(request, response, cfg.auth)
         return response
 
-    def _task_csrf(request: Request) -> str:
+    def _form_token(request: Request, purpose="tasks") -> str:
         # Bind the native form to the signed browser session. The JSON API
         # continues to require its existing CSRF header for cookie writes.
         cookie = request.cookies[cfg.auth.cookie_name]
-        return hmac.digest(cfg.auth.user_token.encode(), ("loomind:tasks-form:" + cookie).encode(), "sha256").hex()
+        return hmac.digest(cfg.auth.user_token.encode(), (f"loomind:{purpose}-form:" + cookie).encode(), "sha256").hex()
 
     @router.get(tasks.PATH)
     def task_page(request: Request, saved: Literal["create", "update", "complete", "reopen"] | None = None):
@@ -162,7 +167,7 @@ def create_dashboard_router(db, cfg) -> APIRouter:
             return RedirectResponse("/dashboard-login?return_to=/tasks.html", status_code=303)
         if not principal.allows("read", "*"):
             raise HTTPException(403, "Dashboard pages need whole-workspace read access")
-        csrf = _task_csrf(request) if principal.source == "cookie" else ""
+        csrf = _form_token(request) if principal.source == "cookie" else ""
         captions = {"create": "已添加待办。", "update": "已保存修改。",
                     "complete": "已标记完成。", "reopen": "已重新打开。"}
         return html(tasks.page(tasks.active_tasks(db.list_actions()), csrf, message=captions.get(saved, "")), form=bool(csrf))
@@ -189,7 +194,7 @@ def create_dashboard_router(db, cfg) -> APIRouter:
             raise HTTPException(403, "A browser session is required")
         origin = request.headers.get("origin")
         if ((origin and origin != str(request.base_url).rstrip("/"))
-                or not hmac.compare_digest(csrf_token.encode(), _task_csrf(request).encode())):
+                or not hmac.compare_digest(csrf_token.encode(), _form_token(request).encode())):
             raise HTTPException(403, "Invalid form token")
         payload = {"operation": operation, "request_id": request_id}
         if id is not None:
@@ -211,8 +216,61 @@ def create_dashboard_router(db, cfg) -> APIRouter:
         else:
             message = "未能保存，请检查标题和备注。"
         draft = {"operation": operation, "id": id, "revision": expected_revision, "title": title, "why": why}
-        return html(tasks.page(tasks.active_tasks(db.list_actions()), _task_csrf(request),
+        return html(tasks.page(tasks.active_tasks(db.list_actions()), _form_token(request),
                                message=message, error=True, draft=draft), status, form=True)
+
+    def _discovery_page(principal, csrf, *, status=200, **kwargs):
+        associations = operations.execute("associations", {"operation": "read"}, principal)["data"]
+        return html(discovery.page(associations, csrf=csrf, enabled=cfg.semantic_search.enabled, **kwargs),
+                    status, form=bool(csrf))
+
+    @router.get(discovery.PATH)
+    def discover_page(request: Request, reviewed: Literal["confirm", "reject"] | None = None):
+        try:
+            principal = principal_from_request(request, cfg)
+        except HTTPException:
+            if request.headers.get("authorization"):
+                raise
+            return RedirectResponse("/dashboard-login?return_to=/discover.html", status_code=303)
+        if not principal.allows("read", "*"):
+            raise HTTPException(403, "Dashboard pages need whole-workspace read access")
+        csrf = _form_token(request, "discovery") if principal.source == "cookie" else ""
+        feedback = {"confirm": "关联已确认。", "reject": "关联已驳回。"}.get(reviewed, "")
+        return _discovery_page(principal, csrf, feedback=feedback)
+
+    @router.post(discovery.PATH)
+    def discover_form(
+        request: Request,
+        operation: Literal["search", "similar", "confirm", "reject"] = Form(),
+        csrf_token: str = Form(max_length=64),
+        query: str = Form("", max_length=2000),
+        resource: str = Form("", max_length=32),
+        record_id: str = Form("", max_length=128),
+        expected_revision: int | None = Form(None, ge=1),
+        request_id: str = Form("", max_length=128),
+        note: str = Form("", max_length=1000),
+    ):
+        principal = principal_from_request(request, cfg)
+        if principal.source != "cookie":
+            raise HTTPException(403, "A browser session is required")
+        csrf = _form_token(request, "discovery")
+        origin = request.headers.get("origin")
+        if ((origin and origin != str(request.base_url).rstrip("/"))
+                or not hmac.compare_digest(csrf_token.encode(), csrf.encode())):
+            raise HTTPException(403, "Invalid form token")
+        if operation in {"search", "similar"}:
+            data = {"query": query} if operation == "search" else {"source": {"resource": resource, "id": record_id}}
+            result = operations.execute("context", {"operation": operation, "data": data}, principal)
+            return _discovery_page(principal, csrf, query=query, result=result, status=result.get("status", 200))
+        result = operations.execute("associations", {
+            "operation": operation, "id": record_id, "expected_revision": expected_revision,
+            "request_id": request_id, "data": {"note": note},
+        }, principal, source="web")
+        if result["ok"]:
+            return RedirectResponse(f"{discovery.PATH}?reviewed={operation}", status_code=303)
+        feedback = discovery.ERRORS.get(result["reason"], "关联无法审阅，请核对输入和当前状态。")
+        return _discovery_page(principal, csrf, status=result.get("status", 422),
+                               feedback=feedback, failed_id=record_id, draft_note=note)
 
     @router.get("/")
     @router.get("/{name}.html")

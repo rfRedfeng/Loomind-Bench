@@ -286,3 +286,78 @@ def test_static_export_reuses_props_contract_before_creating_output(tmp_path):
     with pytest.raises(ValueError, match='props'):
         static_build(tmp_path, output, ['probe'])
     assert not output.exists()
+
+
+def test_spa_and_api_emit_content_security_policy(tmp_path):
+    cfg, db, _ = workspace(tmp_path)
+    app = create_app(cfg, db)
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                     base_url='http://testserver') as client:
+            spa = await client.get('/')
+            assert spa.status_code == 200
+            csp = spa.headers.get('content-security-policy', '')
+            assert "default-src 'self'" in csp
+            assert "object-src 'none'" in csp
+            assert "frame-ancestors 'none'" in csp
+            script_src = next((part.strip() for part in csp.split(';') if part.strip().startswith('script-src')), '')
+            assert "script-src 'self'" in script_src
+            assert "'unsafe-inline'" not in script_src
+            assert "'sha256-" in script_src
+
+            api = await client.get('/api/v1/data', headers={'Authorization': 'Bearer r0-reader'})
+            assert api.status_code == 200
+            assert "default-src 'self'" in api.headers.get('content-security-policy', '')
+
+    asyncio.run(exercise())
+
+
+def test_scoped_report_drives_standard_usage_page_and_llms_txt(tmp_path):
+    from plugins.collector_sdk import build_report
+
+    cfg, db, _ = workspace(tmp_path)
+    cfg.modules['usage'] = True
+    plugin = cfg.usage_plugin_id
+    cfg.auth.collector_tokens[plugin] = 'r0-usage-collector'
+    app = create_app(cfg, db)
+    write = {'Authorization': f'Bearer {cfg.auth.write_token}'}
+    read = {'Authorization': f'Bearer {cfg.auth.read_token}'}
+    collector = {'Authorization': f'Bearer {cfg.auth.collector_tokens[plugin]}'}
+    marker = 'SDK integration marker'
+
+    async def exercise():
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url='http://localhost') as client:
+            register = f'/api/v1/plugins/{plugin}/register'
+            ingest = f'/api/v1/ingest/{plugin}'
+            registration = {'name': marker, 'sources': [{'id': 'sdk-source', 'name': marker}]}
+            assert (await client.post(register, headers=collector, json=registration)).status_code == 401
+            assert (await client.post(register, headers=write, json=registration)).status_code == 200
+            snapshot = build_report({
+                'totals': {'tokens': 345000, 'cost': 0.35},
+                'sources': [{'key': 'sdk-source', 'name': marker, 'tokens': 345000, 'cost': 0.35}],
+            })
+            snapshot['source_results'] = [{'source_id': 'sdk-source', 'status': 'ok', 'count': 1}]
+            assert (await client.post('/api/v1/ingest/other', headers=collector, json=snapshot)).status_code == 403
+            assert (await client.post(ingest, headers=collector, json=snapshot)).json()['duplicate'] is False
+            assert (await client.post(ingest, headers=collector, json=snapshot)).json()['duplicate'] is True
+
+            page = '/api/v1/pages/usage'
+            result = (await client.get(page, headers=read)).json()
+            assert result['bindings']['sources']['data'] == '/sources'
+            assert result['capabilities']['writeData'] is False
+            assert result['data']['totals']['tokens'] == 345000
+            assert result['data']['snapshot']['health'] == 'ok'
+            assert (await client.get(page, headers=collector)).status_code == 401
+            assert (await client.get(page)).status_code == 401
+
+            failure = build_report({}, 'failed', 'demo test failure')
+            assert (await client.post(ingest, headers=collector, json=failure)).status_code == 200
+            after = (await client.get(page, headers=read)).json()['data']
+            assert after['totals']['tokens'] == 345000
+            assert after['snapshot']['health'] == 'failed'
+            assert after['tiles'][0]['value'] == '采集失败'
+            machine = (await client.get('/llms.txt?resource=usage', headers=read)).text
+            assert '345000' in machine and 'failed' in machine
+
+    asyncio.run(exercise())

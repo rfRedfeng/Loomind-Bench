@@ -64,7 +64,7 @@
 .master-controls { flex-shrink: 0; margin-bottom: 10px; }
 .master-filters { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 12px; }
 .master-filters .is-active { border-color: rgb(var(--c-accent) / .5); background: rgb(var(--c-accent) / .1); color: rgb(var(--c-ink)); }
-.master-record { width: 100%; border: 1px solid transparent; border-radius: 9px; padding: 11px; text-align: left; display: flex; flex-direction: column; gap: 4px; }
+.master-record { width: 100%; border: 1px solid transparent; border-radius: 9px; padding: 11px; text-align: left; display: flex; flex-direction: column; gap: 4px; content-visibility: auto; contain-intrinsic-size: auto 64px; }
 .master-record:hover { background: rgb(var(--c-panel2)); }
 .master-record.is-active { border-color: rgb(var(--c-accent) / .35); background: rgb(var(--c-accent) / .08); }
 .master-record strong { font-size: 13px; line-height: 1.5; }

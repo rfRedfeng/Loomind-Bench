@@ -2,7 +2,10 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import logging
+import re
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -41,13 +44,29 @@ from loomind_bench.web.private_assets import register_private_asset_routes
 BASE_DIR = Path(__file__).resolve().parent
 
 
+def _spa_csp(webdist: Path) -> str:
+    """Build a strict CSP for the SPA shell, hashing any inline boot scripts."""
+    index_path = webdist / "index.html"
+    hashes: list[str] = []
+    if index_path.is_file():
+        html = index_path.read_text(encoding="utf-8")
+        for js in re.findall(r"<script(?![^>]*\bsrc=)[^>]*>(.*?)</script>", html, re.S | re.I):
+            if js.strip():
+                digest = base64.b64encode(hashlib.sha256(js.encode("utf-8")).digest()).decode("ascii")
+                hashes.append(f"'sha256-{digest}'")
+    script_src = "'self'" + (" " + " ".join(hashes) if hashes else "")
+    return (
+        "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; "
+        "form-action 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http:; "
+        f"connect-src 'self'; script-src {script_src}"
+    )
+
+
 def create_app(
     config: Optional[SiteConfig] = None,
     db: Optional[LoomindDB] = None,
 ) -> FastAPI:
     cfg = config or load_config()
-    if cfg.dashboard_view != "off" and not cfg.auth.enabled:
-        raise ValueError("Dashboard requires authentication for data and MCP writes")
     if cfg.auth.enabled and cfg.auth.user_token and cfg.auth.user_token in (cfg.auth.read_token, cfg.auth.write_token):
         raise ValueError("auth.user_token must be different from the AI read and write tokens")
     if cfg.auth.enabled:
@@ -69,6 +88,7 @@ def create_app(
         store.event_bus = event_bus
 
     pages = PageStore(store, page_dir)
+    spa_csp = _spa_csp(BASE_DIR.parent / "webdist")
     mcp = create_mcp_server(store, cfg)
     mcp_sub_app, mcp_session_manager = build_mcp_http_app(mcp, cfg)
     mcp_info = get_mcp_runtime_info()
@@ -101,10 +121,6 @@ def create_app(
     app.state.mcp_info = mcp_info
     app.include_router(create_data_router(store, cfg, pages))
     app.include_router(create_context_router(store, pages, cfg))
-    if cfg.dashboard_view != "off":
-        from loomind_bench.dashboard.routes import create_dashboard_router, owns_path
-
-        app.include_router(create_dashboard_router(store, cfg))
 
     # CORS for local dev tools & MCP Inspector (credentials disabled to keep cookie auth strictly same-origin)
     cors_origins = [
@@ -135,15 +151,6 @@ def create_app(
         expose_headers=["Mcp-Session-Id", "MCP-Protocol-Version"],
     )
 
-    @app.middleware("http")
-    async def security_headers_middleware(request: Request, call_next):
-        response = await call_next(request)
-        response.headers.setdefault("X-Content-Type-Options", "nosniff")
-        response.headers.setdefault("X-Frame-Options", "DENY")
-        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-        return response
-
 
     @app.middleware("http")
     async def locale_middleware(request: Request, call_next):
@@ -153,7 +160,7 @@ def create_app(
         locale = cfg.agent_locale if path == "/mcp" else request_locale(request, cfg, api=api)
         request.state.locale_context = LocaleContext(locale, cfg.display_time_zone, str(cfg.resolved_extra_locales_dir() or ""))
         response = await call_next(request)
-        if not path.startswith(("/static/", "/assets/")):
+        if not path.startswith("/assets/"):
             response.headers.setdefault("Content-Language", locale)
             response.headers["Cache-Control"] = "private, no-store"
         return response
@@ -712,8 +719,6 @@ def create_app(
         name="mcp-http",
     )
 
-    app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
-
     # Publish only registered executable artifacts and safe visual assets. The
     # underlying page/component/static directories contain private definitions,
     # JSON data and source files, so they must not be mounted wholesale.
@@ -733,8 +738,7 @@ def create_app(
         async def spa_shell(request: Request, call_next):
             path = request.url.path
             if (
-                (cfg.dashboard_view != "off" and owns_path(path))
-                or path.startswith(("/api/", "/mcp", "/static/", "/custom-static/", "/assets/", "/custom-pages/", "/custom-components/"))
+                path.startswith(("/api/", "/mcp", "/custom-static/", "/assets/", "/custom-pages/", "/custom-components/"))
                 or path in ("/healthz", "/now.json", "/llms.txt", "/llms-full.txt")
             ):
                 return await call_next(request)
@@ -750,5 +754,15 @@ def create_app(
         logging.getLogger(__name__).error(
             "webdist/index.html is missing — run `cd web && npm ci && npm run build`."
         )
+
+    @app.middleware("http")
+    async def security_headers_middleware(request: Request, call_next):
+        response = await call_next(request)
+        response.headers.setdefault("X-Content-Type-Options", "nosniff")
+        response.headers.setdefault("X-Frame-Options", "DENY")
+        response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+        response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+        response.headers.setdefault("Content-Security-Policy", spa_csp)
+        return response
 
     return app

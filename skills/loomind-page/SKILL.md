@@ -1,40 +1,56 @@
 ---
 name: loomind-page
-description: Create or maintain Loomind JSON dashboard pages and reusable TSX widgets, including bindings, themes, grid layout checks and static builds.
+description: 判断需求是否适合 Bench，按最小改动组合 React 面板、绑定真实数据、维护布局或开发可信 TSX 组件。
 ---
 
-# Loomind 页面开发
+# 面板搭建与维护
 
-先阅读仓库的 [页面系统接口](../../docs/page-system.md)。页面宿主为 `web/src/page-system/PageHost.tsx`；标准组件按共享 `component-manifest.json` 注册，渲染实现在 `standard/`，可运行例子在 `examples/page-system/`。
+## 先决定是否值得做成面板
 
-## 页面契约
+按用户要完成的事选最短路径。已有明确授权时不重复询问。
 
-使用 `instance/pages/<id>/page.json` 管理页面（含 Schema、purpose、when、components）；`data.json` 保存文件工作空间业务数据；`layout.json` 只保存 revision、desktop、mobile 网格框。动态业务数据通过 `PageStore` 读取，内置页面适配已有业务表，自定义页面保存到 `site_kv['page:<id>']`。
+| 用户需求 | 首选做法 |
+|---|---|
+| 查一次数字、写一篇说明、临时分析 | 直接回答、交付文件或更新已有记录。避免为一次操作安装插件 |
+| 反复看同一指标 | 在现有页加一个标准组件，复用已有数据 |
+| 经常同时查看多项数据或开展同一操作 | 组合一个可编辑的 React 页面，保留已有入口 |
+| 数据来自独立工程 | 优先连接已有只读接口。确认刷新频率与来源，缺少适配才补采集器 |
+| 专业编辑器、长时任务、设备实时控制 | 建议由原工程负责执行，Bench 展示结果和跳转。若要扩大到控制，先说明影响并确认范围 |
 
-优先通过已有组件和 JSON 创建页面。标准组件及允许的 Props 以共享清单和组件发现接口为准，不手工维护固定数量；自定义组件需显式声明 `propsSchema` 或 `configFields`，不能覆盖标准组件 ID。`bind` 是相对业务对象的 JSON Pointer；空字符串绑定整个对象，不包含 revision 等接口元数据。组件实例 id 在页面内唯一且稳定。
+例子：用户想看上个月的开支，先提供汇总。若希望每个月持续跟踪，建议复用现有页增加趋势图。用户已明确要面板时按请求做最小版本。
 
-新增 TSX 组件放在 `instance/components/<Type>/`，声明 `component.json` 的 id、version、dataSchema 以及 defaultSize/minSize/maxSize，`index.tsx` 默认导出遵循 `ComponentProps` 的 React 组件。使用 `data`、`config`、`refresh` 和可选 `writeData`；不要自行 fetch 业务接口、连接数据库或保存另一份业务数据。静态模式不提供 writeData。
+## 先描述应用，再选择当前可用工具
 
-组件只安排容器内部内容，使用主题语义变量和 class；外框由宿主管理。处理空数据、窄宽度和滚动。组件代码必须来自可信来源；检查不构成安全沙箱。
+用户明确要可持续使用的应用时，先明确数据、视图、操作与绑定。按[构建协议](../../docs/architecture-2026-12-09/README.md#builder)只描述业务关系与必要差异。优先使用已有授权来源，否则在可用时由最小 Core 提供集合。优先选择[功能组件](../../docs/architecture-2026-12-09/README.md#functional)，让程序补齐搜索、表单、校验和刷新。只说明业务角色、来源与所需动作，不手拼基础控件。布局只表达顺序、分组和重要性，默认自然高度，不生成坐标和双端布局。修改时保留旧 ID、用户布局与记录，总览引用已有视图。
 
-## 开发与验证
+仅在实例实际提供 Builder 时调用预览与发布。当前版本尚未提供完整构建链。缺少持久写入或必要交互时说清缺口与可用范围，不能把只读样例称为应用。交付时验证断开 Agent 后仍能操作、刷新、读回。
+
+## 建之前
+
+1. 先列已有页面 `loomind_pages`，按需读 `loomind_page` 与 `loomind_components`。通过 `loomind_data` 的 list、describe、read 核对来源、字段、权限与可用操作。工具受限时说明缺口，不假设存在插件商店、卡片安装或通用跨资源绑定。
+2. 用一句话说明建议、数据来源和会改什么。仅在缺少关键选择或超出授权时停在预览。对新增外发、公开发布、覆盖原件、扩大权限、启用第三方代码或实际设备动作，列出对象、影响和恢复办法，等待明确授权。无权限时不能靠口头同意绕过服务端。
+3. 不让普通用户选择框架、表名或 JSON 路径。默认保留原布局与数据，技术细节由工具处理。只需要展示就不增加写入口。
+
+增量变更用[局部指令](../../docs/architecture-2026-12-09/README.md#patch)表达。缺少批次提交能力时，不要将多次独立写入描述成可整体撤销的操作。出错只修复失败项，重新校验整组差异。日常勾选、提交和刷新必须能脱离 Agent 执行。
+
+## 保护页面用途
+
+个人总览可以自由组合。改插件业务页前列出必须保留的主要任务，检查两种断点、必要输入、选择与详情联动、确认和取消。禁止把仅隐藏某屏变成全局删除。改动会使原入口不可用时，先推荐保留原页并另存视图。用户明确需要空白自建页时允许清空。不要把 HTTP 200 当作页面任务仍能完成的证据。参见[已复现的四种失效](../../docs/architecture-2026-12-09/README.md#editing)。
+
+## 最小开发顺序
+
+- 仅改数据用原业务操作。已有页面加组件时，`loomind_page_component` 的 revision 取当前 config_revision。binding 使用相对页面数据的输入路径，例如 `{"data":"/items"}`。布局用 layout_revision，页面数据用数据 revision。冲突后重新读并比较，禁止强写。
+- 确需新页且有本地工作区权限时用 CLI。MCP 组件修改工具只作用于已有页面。命令示例使用新 ID，执行前替换配置路径。
+- 先用标准清单中的组件与默认布局。page.json 定义用途、Schema 与组件，binding.json 映射输入，layout.json 管位置。data.json 用于文件模式或动态页初值。线上已有保存值优先读取 PageStore。不能将演示数据包装成实时连接。
+- 数据不匹配时先补最小投影。确有标准组件无法实现的交互才增加一个可信 TSX 组件。使用 instance/components/<Type>/component.json 和 index.tsx，沿用宿主 React、主题与受控读写。声明输入、属性和尺寸。禁止另起 HTML 页面、整页 JSX、独立应用或在组件内保存令牌、直连数据库。
+- 参考[页面接口](../../docs/page-system.md)。只使用当前安装版本提供的命令。
 
 ```bash
-loomind page new fitness --label 健身 --config instance/site.json
-loomind component build CustomHeatmap --config instance/site.json
-loomind page check fitness --config instance/site.json
-loomind layout check fitness --config instance/site.json
-cd web && npm run check:theme && npm run build
+loomind page new notes --label 笔记 --config instance/site.json
+loomind page check notes --config instance/site.json
+loomind layout check notes --config instance/site.json
 ```
 
-`component build` 先用 TypeScript 类型检查，随后编译 IIFE 并原子替换 `index.js`；失败保留上一产物。标准组件的页面不需要额外 TSX。旧 `<id>.json` / JSX 整页保留兼容，新页面采用组件实例机制。
+## 验收
 
-## 数据与布局维护
-
-HTTP、MCP、CLI 和 Python SDK 复用 PageStore 的校验与 revision。组件增删改须使用读取页面得到的 `config_revision`：MCP `loomind_page_component` 传 `revision`，HTTP 新增传 body.revision，删除传 query revision。缺少版本或版本冲突时不能强制覆盖。写入前读取 revision，首次创建传 0，冲突后重新读取并处理修改；不要省略版本，也不要用旧 set_kv 绕过。
-
-正常数据更新只更新数据，不改 page.json、组件源码或布局。已有布局新增/删除组件或调整位置时，保留已有框，先给出变更预览；用户授权后基于最新布局 revision 应用。用户已在本次任务授权的变更无需重复询问。前端提供编辑、取消、导入预览和保存；导入只产生草稿，保存才替换。
-
-静态导出用 `loomind build --out dist --config instance/site.json`，不初始化数据库。动态快照必须显式指定 `--snapshot --pages ...`；检查选定数据可公开后再发布。浏览器静态布局仅本地保存，可导入/导出，不宣称跨设备同步。
-
-交付前验证 Schema、绑定、布局、类型、构建、主题，并实际检查桌面与手机、不同主题，以及业务刷新后布局不变。发布沿用用户的部署方式和授权。
+用授权样本核对一条源数据与显示值，验证刷新、无数据、断连、越权、窄屏和布局重载。写入只在允许的测试范围内验证，读回同一 ID 和新版本。自定义组件另跑 `loomind component build <Type> --config instance/site.json`。静态包仅作 React 离线查看，选中页可能含全部字段。交付说明打开路径、来源、可编辑范围、撤销方法和未测项。

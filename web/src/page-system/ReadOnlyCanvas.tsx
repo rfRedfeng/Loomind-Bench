@@ -27,7 +27,10 @@ export default function ReadOnlyCanvas({ page, bp, headerSlot, refresh }: {
       data-widget-id={id} data-widget-type={instance.type} data-frame={String(instance.props?.frame || 'card')} data-auto-height={auto ? '1' : undefined}>
       <WidgetHeading instance={instance} data={data} />
       <div className="widget-content" style={maxH ? { maxHeight: maxH * 64 - 16, overflowY: 'auto' } : undefined}>
-        <ComponentBoundary resetKey={JSON.stringify([instance, bindings, page.revision, page.data])}>
+        <ComponentBoundary
+          resetKey={JSON.stringify([instance, bindings, page.revision, page.config_revision])}
+          dataRef={page.data}
+        >
           <Widget instance={instance} page={page} bindings={bindings} auto={auto} showSample={false} refresh={refresh}
             write={!isStatic && page.capabilities.writeData ? async next => {
               validateData(page.definition!.schema, next);

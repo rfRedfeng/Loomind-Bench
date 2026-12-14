@@ -123,7 +123,6 @@ class RedactRule(BaseModel):
 
 class SiteConfig(BaseModel):
     semantic_search: SemanticConfig = Field(default_factory=SemanticConfig)
-    dashboard_view: Literal["off", "private", "demo"] = "off"
     site_title: str = "Loomind"
     site_subtitle: str = "Personal Workspace"
     owner: str = "Owner"

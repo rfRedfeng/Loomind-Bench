@@ -614,7 +614,8 @@ export default function Canvas({
           style={limit ? { maxHeight: limit * 64 - 16, overflowY: 'auto' } : undefined}
         >
           <ComponentBoundary
-            resetKey={JSON.stringify([id, c.type, c.props, doc.bindings[id], page.data])}
+            resetKey={JSON.stringify([id, c.type, c.props, doc.bindings[id], page.revision, page.config_revision])}
+            dataRef={page.data}
           >
             <Widget
               instance={c}

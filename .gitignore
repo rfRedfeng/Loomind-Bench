@@ -7,6 +7,7 @@ instance/
 __pycache__/
 *.pyc
 *.egg-info/
+build/
 .env
 
 # Frontend

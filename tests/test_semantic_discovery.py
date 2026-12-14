@@ -343,11 +343,8 @@ def test_external_embedding_is_never_used_without_explicit_authorization(workspa
     assert service.execute("ideas", {"operation": "read"}, reader)["ok"]
 
 
-def test_dashboard_review_requires_signed_user_session(workspace):
-    import re
-
+def test_association_review_requires_signed_user_session_and_csrf(workspace):
     cfg, db, service = workspace
-    cfg.dashboard_view = "demo"
     cfg.auth.user_token = "example-human"
     app = create_app(cfg, db)
     proposed = service.execute("associations", {"operation": "create", "request_id": "web-proposal", "data": {
@@ -357,21 +354,53 @@ def test_dashboard_review_requires_signed_user_session(workspace):
         "limitations": "The fixture must include the original input order.",
         "verification": "Run two replays and compare output.",
     }}, principal_for_role("write", "bearer"))
+    assert proposed["ok"]
 
     async def exercise():
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
-            location = "/discover.html"
-            assert (await client.get(location)).headers["location"] == "/dashboard-login?return_to=/discover.html"
-            login = await client.post("/dashboard-login", data={"token": cfg.auth.user_token, "return_to": location})
-            assert login.headers["location"] == location
-            page = await client.get(location)
-            assert "Run two replays" in page.text
-            csrf = re.search(r'name="csrf_token" value="([0-9a-f]{64})"', page.text)[1]
-            form = {"operation": "confirm", "csrf_token": csrf, "record_id": proposed["id"],
-                    "expected_revision": 1, "request_id": "web-review", "note": "Approve a fixture experiment."}
-            assert (await client.post(location, data={**form, "csrf_token": "invalid"})).status_code == 403
-            assert (await client.post(location, data=form)).headers["location"] == "/discover.html?reviewed=confirm"
-            assert "已确认关联" in (await client.get(location)).text
+            confirm_payload = {
+                "operation": "confirm",
+                "id": proposed["id"],
+                "expected_revision": 1,
+                "request_id": "web-review",
+                "data": {"note": "Approve a fixture experiment."},
+            }
+            # Bearer AI token cannot confirm associations.
+            bearer_resp = await client.post(
+                "/api/v1/data/associations/operations",
+                headers={"Authorization": f"Bearer {cfg.auth.write_token}"},
+                json=confirm_payload,
+            )
+            assert bearer_resp.status_code == 403
+
+            # Human browser login via /api/v1/login issues signed session cookie.
+            login = await client.post("/api/v1/login", json={"token": cfg.auth.user_token})
+            assert login.status_code == 200
+
+            # Cookie mutation without CSRF header is rejected.
+            no_csrf = await client.post(
+                "/api/v1/data/associations/operations",
+                headers={"Origin": "http://localhost"},
+                json=confirm_payload,
+            )
+            assert no_csrf.status_code == 403
+
+            # Cookie mutation with X-Loomind-CSRF + matching Origin succeeds.
+            confirmed = await client.post(
+                "/api/v1/data/associations/operations",
+                headers={"Origin": "http://localhost", "X-Loomind-CSRF": "1"},
+                json=confirm_payload,
+            )
+            assert confirmed.status_code == 200
+            assert confirmed.json()["ok"] is True
+
+            listing = await client.get(
+                "/api/v1/data/associations",
+                headers={"Authorization": f"Bearer {cfg.auth.read_token}"},
+            )
+            assert listing.status_code == 200
+            assert any(item["id"] == proposed["id"] and item["status"] == "confirmed"
+                       for item in listing.json()["data"]["records"])
 
     asyncio.run(exercise())
 

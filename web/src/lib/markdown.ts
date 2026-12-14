@@ -222,15 +222,20 @@ export function mdToHtml(src: string): string {
 }
 
 function inline(s: string): string {
-  return s
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
+  const codeSpans: string[] = [];
+  const withPlaceholders = s.replace(/`([^`]+)`/g, (_, code) => {
+    const idx = codeSpans.push(code) - 1;
+    return `\u0000LMCODE${idx}\u0000`;
+  });
+  return withPlaceholders
     .replace(/!\[\[([^\]]+)\]\]/g, '<span class="md-embed-ref">附件 · $1</span>')
-    .replace(/!\[([^\]]*)\]\((https?:[^)\s]+)\)/g, '<img src="$2" alt="$1" loading="lazy">')
+    .replace(/!\[([^\]]*)\]\((https?:\/\/[^)\s]+)\)/g, '<img src="$2" alt="$1" loading="lazy">')
     .replace(/~~([^~]+)~~/g, '<del>$1</del>')
     .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^*])\*([^*]+)\*/g, '$1<em>$2</em>')
     .replace(
-      /\[([^\]]+)\]\(((?:https?:|\/)[^)\s]+)\)/g,
+      /\[([^\]]+)\]\(((?:https?:\/\/|\/(?!\/))[^)\s]+)\)/g,
       '<a href="$2" target="_blank" rel="noreferrer noopener">$1</a>',
-    );
+    )
+    .replace(/\u0000LMCODE(\d+)\u0000/g, (_, idx) => `<code>${codeSpans[Number(idx)]}</code>`);
 }

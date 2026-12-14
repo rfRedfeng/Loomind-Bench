@@ -109,11 +109,14 @@ def get_mcp_runtime_info() -> Dict[str, Any]:
 def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     """Build an MCPServer (v2) or FastMCP (v1 fallback) bound to LoomindDB and SiteConfig."""
     instructions = (
-        "Loomind-Bench exposes workspace records and applications. "
+        "Use existing records for one-off requests. Recommend a panel for recurring work. "
         "Use loomind_data for scoped discovery and operations. Simple creates can be submitted directly. "
         "Before changing an existing record, read its exact revision and preserve request_id across retries. "
         "Use the compact loomind://context only when context is needed, then read details selectively. "
-        "Project claim/progress tools apply to project work, not every record."
+        "For apps, discover available capabilities and describe data, views, actions and bindings. "
+        "Prefer behavior-rich components, automatic layout and minimal changes. Verify writes and readback. "
+        "Explain impact and pause before unapproved sharing, destructive changes or external actions. "
+        "Never bypass permissions or human review. Project claims apply only to project work."
     )
     security = _build_security_settings(config)
 
@@ -251,9 +254,9 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
     ) -> Dict[str, Any]:
         """Add, change or remove one component on a page.
 
-        This is the only way to change a page's structure. It writes page.json,
-        binding.json and layout.json together — a component with no box, or a
-        box pointing at a missing component, never reaches the user.
+        Read the page first and pass config_revision as revision. This tool commits
+        one change to page.json, binding.json and layout.json together.
+        Separate calls are independent. Prefer automatic placement.
 
         action="add"
             component: {"id": "fund-1", "type": "List", "props": {"heading": "基金"}}
@@ -267,8 +270,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
         action="update"
             component: {"id": "fund-1", "props": {...}} — only the fields you pass
               change. binding={} clears the binding. layout={"h": "auto"} sets
-              height inside a columns region; {"x","y","w","h"} moves it in a
-              grid region.
+              height inside a columns region. Leave physical placement to the host.
 
         action="remove"
             component: {"id": "fund-1"}

@@ -1,29 +1,26 @@
-# Loomind Plugins
+# 连接外部工程
 
-Loomind core never embeds user-specific repository paths, SSH hosts, or AI CLI log locations. All environment-specific collection lives in isolated plugins that run standalone (cron, systemd timer, or local desktop task) and report snapshots over HTTP.
+需要一次结果时直接读取已授权来源。持续采集才配置连接器。现有实现支持独立采集器通过 [Collector v1](PROTOCOL.md) 注册和上报。通用插件安装、卡片目录和跨插件调用见[设计稿](../docs/architecture-2026-12-09/README.md#c)，尚未完整实现。
 
-## Standard Collector Protocol v1
+## 优先复用已有来源
 
-The authoritative contract is [PROTOCOL.md](PROTOCOL.md), covering registration, source ownership, snapshots, heartbeats, retries, health states, migration, and troubleshooting.
+| 采集器 | 来源 | 核对项 |
+|---|---|---|
+| git-tracker | 本地或远程 Git 仓库 | 分支、提交时间、工作区状态 |
+| usage-tracker | 用量文件或已授权命令 | 统计周期、来源、更新时间 |
+| optional/markdown-notes | Markdown 目录 | 仅核对采集内容，不承诺笔记双向写回 |
+| optional/artifact-ci | 版本文件、CI 报告 | 区分最新有效结果和本次失败 |
 
-1. `POST /api/v1/plugins/<plugin_id>/register` registers metadata, timeout/freshness thresholds and source bindings.
-2. `POST /api/v1/ingest/<plugin_id>` submits `{schema_version, report_id, collected_at, data_at, status, error, source_results, payload}`.
-3. `GET /api/v1/connections` and MCP `loomind_connections` expose collector and source health.
-4. `GET /api/v1/plugins/<plugin_id>/reports` exposes the latest 100 reports.
+复制需要的 config.example.json 到私有实例，按真实来源配置。保留 collector_sdk.py 与相对目录。先检查来源地址和命令，再执行示例。
 
-Use Bearer write authentication for registration/ingest and read authentication for queries when site auth is enabled. Bundled collectors share the standard-library `collector_sdk.py` client and automatically register before delivery. Keep this file and the directory structure when copying collectors. Legacy `{status, error, payload}` requests remain accepted, with missing freshness evidence marked unverified.
+```bash
+python3 plugins/git-tracker/collector.py --config instance/git-tracker.json --dry-run
+```
 
-## Available Plugins
+dry-run 跳过上报，仍可能读取文件、调用命令或访问远程来源。核对输出是否包含私人路径、日志或敏感内容。获得对应上报授权后去掉 --dry-run。
 
-1. `git-tracker/` — Collects git branch, dirty count, 30-day commit count, and recent commits from local directories or remote SSH hosts.
-2. `usage-tracker/` — Collects AI tool token usage and cost summaries from JSON exports or configurable commands (locally or over SSH).
-3. `optional/markdown-notes/` — Reads a markdown notes folder and syncs idea drafts (`"kind": "ideas"`) into Loomind.
-4. `optional/artifact-ci/` — Reads configurable version text files and CI JSON reports.
+## 交付最小连接
 
-## Testing Safely
-
-Every collector supports `--config <path> --dry-run` to inspect the generated JSON payload without modifying the server or sending network requests.
-
-## Open-Source Policy
-
-Never commit real `config.json` files containing tokens, hostnames, or private paths. Only `config.example.json` templates are tracked in Git.
+1. 注册用工作空间写凭据。SDK 上报前执行注册。插件专属上报令牌由 auth.collector_tokens 与 report_token_env 配对，缺省回落到 token_env。限制执行环境，凭据不进入展示组件。
+2. 复用 report_id 重试同一报告。GET /api/v1/connections、loomind_connections 和插件 reports 接口用于确认来源、状态与有效数据时间。
+3. 在现有 React 页面验证一个真实字段。缺投影才补适配。检查来源过期、采集失败和单实例撤权。上报成功不表示已自动生成页面、长期记录或外部操作权限。

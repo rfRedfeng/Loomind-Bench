@@ -1,18 +1,16 @@
-# Loomind-Bench 文档
+# Loomind-Bench 指南索引
 
-| 文件 | 范围 |
-|---|---|
-| [页面系统需求](requirements-page-system.md) | 数据通道、TSX、JSON 定义、固定网格与独立布局的设计目标 |
-| [页面系统接口](page-system.md) | 当前文件格式、模块位置、API、SDK、检查与静态构建命令 |
-| [业务信息系统需求](requirements-business-system.md) | Agent 整体上下文、业务维护时机和协作策略 |
-| [AI 通道与数据链路审计（2026-12-05）](ai-channel-audit-2026-12-05.md) | 对照 AI 通道设计扫描接口、存储、上下文、权限及展示，附隔离复现证据 |
+开发优先验证[一句话构建与增量修改](architecture-2026-12-09/README.md#builder)，按[三项真实任务](architecture-2026-12-09/README.md#acceptance)验收。产品定位与目标以[统一架构稿](architecture-2026-12-09/README.md)为准。当前实例可调用能力以实际发现结果和权限为准。
 
-当前六个业务页使用统一 PageHost，后端注册表同时提供路由和导航；连接与设置保留管理页。业务数据、页面定义和用户布局分别维护。新页面采用目录式 page.json、data.json、layout.json，旧单文件 JSON / JSX 整页保留过渡兼容。
+| 任务 | 操作入口 | 核验依据 |
+|---|---|---|
+| P0 规格与工程核验 | [P0 设计规格](p0-r1-spec.md) | [分步计划](p0-r1-plan.md) · [R1 三项黑盒验收](architecture-2026-12-09/README.md#acceptance) |
+| 初次使用或接入 MCP | [安装](../install.md) | [安装 Skill](../skills/loomind-setup/SKILL.md) |
+| 维护记录 | [数据操作](../skills/loomind-content-ops/SKILL.md) | [业务范围](requirements-business-system.md) |
+| 选择页面或组件 | [页面 Skill](../skills/loomind-page/SKILL.md) | [页面协议](page-system.md) |
+| 开发扩展 | [开发 Skill](../skills/loomind-dev-spec/SKILL.md) | [采集协议](../plugins/PROTOCOL.md) |
+| 页面运行现状 | [React 运行说明](page-system-current.md) | [交付标准](requirements-page-system.md) |
+| 可选语义检索 | [启用与验证](semantic-discovery.md) | [检索与关系边界](architecture-2026-12-09/README.md#e) |
+| 接手开发 | [交接](HANDOFF.md) | [迁移验收](architecture-2026-12-09/README.md#g) |
 
-标准组件与自定义 TSX 组件通过同一接口获取数据、配置、刷新及受控写入能力。内置业务页适配现有业务表，自定义动态数据经 PageStore 校验 Schema 与 revision。布局保存使用文件锁、版本检查及原子替换。
-
-文件工作空间无需数据库即可检查和静态构建；动态快照需显式选择页面。浏览器静态布局只保存在本地，支持导入预览和导出。公开前仍需确认所选业务数据的公开范围。
-
-可运行示例位于 examples/page-system/，页面开发规范见 skills/loomind-page/SKILL.md。新增回归测试见 tests/test_page_system.py。
-
-业务系统读取页面定义、Schema、业务数据及版本，不需要解析 TSX 或布局坐标，也不另建 AI 数据库。本次页面重构没有引入 Agent 调度或自动业务维护系统。
+带日期的审计、评审、验收、旧实施计划和历史归档只用于追溯。新页面唯一开发路径为 React，低代码配置、Agent 和手写 TSX 共用同一宿主。

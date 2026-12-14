@@ -34,7 +34,7 @@ where = ["."]
 include = ["loomind*"]
 
 [tool.setuptools.package-data]
-loomind_bench = ["webdist/**/*", "web/static/*", "page_system/component-manifest.json", "page_system/pages/*/*.json", "page_system/themes/*.json", "i18n/locales/**/*"]
+loomind_bench = ["webdist/**/*", "page_system/component-manifest.json", "page_system/pages/*/*.json", "page_system/themes/*.json", "i18n/locales/**/*"]
 
 [tool.setuptools.data-files]
 "share/loomind-bench/collectors" = ["plugins/collector_sdk.py"]

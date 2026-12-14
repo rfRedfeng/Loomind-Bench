@@ -243,6 +243,8 @@ export default function Dashboard({
 
   const compactViewport = useCompactViewport();
   const [settingsTab, setSettingsTab] = useState<'component' | 'regions' | 'files'>('component');
+  const settingsTabBaseId = useId();
+  const settingsTabs: readonly ('component' | 'regions' | 'files')[] = ['component', 'regions', 'files'];
   const sheetTitleId = useId();
   const moveModalTitleId = useId();
 
@@ -283,60 +285,70 @@ export default function Dashboard({
   const settingsContent = (
     <>
       <div className="editor-tabs" role="tablist" aria-label="设置分类">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={settingsTab === 'component'}
-          className={`editor-tab ${settingsTab === 'component' ? 'is-active' : ''}`}
-          onClick={() => setSettingsTab('component')}
-        >
-          组件配置
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={settingsTab === 'regions'}
-          className={`editor-tab ${settingsTab === 'regions' ? 'is-active' : ''}`}
-          onClick={() => setSettingsTab('regions')}
-        >
-          布局区域
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={settingsTab === 'files'}
-          className={`editor-tab ${settingsTab === 'files' ? 'is-active' : ''}`}
-          onClick={() => setSettingsTab('files')}
-        >
-          清单 ({doc.components.length})
-        </button>
+        {settingsTabs.map((tab, idx) => {
+          const labels = { component: '组件配置', regions: '布局区域', files: `清单 (${doc.components.length})` };
+          const active = settingsTab === tab;
+          return (
+            <button
+              key={tab}
+              type="button"
+              role="tab"
+              id={`${settingsTabBaseId}-tab-${tab}`}
+              aria-selected={active}
+              aria-controls={`${settingsTabBaseId}-panel-${tab}`}
+              tabIndex={active ? 0 : -1}
+              className={`editor-tab ${active ? 'is-active' : ''}`}
+              onClick={() => setSettingsTab(tab)}
+              onKeyDown={(e) => {
+                let nextIdx = idx;
+                if (e.key === 'ArrowRight') nextIdx = (idx + 1) % settingsTabs.length;
+                else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + settingsTabs.length) % settingsTabs.length;
+                else if (e.key === 'Home') nextIdx = 0;
+                else if (e.key === 'End') nextIdx = settingsTabs.length - 1;
+                else return;
+                e.preventDefault();
+                const nextTab = settingsTabs[nextIdx];
+                setSettingsTab(nextTab);
+                document.getElementById(`${settingsTabBaseId}-tab-${nextTab}`)?.focus();
+              }}
+            >
+              {labels[tab]}
+            </button>
+          );
+        })}
       </div>
 
-      {settingsTab === 'component' && <SelectedComponent editor={editor} />}
-      {settingsTab === 'regions' && <RegionTools editor={editor} />}
-      {settingsTab === 'files' && (
-        <div>
-          <p className="mb-2 text-xs text-dim">点击组件选中并配置，被隐藏的实例可在此恢复。</p>
-          <div className="flex flex-wrap gap-1.5">
-            {doc.components.map((c) => {
-              const pos = locate(doc.layout[bp], c.id);
-              const hidden = Boolean(pos && 'hidden' in pos.item && pos.item.hidden);
-              return (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={`btn text-xs ${selected === c.id ? 'text-accent' : ''}`}
-                  onClick={() => configureWidget(c.id)}
-                >
-                  {String(c.props?.heading || c.props?.label || c.id)}
-                  {hidden ? ' · 已隐藏' : ''}
-                </button>
-              );
-            })}
+      <div
+        role="tabpanel"
+        id={`${settingsTabBaseId}-panel-${settingsTab}`}
+        aria-labelledby={`${settingsTabBaseId}-tab-${settingsTab}`}
+      >
+        {settingsTab === 'component' && <SelectedComponent editor={editor} />}
+        {settingsTab === 'regions' && <RegionTools editor={editor} />}
+        {settingsTab === 'files' && (
+          <div>
+            <p className="mb-2 text-xs text-dim">点击组件选中并配置，被隐藏的实例可在此恢复。</p>
+            <div className="flex flex-wrap gap-1.5">
+              {doc.components.map((c) => {
+                const pos = locate(doc.layout[bp], c.id);
+                const hidden = Boolean(pos && 'hidden' in pos.item && pos.item.hidden);
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className={`btn text-xs ${selected === c.id ? 'text-accent' : ''}`}
+                    onClick={() => configureWidget(c.id)}
+                  >
+                    {String(c.props?.heading || c.props?.label || c.id)}
+                    {hidden ? ' · 已隐藏' : ''}
+                  </button>
+                );
+              })}
+            </div>
+            <ConfigurationFiles editor={editor} />
           </div>
-          <ConfigurationFiles editor={editor} />
-        </div>
-      )}
+        )}
+      </div>
     </>
   );
 

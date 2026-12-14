@@ -1,8 +1,8 @@
-# 页面系统接口
+# React 页面接口与操作指南
 
-当前 R0 接口约束：页面数据写入沿用数据 revision；局部组件增删改必须携带读取页面得到的 config_revision，HTTP 新增用 body.revision、删除用 query revision，MCP loomind_page_component 用 revision。完整编辑保存继续使用原配置 CAS。组件 Props 以 configFields/propsSchema 为准，标准组件 ID 不能被自定义组件覆盖。普通查看不创建编辑草稿，编辑器按需加载。
+按[页面 Skill](../skills/loomind-page/SKILL.md)先选最小方案。新页面唯一开发路径为 PageHost 与 React 组件。旧 Dashboard 的 HTML 页面只用于迁移对照，详见[页面迁移](page-system-current.md)。
 
-当前页面使用统一宿主：`page.json + binding.json + layout.json → PageHost → TSX 组件`。宽屏、窄屏布局分别保存，只有编辑模式允许拖动或缩放。
+页面配置由 page.json、binding.json 和 layout.json 组成。新增、移除或修改组件前读取 config_revision，MCP loomind_page_component 使用 revision 参数。HTTP 新增使用请求体 revision，删除使用查询参数 revision。布局单独更新使用 layout_revision，业务数据使用数据 revision。保留已有用户布局，冲突返回草稿重新核对。
 
 ## 文件与模块
 
@@ -49,7 +49,7 @@
 }
 ```
 
-Grid 为 12 列、行高 48px、间距 16px；Columns 每列宽度合计 12，条目高度为固定行数或 `auto`，可通过 `maxH` 设置自然高度的可选上限。页面区域自然顺延，不测量后写回运行时高度。宽窄屏分别保存，每个组件必须恰好出现一次；隐藏使用 `hidden: true` 明确记录，不允许用缺少引用表示隐藏。窄屏使用整行或单列，组件内部依据容器宽度适配。注册表尺寸约束在前端及后端同时生效，实例只可收紧；`maxSize` 第二项为 `null` 表示无限纵向高度。组件库、配置面板和区域工具支持增删、绑定、排序、跨列/跨区域移动与配置导入导出。完整区域示例见[页面系统需求第五节](requirements-page-system.md)。
+Grid 为 12 列、行高 48px、间距 16px；Columns 每列宽度合计 12，条目高度为固定行数或 `auto`，可通过 `maxH` 设置自然高度的可选上限。页面区域自然顺延，不测量后写回运行时高度。宽窄屏分别保存，每个组件必须恰好出现一次；隐藏使用 `hidden: true` 明确记录，不允许用缺少引用表示隐藏。窄屏使用整行或单列，组件内部依据容器宽度适配。注册表尺寸约束在前端及后端同时生效，实例只可收紧；`maxSize` 第二项为 `null` 表示无限纵向高度。组件库、配置面板和区域工具支持增删、绑定、排序、跨列/跨区域移动与配置导入导出。编辑时按[页面用途与保护范围](architecture-2026-12-09/README.md#editing)核对功能。
 
 ## 组件接口
 
@@ -63,7 +63,7 @@ export default function MyWidget({ data, config, refresh, writeData }: Component
 
 组件标准接口在 `types.ts`，可信自定义组件可导入 React。构建器将 React 导入接到宿主的 React 18，组件 IIFE 通过 `window.__LOOMIND_COMPONENTS__[Type]` 注册，不打包第二份 React。TSX 类型检查成功后才构建并原子替换 `index.js`。
 
-`component.json` 声明 `id`、`name`、`version`、`dataSchema`、`defaultSize`、`minSize`、`maxSize`。框架在组件挂载前按 dataSchema 校验输入。标准组件为 Metric、DataTable、BarChart、Timeline、Progress、StatusList、Markdown、Card。表格 props.columns 为 `{key,label,format?}[]`；format 支持 compact / currency。
+`component.json` 声明 `id`、`name`、`version`、`dataSchema`、`defaultSize`、`minSize`、`maxSize`。框架在组件挂载前按 dataSchema 校验输入。使用 loomind_components 或 GET /api/v1/components 发现实例支持的组件。Card 仅为渲染组件。表格 props.columns 为 `{key,label,format?}[]`；format 支持 compact / currency。
 
 ## HTTP / MCP / SDK
 
@@ -81,7 +81,7 @@ export default function MyWidget({ data, config, refresh, writeData }: Component
 
 写操作沿用服务端 write token 和 CSRF 校验，版本冲突返回 409，无 revision 或无效 Schema/布局返回 422。首次创建传 revision 0。数据在 SQLite `BEGIN IMMEDIATE` 事务内校验版本与替换；布局在文件锁内检查 revision 并原子替换。直接 `set_kv('page:...')` 被拒绝。
 
-内置页面通过适配已有业务表读取数据，通用数据 PUT 为只读；业务更新继续通过原有 claim/progress/idea 等接口。自定义页面优先读取 SQLite，没有记录时以 `data.json` 初始化读取，不在读操作中隐式入库。宿主每 30 秒、窗口重新获得焦点时刷新，也提供手动刷新；数据刷新不重置布局草稿。
+内置页面通过适配已有业务表读取数据，通用数据 PUT 为只读；业务更新优先使用 loomind_data 或 HTTP data 操作，专用旧接口用于兼容。自定义页面优先读取 SQLite，没有记录时以 `data.json` 初始化读取，不在读操作中隐式入库。宿主每 30 秒、窗口重新获得焦点时刷新，也提供手动刷新；数据刷新不重置布局草稿。
 
 MCP 的 `loomind_pages`、`loomind_page`、`loomind_page_write`、`loomind_page_layout` 使用相同底层服务。
 
@@ -95,7 +95,14 @@ client.write('fitness', {'count': 13}, revision=page['revision'])
 ## 检查与构建
 
 ```bash
-loomind page new fitness --label 健身 --config instance/site.json
+loomind page new notes --label 笔记 --config instance/site.json
+loomind page check notes --config instance/site.json
+loomind layout check notes --config instance/site.json
+```
+
+仅在开发自定义组件时另行检查示例工作区与宿主构建。
+
+```bash
 loomind component build CustomHeatmap --config examples/page-system/site.json
 loomind page check fitness --config examples/page-system/site.json
 loomind layout check fitness --config examples/page-system/site.json

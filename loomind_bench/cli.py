@@ -44,20 +44,6 @@ def cmd_init(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_dashboard_init(args: argparse.Namespace) -> int:
-    from loomind_bench.dashboard.importer import initialize
-
-    out = Path(args.out).expanduser().resolve()
-    try:
-        counts = initialize(out, Path(args.source) if args.source else None)
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        print(f"Dashboard initialization failed: {exc}", file=sys.stderr)
-        return 2
-    print(f"Created Dashboard instance: {out / 'site.json'}")
-    print(f"Imported records: {counts}")
-    return 0
-
-
 def cmd_seed(args: argparse.Namespace) -> int:
     from loomind_bench.seed import seed_from_json
 
@@ -148,12 +134,12 @@ def cmd_export_oss(args: argparse.Namespace) -> int:
         src = src_root / folder
         if src.exists():
             shutil.copytree(src, out_dir / folder, ignore=ignore)
-    for fname in ("pyproject.toml", "babel.cfg", "LICENSE", "install.md", "install.sh"):
+    for fname in ("pyproject.toml", "babel.cfg", "LICENSE", "install.md", "install.sh", "agent_install.md", "agent_pages.md"):
         src = src_root / fname
         if src.exists():
             shutil.copy2(src, out_dir / fname)
     shutil.copy2(readme, out_dir / "README.md")
-    for name in ("i18n-design.md", "i18n.md", "architecture-2026-12-09/README.md", "page-system.md", "dashboard-demo.md", "semantic-discovery.md"):
+    for name in ("i18n-design.md", "i18n.md", "architecture-2026-12-09/README.md", "page-system.md", "page-system-current.md", "semantic-discovery.md"):
         src = src_root / "docs" / name
         if src.is_file():
             target = out_dir / "docs" / name
@@ -570,11 +556,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_init.add_argument("--demo", action="store_true", help="Seed with sample demo data")
     p_init.add_argument("--force", action="store_true", help="Overwrite existing site.json")
     p_init.set_defaults(func=cmd_init)
-
-    p_dash = sub.add_parser("dashboard-init", help="Create a Dashboard instance from local content or a sample")
-    p_dash.add_argument("--out", required=True, help="A new instance directory")
-    p_dash.add_argument("--source", help="Dashboard checkout containing content/; omit for public sample data")
-    p_dash.set_defaults(func=cmd_dashboard_init)
 
     p_seed = sub.add_parser("seed", help="Seed SQLite database from a JSON seed file")
     p_seed.add_argument("--file", required=True, help="Path to seed JSON file")

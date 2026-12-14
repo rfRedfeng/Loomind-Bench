@@ -28,6 +28,7 @@
   }
 
   * { @apply border-line; }
+  :focus-visible { outline: 2px solid rgb(var(--c-accent)); outline-offset: 2px; }
 }
 
 @layer components {
@@ -41,8 +42,9 @@
   .btn:hover { background-color: rgb(var(--c-panel2)); }
   .btn-primary { @apply inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-sm transition; color: rgb(var(--c-on-accent)); background-color: rgb(var(--c-accent)); }
   .btn-primary:hover { background-color: rgb(var(--c-accent)); filter: brightness(.96); }
-  .input     { @apply w-full rounded-md border border-line px-3 py-1.5 text-sm outline-none; background-color: rgb(var(--c-panel)); }
+  .input     { @apply w-full rounded-md border border-line px-3 py-1.5 text-sm; background-color: rgb(var(--c-panel)); }
   .input:focus { border-color: rgb(var(--c-accent)); }
+  .input:focus:not(:focus-visible) { outline: none; }
 }
 
 /* Markdown output inside custom pages & ideas detail. */

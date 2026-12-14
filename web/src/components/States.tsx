@@ -18,7 +18,7 @@ export function ErrorBox({ message, onRetry }: { message: string; onRetry?: () =
       <div className="flex items-center justify-between gap-3 p-4">
         <p className="text-sm text-bad">{message}</p>
         {onRetry && (
-          <button className="btn shrink-0 text-xs" onClick={onRetry}>
+          <button type="button" className="btn shrink-0 text-xs" onClick={onRetry}>
             重试
           </button>
         )}

@@ -16,7 +16,7 @@ export default function MasterDetail({data,config,autoHeight}:ComponentProps) {
  const current=rows.find(row=>keyOf(row)===active)||rows[0];
  const select=(key:string)=>{setActive(key);setParams(previous=>{previous.set('selected',key);return previous;},{replace:true});};
  const stages=cfg.filterBy?[...new Set(all.map(row=>str(row[cfg.filterBy!])).filter(Boolean))]:[];
- const controls=<div className="master-controls"><input className="input" aria-label="搜索条目" placeholder="搜索标题或正文" value={query} onChange={e=>setQuery(e.target.value)}/>{stages.length>0&&<div className="master-filters"><button className={`chip ${filter?'':'is-active'}`} onClick={()=>setFilter('')}>全部</button>{stages.map(stage=><button key={stage} className={`chip ${filter===stage?'is-active':''}`} onClick={()=>setFilter(stage)}>{stage}</button>)}</div>}</div>;
+ const controls=<div className="master-controls"><input className="input" aria-label="搜索条目" placeholder="搜索标题或正文" value={query} onChange={e=>setQuery(e.target.value)}/>{stages.length>0&&<div className="master-filters"><button type="button" aria-pressed={!filter} className={`chip ${filter?'':'is-active'}`} onClick={()=>setFilter('')}>全部</button>{stages.map(stage=><button type="button" aria-pressed={filter===stage} key={stage} className={`chip ${filter===stage?'is-active':''}`} onClick={()=>setFilter(stage)}>{stage}</button>)}</div>}</div>;
  if(!all.length)return <Empty>暂无内容。</Empty>;
  const tags=keys(cfg.detailTags);
  const body=current&&cfg.detailBody?str(current[cfg.detailBody]):'';

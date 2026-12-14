@@ -73,6 +73,19 @@
         "more": {
           "label": "标题行链接（label / to）",
           "type": "json"
+        },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
         }
       }
     },
@@ -127,6 +140,19 @@
         "more": {
           "label": "标题行链接（label / to）",
           "type": "json"
+        },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
         }
       }
     },
@@ -191,6 +217,19 @@
         "more": {
           "label": "标题行链接（label / to）",
           "type": "json"
+        },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
         }
       }
     },
@@ -284,6 +323,19 @@
         "more": {
           "label": "标题行链接（label / to）",
           "type": "json"
+        },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
         }
       }
     },
@@ -356,6 +408,19 @@
         "more": {
           "label": "标题行链接（label / to）",
           "type": "json"
+        },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
         }
       },
       "inputAlternatives": [
@@ -449,6 +514,19 @@
         "more": {
           "label": "标题行链接（label / to）",
           "type": "json"
+        },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
         }
       }
     },
@@ -499,6 +577,19 @@
         "more": {
           "label": "标题行链接（label / to）",
           "type": "json"
+        },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
         }
       }
     },
@@ -593,6 +684,19 @@
           "label": "标题行链接（label / to）",
           "type": "json"
         },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
+        },
         "limit": {
           "label": "最多显示条目数",
           "type": "number"
@@ -682,6 +786,19 @@
         "more": {
           "label": "标题行链接（label / to）",
           "type": "json"
+        },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
         },
         "collapseDays": {
           "label": "折叠早于昨天的动态",
@@ -808,6 +925,19 @@
           "label": "标题行链接（label / to）",
           "type": "json"
         },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
+        },
         "legend": {
           "label": "显示事件图例",
           "type": "boolean"
@@ -903,6 +1033,19 @@
         "more": {
           "label": "标题行链接（label / to）",
           "type": "json"
+        },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
         },
         "tags": {
           "label": "标签字段",
@@ -1009,6 +1152,19 @@
           "label": "标题行链接（label / to）",
           "type": "json"
         },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
+        },
         "detailTags": {
           "label": "详情标签字段",
           "type": "json"
@@ -1072,6 +1228,19 @@
         "more": {
           "label": "标题行链接（label / to）",
           "type": "json"
+        },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
         },
         "variant": {
           "label": "指标组样式",
@@ -1142,6 +1311,19 @@
         "more": {
           "label": "标题行链接（label / to）",
           "type": "json"
+        },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
         }
       }
     },
@@ -1201,6 +1383,19 @@
         "more": {
           "label": "标题行链接（label / to）",
           "type": "json"
+        },
+        "source": {
+          "label": "数据集来源"
+        },
+        "op": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "ratio"
+          ]
+        },
+        "field": {
+          "label": "布尔统计字段"
         }
       }
     },
@@ -1243,6 +1438,49 @@
         },
         "completedField": {
           "label": "完成状态字段"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        }
+      }
+    },
+    {
+      "id": "ViewRef",
+      "name": "视图引用",
+      "description": "实时引用其他应用中的统计视图，不复制正文或快照",
+      "inputs": {},
+      "dataSchema": {},
+      "defaultSize": [
+        4,
+        2
+      ],
+      "minSize": [
+        2,
+        2
+      ],
+      "maxSize": [
+        12,
+        6
+      ],
+      "heightModes": [
+        "fixed",
+        "auto"
+      ],
+      "defaultHeightMode": "auto",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "targetApp": {
+          "label": "目标应用 ID"
+        },
+        "targetView": {
+          "label": "目标视图 ID"
         },
         "frame": {
           "label": "外框",

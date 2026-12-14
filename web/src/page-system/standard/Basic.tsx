@@ -1,11 +1,68 @@
 import type { ComponentProps } from '../types';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Stat from '../../components/Stat';
 import Bars from '../../components/BarChart';
 import { formatValue } from './format';
 import { Empty } from '../../components/States';
 import { mdToHtml } from '../../lib/markdown';
-const Metric = ({data,config}:ComponentProps) => <Stat label={String(config.heading || config.label || '')} value={formatValue(data,config.format) + String(config.unit || '')} hint={config.hint as string} tone={config.tone as 'default' | 'warn'} />;
+import { aggregateDataset, type DatasetAggregateResult } from '../actions';
+
+function DatasetMetric({ config }: ComponentProps) {
+  const source = String(config.source || '');
+  const op = config.op === 'ratio' ? 'ratio' : 'count';
+  const field = typeof config.field === 'string' && config.field ? config.field : undefined;
+  const label = String(config.label || config.heading || '');
+  const [result, setResult] = useState<DatasetAggregateResult['data'] | null>(null);
+  const [error, setError] = useState<string>('');
+  const seqRef = useRef(0);
+
+  const load = useCallback(async () => {
+    const seq = ++seqRef.current;
+    try {
+      const res = await aggregateDataset(source, { op, field, label });
+      if (seq !== seqRef.current) return;
+      setResult(res.data);
+      setError('');
+    } catch (err) {
+      if (seq !== seqRef.current) return;
+      setResult(null);
+      setError((err as Error)?.message || '统计暂不可用');
+    }
+  }, [source, op, field, label]);
+
+  useEffect(() => {
+    void load();
+    const onLive = () => { void load(); };
+    window.addEventListener('loomind:live-update', onLive);
+    return () => window.removeEventListener('loomind:live-update', onLive);
+  }, [load]);
+
+  if (error) {
+    return <Stat label={label} value="—" hint={error} tone="warn" />;
+  }
+  if (!result) {
+    return <Stat label={label} value="…" hint="加载统计中" />;
+  }
+  const value = !result.defined
+    ? '—'
+    : result.op === 'ratio'
+      ? `${result.percent ?? 0}%`
+      : `${formatValue(result.count ?? 0, config.format)}${String(config.unit || '')}`;
+  const hint = result.op === 'count'
+    ? `口径：${result.label || '记录总数'}（共 ${result.total} 条）`
+    : result.defined
+      ? `口径：${result.label}（${result.matched ?? 0}/${result.total}）`
+      : '口径未定义';
+  return <Stat label={String(config.heading || result.label || label)} value={value} hint={hint} tone={config.tone as 'default' | 'warn'} />;
+}
+
+const Metric = (props: ComponentProps) => {
+  const { data, config } = props;
+  if (typeof config.source === 'string' && config.source.startsWith('dataset.')) {
+    return <DatasetMetric {...props} />;
+  }
+  return <Stat label={String(config.heading || config.label || '')} value={formatValue(data, config.format) + String(config.unit || '')} hint={config.hint as string} tone={config.tone as 'default' | 'warn'} />;
+};
 const Markdown = ({data}:ComponentProps) => <div className="prose-loomind" dangerouslySetInnerHTML={{__html:mdToHtml(String(data))}} />;
 const BarChart = ({data,config}:ComponentProps) => {
   const container=useRef<HTMLDivElement>(null);

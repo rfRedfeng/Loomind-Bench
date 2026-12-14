@@ -28,6 +28,15 @@ def create_builder_router(config: SiteConfig, builder: BuilderService) -> APIRou
     async def discover(request: Request):
         return builder.discover(_principal(request))
 
+    @router.get("/view-ref")
+    async def view_ref(request: Request, app_id: str, view_id: str):
+        principal = _principal(request, write=False)
+        try:
+            payload = builder.resolve_view_ref(app_id, view_id, principal)
+            return JSONResponse(status_code=200, content=payload, headers={"Cache-Control": "no-store"})
+        except BuilderError as exc:
+            return JSONResponse(status_code=exc.status, content=exc.as_dict(), headers={"Cache-Control": "no-store"})
+
     @router.post("/preview")
     async def preview(request: Request):
         principal = _principal(request, write=True)

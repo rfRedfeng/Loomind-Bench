@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import contextlib
+import copy
 import fcntl
 import hashlib
 import json
@@ -15,7 +16,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional
 
-from loomind_bench.core import page_editor, page_txn
+from loomind_bench.core import page_editor, page_txn, regions
 from loomind_bench.core.datasets import (
     DATASET_ID_RE,
     RESOURCE_PREFIX,
@@ -26,7 +27,7 @@ from loomind_bench.core.datasets import (
 )
 from loomind_bench.core.identity import Principal
 from loomind_bench.core.operations import OperationService
-from loomind_bench.core.page_runtime import BUSINESS_VIEW_IDS, SYSTEM_PAGES, definitions
+from loomind_bench.core.page_runtime import BUILTIN_DIR, BUSINESS_VIEW_IDS, SYSTEM_PAGES, definitions
 
 APP_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 FORBIDDEN_DECLARATION_KEYS = frozenset({
@@ -404,7 +405,23 @@ class BuilderService:
                     raise BuilderError("validation_failed", 422, field=f"views[{idx}].metric.op")
                 m_field = metric_cfg.get("field")
                 if op == "ratio":
-                    m_field = self._resolve_field_role(schema_fields, "completed", "boolean", {"completed": m_field} if m_field else explicit_roles, vid)
+                    try:
+                        m_field = self._resolve_field_role(
+                            schema_fields,
+                            "completed",
+                            "boolean",
+                            {"completed": m_field} if m_field else explicit_roles,
+                            vid,
+                        )
+                    except BuilderError as exc:
+                        raise BuilderError(
+                            exc.reason,
+                            exc.status,
+                            **{
+                                **exc.details,
+                                "message": "ratio 统计需要明确的布尔字段，不能从自由文本推断完成百分比",
+                            },
+                        ) from exc
                 m_label = str(metric_cfg.get("label") or heading)
                 props = {
                     "heading": heading,
@@ -431,7 +448,7 @@ class BuilderService:
                 "protected": bool(raw_view.get("protected", default_protected)),
                 **view_extra,
             })
-            layout_items.append({"id": vid, "h": "auto"})
+            layout_items.append({"id": vid, "h": 2 if vtype == "Metric" else "auto"})
 
         return compiled_components, app_views, layout_items, permissions_required, datasets_reused
 
@@ -639,6 +656,74 @@ class BuilderService:
             "warnings": [],
         }
 
+    def _load_page_state(self, page_id: str) -> tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+        state = page_txn.read_state(self.pages_dir, page_id)
+        out: Dict[str, Dict[str, Any]] = {}
+        for name in page_txn.FILES:
+            if state.get(name) is not None:
+                out[name] = copy.deepcopy(state[name])
+            else:
+                src = BUILTIN_DIR / page_id / name
+                if src.is_file():
+                    out[name] = json.loads(src.read_text(encoding="utf-8"))
+                elif name == "page.json":
+                    raise BuilderError("page_not_found", 404, page_id=page_id, message=f"页面 {page_id!r} 不存在")
+                else:
+                    out[name] = {}
+        norm_layout = regions.normalize(out["layout.json"])
+        return out["page.json"], out["binding.json"], {
+            "revision": str(out["layout.json"].get("revision") or "0"),
+            "desktop": norm_layout.get("desktop") or [],
+            "mobile": norm_layout.get("mobile") or [],
+        }
+
+    def resolve_view_ref(self, app_id: str, view_id: str, principal: Principal) -> Dict[str, Any]:
+        if not isinstance(app_id, str) or not APP_ID_RE.fullmatch(app_id):
+            raise BuilderError("invalid_app_id", 422, field="app_id")
+        if not isinstance(view_id, str) or not APP_ID_RE.fullmatch(view_id):
+            raise BuilderError("unknown_target", 404, target=view_id, message="无效视图 ID")
+        app_path = self.pages_dir / app_id / "app.json"
+        if not app_path.is_file():
+            raise BuilderError("source_unavailable", 404, app_id=app_id, view_id=view_id, message=f"源应用 {app_id!r} 不可用")
+        try:
+            app_doc = json.loads(app_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise BuilderError("source_unavailable", 404, app_id=app_id, view_id=view_id, message=f"源应用配置不可读: {exc}") from exc
+
+        target_view = next((v for v in (app_doc.get("views") or []) if isinstance(v, dict) and v.get("id") == view_id), None)
+        if target_view is None:
+            raise BuilderError("source_unavailable", 404, app_id=app_id, view_id=view_id, message=f"源视图 {app_id}.{view_id} 不存在或已移除")
+
+        source_rid = str(target_view.get("source") or "")
+        if not is_dataset_resource(source_rid):
+            raise BuilderError("source_unavailable", 404, app_id=app_id, view_id=view_id, message="引用来源不是有效数据集")
+        if not principal.allows("read", source_rid):
+            raise BuilderError("forbidden", 403, resource=source_rid, app_id=app_id, view_id=view_id, message=f"无权读取数据集 {source_rid}")
+
+        ds_id = source_rid[len(RESOURCE_PREFIX):]
+        ds_store = self._dataset_store()
+        metric_cfg = target_view.get("metric") or {}
+        try:
+            agg = ds_store.aggregate(
+                ds_id,
+                op=str(metric_cfg.get("op") or "count"),
+                field=metric_cfg.get("field"),
+                label=str(metric_cfg.get("label") or target_view.get("heading") or view_id),
+            )
+        except DatasetError as exc:
+            raise BuilderError("source_unavailable" if exc.status == 404 else exc.reason, exc.status, **exc.details) from exc
+
+        return {
+            "ok": True,
+            "app_id": app_id,
+            "view_id": view_id,
+            "app_label": app_doc.get("label") or app_id,
+            "app_route": app_doc.get("route") or f"/{app_id}",
+            "source": source_rid,
+            "dataset_revision": agg["dataset_revision"],
+            "metric": agg["data"],
+        }
+
     def preview_patch(
         self,
         app_id: Optional[str],
@@ -673,6 +758,20 @@ class BuilderService:
         app_doc = json.loads(app_path.read_text(encoding="utf-8"))
         views: List[Dict[str, Any]] = json.loads(_canonical(app_doc.get("views") or []))
         diff_summary: List[str] = []
+        cascade_unpinned: List[str] = []
+
+        overview_rev: Optional[str] = None
+        overview_page: Optional[Dict[str, Any]] = None
+        overview_bindings: Optional[Dict[str, Any]] = None
+        overview_layout: Optional[Dict[str, Any]] = None
+        overview_touched = False
+
+        def _ensure_overview_loaded() -> tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+            nonlocal overview_rev, overview_page, overview_bindings, overview_layout
+            if overview_page is None:
+                overview_rev = page_editor.revision(self.pages_dir, "overview")
+                overview_page, overview_bindings, overview_layout = self._load_page_state("overview")
+            return overview_page, overview_bindings, overview_layout  # type: ignore[return-value]
 
         for idx, op_item in enumerate(operations):
             try:
@@ -720,7 +819,89 @@ class BuilderService:
                     for v in views:
                         if v.get("selection") == target:
                             v.pop("selection", None)
+                    ov_p, ov_b, ov_l = _ensure_overview_loaded()
+                    matched_refs = [
+                        c["id"] for c in (ov_p.get("components") or [])
+                        if isinstance(c, dict) and c.get("type") == "ViewRef"
+                        and (c.get("props") or {}).get("targetApp") == app_id
+                        and (c.get("props") or {}).get("targetView") == target
+                    ]
+                    if matched_refs:
+                        matched_set = set(matched_refs)
+                        ov_p["components"] = [c for c in ov_p["components"] if c.get("id") not in matched_set]
+                        for cid in matched_refs:
+                            ov_b.pop(cid, None)
+                            ov_l["desktop"] = regions.remove_from_regions(ov_l["desktop"], cid)
+                            ov_l["mobile"] = regions.remove_from_regions(ov_l["mobile"], cid)
+                            cascade_unpinned.append(cid)
+                            diff_summary.append(f"cascade_unpin:{cid}")
+                        overview_touched = True
                     diff_summary.append(f"remove:{target}")
+                elif action == "pin_to_overview":
+                    target = op_item.get("target")
+                    t_view = next((v for v in views if v.get("id") == target), None)
+                    if t_view is None:
+                        raise BuilderError("unknown_target", 404, target=target, message=f"目标视图 {target!r} 不存在")
+                    if t_view.get("type") != "Metric":
+                        raise BuilderError("unsupported_pin_target", 422, target=target, message="目前仅支持将 Metric 统计视图固定到总览")
+                    raw_src = str(t_view.get("source") or "")
+                    src_rid = raw_src if is_dataset_resource(raw_src) else (RESOURCE_PREFIX + raw_src)
+                    if not (self.datasets_dir / src_rid[len(RESOURCE_PREFIX):] / "schema.json").exists():
+                        raise BuilderError("unknown_source", 422, source=raw_src, message=f"未知数据源: {raw_src!r}")
+                    if not principal.allows("read", src_rid):
+                        raise BuilderError("forbidden", 403, resource=src_rid, message=f"无权读取数据集 {src_rid}")
+                    ov_p, _, ov_l = _ensure_overview_loaded()
+                    existing_comps = ov_p.get("components") or []
+                    if any(
+                        isinstance(c, dict) and c.get("type") == "ViewRef"
+                        and (c.get("props") or {}).get("targetApp") == app_id
+                        and (c.get("props") or {}).get("targetView") == target
+                        for c in existing_comps
+                    ):
+                        raise BuilderError("already_pinned", 409, target=target, message=f"视图 {app_id}.{target} 已固定到总览")
+                    default_ref = f"ref_{app_id}_{target}".replace("-", "_")[:40]
+                    ref_id = str(op_item.get("ref_id") or default_ref)
+                    if not APP_ID_RE.fullmatch(ref_id):
+                        raise BuilderError("validation_failed", 422, field="ref_id", message=f"无效引用 ID: {ref_id!r}")
+                    if any(isinstance(c, dict) and c.get("id") == ref_id for c in existing_comps):
+                        raise BuilderError("already_pinned", 409, ref_id=ref_id, message=f"总览组件 ID {ref_id!r} 已存在")
+                    heading = str(op_item.get("heading") or t_view.get("heading") or app_doc["label"])
+                    ov_p["components"] = [
+                        *existing_comps,
+                        {
+                            "id": ref_id,
+                            "type": "ViewRef",
+                            "props": {
+                                "heading": heading,
+                                "targetApp": app_id,
+                                "targetView": target,
+                                "frame": "card",
+                            },
+                        },
+                    ]
+                    ov_l["desktop"] = regions.add_to_first_region(ov_l["desktop"], ref_id, size=[4, 2])
+                    ov_l["mobile"] = regions.add_to_first_region(ov_l["mobile"], ref_id, size=[4, 2])
+                    overview_touched = True
+                    diff_summary.append(f"pin_to_overview:{target}->{ref_id}")
+                elif action == "unpin_from_overview":
+                    target = op_item.get("target")
+                    ov_p, ov_b, ov_l = _ensure_overview_loaded()
+                    matched_refs = [
+                        c["id"] for c in (ov_p.get("components") or [])
+                        if isinstance(c, dict) and c.get("type") == "ViewRef"
+                        and (c.get("props") or {}).get("targetApp") == app_id
+                        and (c.get("id") == target or (c.get("props") or {}).get("targetView") == target)
+                    ]
+                    if not matched_refs:
+                        raise BuilderError("unknown_target", 404, target=target, message=f"总览中不存在引用 {target!r}")
+                    matched_set = set(matched_refs)
+                    ov_p["components"] = [c for c in ov_p["components"] if c.get("id") not in matched_set]
+                    for cid in matched_refs:
+                        ov_b.pop(cid, None)
+                        ov_l["desktop"] = regions.remove_from_regions(ov_l["desktop"], cid)
+                        ov_l["mobile"] = regions.remove_from_regions(ov_l["mobile"], cid)
+                    overview_touched = True
+                    diff_summary.append(f"unpin_from_overview:{target}")
                 else:
                     raise BuilderError("invalid_action", 422, action=action, message=f"不支持的 patch 动作: {action!r}")
             except BuilderError as exc:
@@ -756,6 +937,40 @@ class BuilderService:
                 **{**exc.details, "failed_index": len(operations) - 1, "current_revision": current_rev},
             ) from exc
 
+        overview_patch: Optional[Dict[str, Any]] = None
+        if overview_touched and overview_page is not None and overview_bindings is not None and overview_layout is not None:
+            try:
+                page_editor.validate_config(
+                    overview_page["components"],
+                    overview_bindings,
+                    overview_layout,
+                    self.instance_dir / "components",
+                )
+                page_editor.validate_protection("overview", overview_page["components"], overview_bindings)
+            except (ValueError, page_txn.TxnError) as exc:
+                raise BuilderError("invalid_overview_layout", 422, message=f"总览布局校验失败: {exc}") from exc
+            overview_patch = {
+                "expected_revision": overview_rev,
+                "compiled_files": {
+                    "page.json": overview_page,
+                    "binding.json": overview_bindings,
+                    "layout.json": overview_layout,
+                },
+            }
+
+        metric_summaries = [
+            {
+                "view_id": v["id"],
+                "source": v["source"],
+                "op": v["metric"]["op"],
+                **({"field": v["metric"]["field"]} if v["metric"].get("field") else {}),
+                "label": v["metric"]["label"],
+                "unit": "条记录" if v["metric"]["op"] == "count" else "%",
+            }
+            for v in app_views
+            if v.get("type") == "Metric" and isinstance(v.get("metric"), dict)
+        ]
+
         next_app = {**app_doc, "views": app_views}
         page_doc = {
             "formatVersion": 1,
@@ -777,6 +992,7 @@ class BuilderService:
             "binding.json": {},
             "layout.json": layout_doc,
         }
+        digest_input = {"app": compiled_files, **({"overview": overview_patch["compiled_files"]} if overview_patch else {})}
         compiled = {
             "app_id": app_id,
             "route": app_doc["route"],
@@ -785,7 +1001,7 @@ class BuilderService:
             "datasets_reused": [],
             "permissions_required": sorted(permissions_required),
             "compiled_files": compiled_files,
-            "compiled_digest": _sha256(compiled_files),
+            "compiled_digest": _sha256(digest_input),
         }
 
         plan_id = "plan-" + secrets.token_hex(12)
@@ -798,22 +1014,30 @@ class BuilderService:
                 "workspace_root": str(self.instance_dir.resolve()),
                 "app_id": app_id,
                 "expected_revision": expected_revision,
+                "overview_patch": overview_patch,
                 "expires_at": expires_at,
                 "compiled": compiled,
             }
 
-        return {
+        affected_pages = [app_id, "overview"] if overview_patch else [app_id]
+        out: Dict[str, Any] = {
             "ok": True,
             "mode": "patch",
             "plan_id": plan_id,
             "expires_at": expires_at,
             "app_id": app_id,
             "expected_revision": expected_revision,
+            "affected_pages": affected_pages,
             "diff_summary": diff_summary,
+            "metric_summaries": metric_summaries,
+            "cascade_unpinned": cascade_unpinned,
             "permissions_required": compiled["permissions_required"],
             "compiled_digest": compiled["compiled_digest"],
             "warnings": [],
         }
+        if overview_patch:
+            out["expected_overview_revision"] = overview_patch["expected_revision"]
+        return out
 
     def _read_receipts_locked(self) -> Dict[str, Any]:
         path = self.instance_dir / ".builder_receipts.json"
@@ -839,6 +1063,13 @@ class BuilderService:
             except (OSError, json.JSONDecodeError):
                 marker = {}
             app_id = marker.get("app_id")
+            if marker.get("mode") == "patch_two_page":
+                for pid in marker.get("pages") or []:
+                    if isinstance(pid, str) and APP_ID_RE.fullmatch(pid):
+                        page_txn.restore_backup(self.pages_dir, pid)
+                        (self.pages_dir / pid / page_txn.TXN_NAME).unlink(missing_ok=True)
+                txn_path.unlink(missing_ok=True)
+                return {"recovered": True, "mode": "patch_two_page", "app_id": app_id}
             if isinstance(app_id, str) and APP_ID_RE.fullmatch(app_id):
                 page_txn.recover(self.pages_dir, app_id)
                 app_dir = self.pages_dir / app_id
@@ -900,6 +1131,76 @@ class BuilderService:
             compiled = plan["compiled"]
             app_id = compiled["app_id"]
             if plan.get("mode") == "patch":
+                for v in compiled["compiled_files"]["app.json"].get("views") or []:
+                    src_rid = str(v.get("source") or "")
+                    if src_rid and not principal.allows("read", src_rid):
+                        raise BuilderError("forbidden", 403, resource=src_rid, message=f"发布时已失去 {src_rid} 读权限")
+                ov_patch = plan.get("overview_patch")
+                if ov_patch:
+                    txn_path = self.instance_dir / ".builder_publish.txn"
+                    with contextlib.ExitStack() as stack:
+                        for lock_id in sorted({app_id, "overview"}):
+                            stack.enter_context(page_txn.page_lock(self.pages_dir, lock_id))
+                        current_rev = page_editor.revision(self.pages_dir, app_id)
+                        if current_rev != plan["expected_revision"]:
+                            raise BuilderError("revision_conflict", 409, app_id=app_id, current_revision=current_rev)
+                        current_ov_rev = page_editor.revision(self.pages_dir, "overview")
+                        if current_ov_rev != ov_patch["expected_revision"]:
+                            raise BuilderError(
+                                "revision_conflict", 409, page_id="overview",
+                                current_revision=current_ov_rev,
+                                message="总览页面已被并发修改，请重新预览后再发布",
+                            )
+                        page_txn.backup_state(self.pages_dir, app_id)
+                        page_txn.backup_state(self.pages_dir, "overview")
+                        _atomic_write(txn_path, json.dumps({
+                            "mode": "patch_two_page",
+                            "app_id": app_id,
+                            "pages": [app_id, "overview"],
+                        }, ensure_ascii=False))
+                        try:
+                            page_txn.commit_state(self.pages_dir, app_id, compiled["compiled_files"])
+                            if fault_hook:
+                                fault_hook("after_app_commit")
+                            page_txn.commit_state(self.pages_dir, "overview", ov_patch["compiled_files"])
+                            if fault_hook:
+                                fault_hook("after_overview_commit")
+                        except Exception as exc:
+                            page_txn.restore_backup(self.pages_dir, app_id)
+                            page_txn.restore_backup(self.pages_dir, "overview")
+                            (self.pages_dir / app_id / page_txn.TXN_NAME).unlink(missing_ok=True)
+                            (self.pages_dir / "overview" / page_txn.TXN_NAME).unlink(missing_ok=True)
+                            txn_path.unlink(missing_ok=True)
+                            if isinstance(exc, BuilderError):
+                                raise
+                            raise BuilderError("publish_failed", 500, message=f"双页发布失败并已回滚：{exc}") from exc
+                        txn_path.unlink(missing_ok=True)
+
+                    self.page_store.get_def(app_id)
+                    self.page_store.get_def("overview")
+                    config_rev = page_editor.revision(self.pages_dir, app_id)
+                    ov_rev = page_editor.revision(self.pages_dir, "overview")
+                    response = {
+                        "ok": True,
+                        "mode": "patch",
+                        "app_id": app_id,
+                        "route": compiled["route"],
+                        "label": compiled["label"],
+                        "config_revision": config_rev,
+                        "overview_revision": ov_rev,
+                        "affected_pages": [app_id, "overview"],
+                        "summary": f"已原子更新 {compiled['label']} 与总览",
+                        "request_id": req_id,
+                    }
+                    receipts_doc["receipts"][rkey] = {"plan_id": pid, "response": response}
+                    _atomic_write(
+                        self.instance_dir / ".builder_receipts.json",
+                        json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n",
+                    )
+                    if getattr(self.db, "event_bus", None) is not None:
+                        self.db._publish("pages_changed", {"app_id": app_id, "route": compiled["route"], "affected_pages": [app_id, "overview"]})
+                    return response
+
                 current_rev = page_editor.revision(self.pages_dir, app_id)
                 if current_rev != plan["expected_revision"]:
                     raise BuilderError("revision_conflict", 409, app_id=app_id, current_revision=current_rev)
@@ -914,6 +1215,7 @@ class BuilderService:
                     "route": compiled["route"],
                     "label": compiled["label"],
                     "config_revision": config_rev,
+                    "affected_pages": [app_id],
                     "summary": f"已更新应用 {compiled['label']}（{compiled['route']}）",
                     "request_id": req_id,
                 }
@@ -923,7 +1225,7 @@ class BuilderService:
                     json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n",
                 )
                 if getattr(self.db, "event_bus", None) is not None:
-                    self.db._publish("pages_changed", {"app_id": app_id, "route": compiled["route"]})
+                    self.db._publish("pages_changed", {"app_id": app_id, "route": compiled["route"], "affected_pages": [app_id]})
                 return response
 
             if not can_create_dataset(principal):

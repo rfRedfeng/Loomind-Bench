@@ -5,7 +5,7 @@ export function useLiveRefresh(refresh:()=>void,enabled=true){
  useEffect(()=>{
   if(!enabled)return;
   let stopped=false,controller:AbortController|undefined,retry:number|undefined,queued:number|undefined,attempt=0;
-  const schedule=()=>{if(document.visibilityState!=='visible'||queued!==undefined)return;queued=window.setTimeout(()=>{queued=undefined;refresh();},180);};
+  const schedule=()=>{if(document.visibilityState!=='visible'||queued!==undefined)return;queued=window.setTimeout(()=>{queued=undefined;window.dispatchEvent(new CustomEvent('loomind:live-update'));refresh();},180);};
   const connect=async()=>{
    if(stopped||document.visibilityState!=='visible')return;
    controller?.abort();controller=new AbortController();

@@ -179,6 +179,27 @@ export async function aggregateDataset(
   return parseJsonOrThrow<DatasetAggregateResult>(response);
 }
 
+export type ViewRefResult = {
+  ok: boolean;
+  app_id: string;
+  view_id: string;
+  app_label: string;
+  app_route: string;
+  source: string;
+  dataset_revision: number;
+  metric: DatasetAggregateResult['data'];
+};
+
+export async function readViewRef(appId: string, viewId: string): Promise<ViewRefResult> {
+  const qs = new URLSearchParams({ app_id: appId, view_id: viewId });
+  const response = await fetch(`/api/v1/builder/view-ref?${qs.toString()}`, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { Accept: 'application/json' },
+  });
+  return parseJsonOrThrow<ViewRefResult>(response);
+}
+
 export async function executeDatasetAction(
   resourceId: string,
   payload: {

@@ -1,0 +1,171 @@
+/** Unified Action Bridge for File-First dataset operations. */
+
+export type DatasetRecord = {
+  id: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  fields: Record<string, unknown>;
+};
+
+export type DatasetDefinition = {
+  id: string;
+  dataset_id: string;
+  label: string;
+  storage_kind: string;
+  fields: Array<{
+    id: string;
+    type: string;
+    role?: string;
+    required?: boolean;
+    default?: unknown;
+    maxLength?: number;
+  }>;
+  operations: string[];
+  availableOperations: string[];
+};
+
+export type DatasetReadResult = {
+  ok: boolean;
+  resource: string;
+  dataset_revision: number;
+  data: {
+    records: DatasetRecord[];
+    total: number;
+    offset: number;
+    limit: number;
+    has_more: boolean;
+  };
+};
+
+export type DatasetAggregateResult = {
+  ok: boolean;
+  resource: string;
+  dataset_revision: number;
+  data: {
+    op: 'count' | 'ratio';
+    count?: number;
+    field?: string;
+    matched?: number;
+    total: number;
+    ratio?: number | null;
+    percent?: number | null;
+    defined: boolean;
+    label: string;
+  };
+};
+
+export class ActionError extends Error {
+  status: number;
+  reason: string;
+  currentRevision?: number;
+  currentRecord?: DatasetRecord;
+
+  constructor(
+    message: string,
+    status: number,
+    reason: string,
+    extra?: { currentRevision?: number; currentRecord?: DatasetRecord },
+  ) {
+    super(message);
+    this.name = 'ActionError';
+    this.status = status;
+    this.reason = reason;
+    this.currentRevision = extra?.currentRevision;
+    this.currentRecord = extra?.currentRecord;
+  }
+}
+
+export function newRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+async function parseJsonOrThrow<T>(response: Response): Promise<T> {
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok || payload?.ok === false) {
+    const reason = String(payload?.reason || `http_${response.status}`);
+    const message = String(
+      payload?.message || payload?.detail || `请求失败（${response.status}）`,
+    );
+    throw new ActionError(message, response.status, reason, {
+      currentRevision: typeof payload?.current_revision === 'number' ? payload.current_revision : undefined,
+      currentRecord: payload?.current_record as DatasetRecord | undefined,
+    });
+  }
+  return payload as T;
+}
+
+export async function describeDataset(resourceId: string): Promise<DatasetDefinition> {
+  const response = await fetch(`/api/v1/data/${encodeURIComponent(resourceId)}/definition`, {
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' },
+  });
+  const payload = await parseJsonOrThrow<{ ok: boolean; resource: DatasetDefinition }>(response);
+  return payload.resource;
+}
+
+export async function readDataset(
+  resourceId: string,
+  params?: { q?: string; offset?: number; limit?: number },
+): Promise<DatasetReadResult> {
+  const qs = new URLSearchParams();
+  if (params?.q) qs.set('q', params.q);
+  if (params?.offset !== undefined) qs.set('offset', String(params.offset));
+  if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+  const suffix = qs.toString() ? `?${qs.toString()}` : '';
+  const response = await fetch(`/api/v1/data/${encodeURIComponent(resourceId)}${suffix}`, {
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json' },
+  });
+  return parseJsonOrThrow<DatasetReadResult>(response);
+}
+
+export async function aggregateDataset(
+  resourceId: string,
+  payload: { op: 'count' | 'ratio'; field?: string; label?: string },
+): Promise<DatasetAggregateResult> {
+  const response = await fetch(`/api/v1/data/${encodeURIComponent(resourceId)}/operations`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'X-Loomind-CSRF': '1',
+    },
+    body: JSON.stringify({ operation: 'aggregate', data: payload }),
+  });
+  return parseJsonOrThrow<DatasetAggregateResult>(response);
+}
+
+export async function executeDatasetAction(
+  resourceId: string,
+  payload: {
+    operation: 'create' | 'update' | 'delete';
+    id?: string;
+    expected_revision?: number;
+    request_id: string;
+    data?: Record<string, unknown>;
+  },
+): Promise<{
+  ok: boolean;
+  id: string;
+  revision: number;
+  dataset_revision: number;
+  request_id: string;
+  data: DatasetRecord;
+}> {
+  const response = await fetch(`/api/v1/data/${encodeURIComponent(resourceId)}/operations`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'X-Loomind-CSRF': '1',
+    },
+    body: JSON.stringify(payload),
+  });
+  return parseJsonOrThrow(response);
+}

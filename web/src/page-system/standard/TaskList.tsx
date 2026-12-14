@@ -1,0 +1,422 @@
+import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import type { ComponentProps } from '../types';
+import { Empty, ErrorBox, Loading } from '../../components/States';
+import {
+  ActionError,
+  aggregateDataset,
+  describeDataset,
+  executeDatasetAction,
+  newRequestId,
+  readDataset,
+  type DatasetAggregateResult,
+  type DatasetDefinition,
+  type DatasetRecord,
+} from '../actions';
+import {
+  clearCreateDraft,
+  clearRecordDraft,
+  setCreateDraft,
+  setRecordConflict,
+  setRecordDraft,
+  useCreateDraft,
+  useRecordDraft,
+} from '../appStore';
+import '../styles/tasks.css';
+
+function TaskRow({
+  source,
+  record,
+  titleField,
+  completedField,
+  canUpdate,
+  canDelete,
+  onChanged,
+  onError,
+}: {
+  source: string;
+  record: DatasetRecord;
+  titleField: string;
+  completedField: string;
+  canUpdate: boolean;
+  canDelete: boolean;
+  onChanged: () => void;
+  onError: (msg: string) => void;
+}) {
+  const draft = useRecordDraft(source, record.id);
+  const [busy, setBusy] = useState(false);
+
+  const title = String(record.fields[titleField] ?? '');
+  const completed = Boolean(record.fields[completedField]);
+  const isEditing = Boolean(draft);
+
+  const toggleCompleted = async () => {
+    if (!canUpdate || busy) return;
+    setBusy(true);
+    onError('');
+    const requestId = newRequestId();
+    try {
+      await executeDatasetAction(source, {
+        operation: 'update',
+        id: record.id,
+        expected_revision: record.revision,
+        request_id: requestId,
+        data: { [completedField]: !completed },
+      });
+      onChanged();
+    } catch (err) {
+      if (err instanceof ActionError && err.status === 409) {
+        onError('该条目已被其他会话修改，已刷新最新状态。');
+        onChanged();
+      } else {
+        onError((err as Error).message || '更新状态失败');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const beginEdit = () => {
+    if (!canUpdate) return;
+    onError('');
+    setRecordDraft(source, record.id, {
+      fields: { [titleField]: title },
+      baseRevision: record.revision,
+      dirty: false,
+    });
+  };
+
+  const saveEdit = async (event: FormEvent, overrideRevision?: number) => {
+    event.preventDefault();
+    if (!canUpdate || !draft || busy) return;
+    const nextTitle = String(draft.fields[titleField] ?? '').trim();
+    if (!nextTitle) {
+      onError('任务标题不能为空。');
+      return;
+    }
+    const requestId = draft.pendingRequestId || newRequestId();
+    setRecordDraft(source, record.id, { ...draft, pendingRequestId: requestId });
+    setBusy(true);
+    onError('');
+    try {
+      await executeDatasetAction(source, {
+        operation: 'update',
+        id: record.id,
+        expected_revision: overrideRevision ?? draft.baseRevision,
+        request_id: requestId,
+        data: { [titleField]: nextTitle },
+      });
+      clearRecordDraft(source, record.id);
+      onChanged();
+    } catch (err) {
+      if (err instanceof ActionError && err.status === 409) {
+        setRecordConflict(source, record.id, {
+          currentRevision: err.currentRevision ?? record.revision,
+          currentRecord: err.currentRecord,
+        });
+        onError('保存时发生版本冲突，您的草稿已保留。');
+      } else {
+        onError((err as Error).message || '保存失败，可重试提交。');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!canDelete || busy) return;
+    setBusy(true);
+    onError('');
+    try {
+      await executeDatasetAction(source, {
+        operation: 'delete',
+        id: record.id,
+        expected_revision: record.revision,
+        request_id: newRequestId(),
+      });
+      clearRecordDraft(source, record.id);
+      onChanged();
+    } catch (err) {
+      if (err instanceof ActionError && err.status === 409) {
+        onError('该条目版本已变化，已刷新最新列表。');
+        onChanged();
+      } else {
+        onError((err as Error).message || '删除失败');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <li className={`task-list-item ${completed ? 'is-done' : ''}`}>
+      <div className="task-row-main">
+        <input
+          type="checkbox"
+          className="task-checkbox"
+          checked={completed}
+          disabled={!canUpdate || busy}
+          aria-label={`标记「${title}」为${completed ? '未完成' : '已完成'}`}
+          onChange={toggleCompleted}
+        />
+
+        {isEditing ? (
+          <form className="task-inline-form" onSubmit={(e) => void saveEdit(e)} aria-busy={busy}>
+            <input
+              type="text"
+              className="input task-inline-input"
+              required
+              enterKeyHint="done"
+              autoComplete="off"
+              aria-label="编辑任务标题"
+              value={String(draft?.fields[titleField] ?? '')}
+              onChange={(e) => {
+                if (!draft) return;
+                setRecordDraft(source, record.id, {
+                  ...draft,
+                  fields: { ...draft.fields, [titleField]: e.target.value },
+                  dirty: true,
+                  pendingRequestId: undefined,
+                });
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.preventDefault();
+                  clearRecordDraft(source, record.id);
+                }
+              }}
+            />
+            <div className="task-row-actions">
+              <button type="submit" className="btn-primary text-xs" disabled={busy}>
+                {busy ? '保存中…' : '保存'}
+              </button>
+              <button
+                type="button"
+                className="btn text-xs"
+                disabled={busy}
+                onClick={() => clearRecordDraft(source, record.id)}
+              >
+                取消
+              </button>
+            </div>
+          </form>
+        ) : (
+          <>
+            <span className="task-title">{title}</span>
+            {(canUpdate || canDelete) && (
+              <div className="task-row-actions">
+                {canUpdate && (
+                  <button type="button" className="btn text-xs" disabled={busy} onClick={beginEdit}>
+                    编辑
+                  </button>
+                )}
+                {canDelete && (
+                  <button
+                    type="button"
+                    className="btn text-xs text-bad"
+                    disabled={busy}
+                    onClick={() => void handleDelete()}
+                  >
+                    删除
+                  </button>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+
+      {draft?.conflict && (
+        <div role="alert" className="task-conflict-box">
+          <p>
+            服务端最新版本（r{draft.conflict.currentRevision}）：
+            <strong>{String(draft.conflict.currentRecord?.fields?.[titleField] ?? title)}</strong>
+          </p>
+          <div className="task-row-actions">
+            <button
+              type="button"
+              className="btn-primary text-xs"
+              disabled={busy}
+              onClick={(e) => void saveEdit(e, draft.conflict!.currentRevision)}
+            >
+              保留草稿并基于最新版保存
+            </button>
+            <button
+              type="button"
+              className="btn text-xs"
+              disabled={busy}
+              onClick={() => {
+                clearRecordDraft(source, record.id);
+                onChanged();
+              }}
+            >
+              采用最新版
+            </button>
+          </div>
+        </div>
+      )}
+    </li>
+  );
+}
+
+export default function TaskList({ config }: ComponentProps) {
+  const source = String(config.source || '').trim();
+  const titleField = String(config.titleField || 'title');
+  const completedField = String(config.completedField || 'completed');
+  const configuredActions = Array.isArray(config.actions)
+    ? config.actions.map(String)
+    : ['create', 'update'];
+
+  const [definition, setDefinition] = useState<DatasetDefinition | null>(null);
+  const [records, setRecords] = useState<DatasetRecord[]>([]);
+  const [total, setTotal] = useState(0);
+  const [ratio, setRatio] = useState<DatasetAggregateResult['data'] | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [actionError, setActionError] = useState('');
+  const [creating, setCreating] = useState(false);
+
+  const createDraft = useCreateDraft(source);
+  const newTitle = String(createDraft?.fields[titleField] ?? '');
+
+  const loadAll = useCallback(async () => {
+    if (!source) {
+      setLoadError('未配置数据来源 source。');
+      setLoading(false);
+      return;
+    }
+    try {
+      const [def, list, agg] = await Promise.all([
+        describeDataset(source),
+        readDataset(source, { limit: 200 }),
+        aggregateDataset(source, { op: 'ratio', field: completedField, label: '完成率' }),
+      ]);
+      setDefinition(def);
+      setRecords(list.data.records);
+      setTotal(list.data.total);
+      setRatio(agg.data);
+      setLoadError('');
+    } catch (err) {
+      setLoadError((err as Error).message || '加载任务失败');
+    } finally {
+      setLoading(false);
+    }
+  }, [source, completedField]);
+
+  useEffect(() => {
+    setLoading(true);
+    void loadAll();
+  }, [loadAll]);
+
+  const available = new Set(definition?.availableOperations || []);
+  const canCreate = configuredActions.includes('create') && available.has('create');
+  const canUpdate = configuredActions.includes('update') && available.has('update');
+  const canDelete = configuredActions.includes('delete') && available.has('delete');
+  const readOnly = Boolean(definition) && !canCreate && !canUpdate && !canDelete;
+
+  const handleCreate = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!canCreate || creating) return;
+    const trimmed = newTitle.trim();
+    if (!trimmed) {
+      setActionError('请输入任务标题。');
+      return;
+    }
+    const requestId = createDraft?.pendingRequestId || newRequestId();
+    setCreateDraft(source, {
+      fields: { [titleField]: newTitle },
+      pendingRequestId: requestId,
+    });
+    setCreating(true);
+    setActionError('');
+    try {
+      await executeDatasetAction(source, {
+        operation: 'create',
+        request_id: requestId,
+        data: { [titleField]: trimmed, [completedField]: false },
+      });
+      clearCreateDraft(source);
+      await loadAll();
+    } catch (err) {
+      setActionError((err as Error).message || '新增任务失败，可重试提交。');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  if (loading && !definition) return <Loading what="载入任务" />;
+  if (loadError && !definition) return <ErrorBox message={loadError} onRetry={() => void loadAll()} />;
+
+  return (
+    <div className="task-list-shell">
+      <div className="task-summary">
+        <span className="task-summary-count tabular-nums">共 {total} 条</span>
+        {ratio?.defined && ratio.percent !== null && ratio.percent !== undefined ? (
+          <div className="task-summary-progress">
+            <progress value={ratio.matched ?? 0} max={Math.max(1, ratio.total)} aria-label="任务完成进度" />
+            <span className="tabular-nums">
+              {ratio.matched}/{ratio.total}（{Math.round(ratio.percent)}%）
+            </span>
+          </div>
+        ) : (
+          <span className="text-xs text-dim">完成率：—</span>
+        )}
+        {readOnly && <span className="chip">只读</span>}
+      </div>
+
+      {loadError && (
+        <p role="status" className="text-xs text-bad">
+          刷新失败（{loadError}），当前显示上次已加载内容。
+        </p>
+      )}
+      {actionError && (
+        <p role="alert" className="text-xs text-bad">
+          {actionError}
+        </p>
+      )}
+
+      {canCreate && (
+        <form className="task-create-form" onSubmit={(e) => void handleCreate(e)} aria-busy={creating}>
+          <input
+            type="text"
+            className="input"
+            required
+            enterKeyHint="done"
+            autoComplete="off"
+            aria-label="新增任务"
+            placeholder="输入新的待办任务…"
+            value={newTitle}
+            onChange={(e) =>
+              setCreateDraft(source, {
+                fields: { [titleField]: e.target.value },
+                pendingRequestId: undefined,
+              })
+            }
+          />
+          <button type="submit" className="btn-primary shrink-0" disabled={creating}>
+            {creating ? '添加中…' : '添加'}
+          </button>
+        </form>
+      )}
+
+      {records.length === 0 ? (
+        <Empty>尚无任务。</Empty>
+      ) : (
+        <ul className="task-list">
+          {records.map((rec) => (
+            <TaskRow
+              key={rec.id}
+              source={source}
+              record={rec}
+              titleField={titleField}
+              completedField={completedField}
+              canUpdate={canUpdate}
+              canDelete={canDelete}
+              onChanged={() => void loadAll()}
+              onError={setActionError}
+            />
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

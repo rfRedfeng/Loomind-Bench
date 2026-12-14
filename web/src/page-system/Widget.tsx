@@ -25,6 +25,9 @@ export default function Widget({ instance, page, bindings, auto, showSample, ref
         return <Loading what="加载组件"/>;
     const View = entry.render;
     const config = instance.props || {};
+    if (entry.inputs && Object.keys(entry.inputs).length === 0) {
+        return <View inputs={{}} data={undefined} config={config} autoHeight={auto} refresh={refresh} reload={refresh} writeData={write}/>;
+    }
     const sample = standardSamples[instance.type];
     if (!Object.keys(bindings).length) {
         if (showSample && Object.prototype.hasOwnProperty.call(standardSamples, instance.type)) {

@@ -1,0 +1,139 @@
+.task-list-shell {
+  container-type: inline-size;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.task-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-size: 13px;
+}
+
+.task-summary-count {
+  font-weight: 600;
+}
+
+.task-summary-progress {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: rgb(var(--c-dim));
+  font-size: 12px;
+}
+
+.task-summary-progress progress {
+  width: 96px;
+  height: 8px;
+}
+
+.task-create-form {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.task-create-form .input {
+  min-width: 0;
+  flex: 1;
+}
+
+.task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.task-list-item {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 56px;
+  border: 1px solid rgb(var(--c-line));
+  border-radius: 10px;
+  padding: 10px 12px;
+  background: rgb(var(--c-panel2) / .45);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.task-row-main {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.task-checkbox {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.task-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.task-list-item.is-done .task-title {
+  color: rgb(var(--c-dim));
+  text-decoration: line-through;
+}
+
+.task-inline-form {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  gap: 8px;
+  align-items: center;
+}
+
+.task-inline-input {
+  flex: 1;
+  min-width: 0;
+}
+
+.task-row-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.task-conflict-box {
+  border-left: 3px solid rgb(var(--c-bad));
+  background: rgb(var(--c-bad) / .08);
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+@container (max-width: 480px) {
+  .task-create-form,
+  .task-inline-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .task-row-main {
+    flex-wrap: wrap;
+  }
+
+  .task-row-actions {
+    width: 100%;
+    justify-content: flex-end;
+  }
+}

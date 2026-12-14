@@ -10,9 +10,10 @@ import MasterDetail from './standard/MasterDetail';
 import Heatmap from './standard/Heatmap';
 import StackedBars from './standard/StackedBars';
 import Tiles from './standard/Tiles';
+import TaskList from './standard/TaskList';
 export { formatValue } from './standard/format';
 
-const views = {Metric,Markdown,DataTable,BarChart,Progress,StatusList,Card,List,Timeline,Calendar,Detail,MasterDetail,Heatmap,StackedBars,Tiles};
+const views = {Metric,Markdown,DataTable,BarChart,Progress,StatusList,Card,List,Timeline,Calendar,Detail,MasterDetail,Heatmap,StackedBars,Tiles,TaskList};
 
 /** A single capability manifest is shared by the catalogue and backend. */
 export const standard: ComponentRegistration[] = manifest.components.map(entry => ({...entry,render:views[entry.id as keyof typeof views]})) as unknown as ComponentRegistration[];

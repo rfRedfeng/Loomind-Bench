@@ -1,0 +1,878 @@
+"""File-first transactional Core dataset engine (zero SQLite dependency).
+
+Supported local filesystems:
+    POSIX local filesystems (Linux, macOS, WSL) that provide ``fcntl.flock``
+    advisory locks, atomic ``os.replace`` within a directory, and ``os.fsync``
+    for files and parent directories. Network filesystems without reliable
+    ``flock`` or atomic rename semantics are not supported.
+
+Storage layout per dataset (``<datasets_root>/<dataset_id>/``):
+    schema.json      Dataset contract (fields, types, semantic roles, operations)
+    records.json     Structured records, monotonic ``seq``, and ``dataset_revision``
+    receipts.json    Per-principal idempotency ledger (30-day TTL, pruned on write)
+    .lock            Directory-scoped ``fcntl.flock`` lock file
+    .backup/         Pre-commit snapshot + ``OK`` marker for crash recovery
+    .txn             Active commit marker containing target file SHA-256 digests
+"""
+from __future__ import annotations
+
+import contextlib
+from datetime import datetime, timezone
+import fcntl
+import hashlib
+import json
+import math
+import os
+import re
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Optional
+
+from loomind_bench.core.identity import Principal
+
+RESOURCE_PREFIX = "dataset."
+DATASET_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
+RECORD_ID_RE = re.compile(r"^(?:rec|ent)-[0-9]{4,}$")
+FIELD_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+
+READ_OPERATIONS = frozenset({"describe", "read", "aggregate"})
+WRITE_OPERATIONS = frozenset({"create", "update", "delete"})
+ALL_OPERATIONS = READ_OPERATIONS | WRITE_OPERATIONS
+
+SUPPORTED_STORAGE_KINDS = frozenset({"records"})
+FIELD_TYPES = frozenset({"text", "boolean", "number", "markdown", "datetime", "ref"})
+FIELD_ROLES = frozenset({"title", "completed", "status", "body", "timestamp", "parent_ref"})
+
+RECEIPT_TTL_SECONDS = 30 * 24 * 60 * 60
+MANAGED_FILES = ("schema.json", "records.json", "receipts.json")
+LOCK_NAME = ".lock"
+BACKUP_DIR = ".backup"
+TXN_NAME = ".txn"
+
+
+class DatasetError(Exception):
+    """Domain error with machine-readable reason, HTTP status, and details."""
+
+    def __init__(self, reason: str, status: int, **details: Any):
+        self.reason = reason
+        self.status = status
+        self.details = details
+        super().__init__(details.get("message") or reason)
+
+
+def is_dataset_resource(resource_id: str) -> bool:
+    return isinstance(resource_id, str) and resource_id.startswith(RESOURCE_PREFIX)
+
+
+def parse_dataset_id(resource_id: str) -> str:
+    if not is_dataset_resource(resource_id):
+        raise DatasetError("invalid_dataset_id", 422, resource=resource_id)
+    dataset_id = resource_id[len(RESOURCE_PREFIX):]
+    validate_dataset_id(dataset_id)
+    return dataset_id
+
+
+def validate_dataset_id(dataset_id: str) -> str:
+    if not isinstance(dataset_id, str) or not DATASET_ID_RE.fullmatch(dataset_id):
+        raise DatasetError(
+            "invalid_dataset_id",
+            422,
+            dataset_id=dataset_id,
+            message="数据集 ID 必须以小写字母开头，只包含小写字母、数字、_ 或 -，长度不超过 40",
+        )
+    return dataset_id
+
+
+def can_create_dataset(principal: Principal) -> bool:
+    """Only write-capable workspace/admin/creator principals may create datasets."""
+    return "write" in principal.permissions and (
+        "*" in principal.resource_grants or "datasets:create" in principal.resource_grants
+    )
+
+
+def _iso_now(ts: Optional[float] = None) -> str:
+    dt = datetime.fromtimestamp(time.time() if ts is None else ts, tz=timezone.utc)
+    return dt.isoformat().replace("+00:00", "Z")
+
+
+def _canonical_json(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _sha256_text(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _fsync_dir(directory: Path) -> None:
+    fd = os.open(str(directory), os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+        _fsync_dir(path.parent)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _reject_symlinks(path: Path, root: Path) -> None:
+    if root.is_symlink():
+        raise DatasetError("path_escape", 403, path=str(root), message="禁止使用符号链接作为数据集根目录")
+    cur = path
+    root_abs = os.path.abspath(str(root))
+    while True:
+        if cur.is_symlink():
+            raise DatasetError("path_escape", 403, path=str(cur), message="禁止数据集目录或文件使用符号链接")
+        if os.path.abspath(str(cur)) == root_abs or cur == cur.parent:
+            break
+        cur = cur.parent
+
+
+def _safe_dataset_dir(root: Path, dataset_id: str) -> Path:
+    validate_dataset_id(dataset_id)
+    ds_dir = root / dataset_id
+    _reject_symlinks(ds_dir, root)
+    root_resolved = root.resolve()
+    ds_resolved = ds_dir.resolve()
+    if not ds_resolved.is_relative_to(root_resolved):
+        raise DatasetError("path_escape", 403, dataset_id=dataset_id)
+    for name in (*MANAGED_FILES, LOCK_NAME, TXN_NAME, BACKUP_DIR):
+        candidate = ds_dir / name
+        if candidate.is_symlink():
+            raise DatasetError("path_escape", 403, path=str(candidate))
+    return ds_dir
+
+
+def _read_json_file(path: Path, resource: str) -> Dict[str, Any]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise DatasetError("resource_corrupt", 500, resource=resource, message=str(exc)) from exc
+    if not isinstance(raw, dict):
+        raise DatasetError("resource_corrupt", 500, resource=resource, message="顶层必须是 JSON 对象")
+    return raw
+
+
+def _validate_schema_definition(raw: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(raw, dict):
+        raise DatasetError("validation_failed", 422, message="schema 必须是对象")
+    dataset_id = validate_dataset_id(str(raw.get("id") or ""))
+    label = raw.get("label")
+    if not isinstance(label, str) or not label.strip():
+        raise DatasetError("validation_failed", 422, message="label 必须是非空字符串")
+    storage_kind = raw.get("storage_kind", "records")
+    if storage_kind not in SUPPORTED_STORAGE_KINDS:
+        raise DatasetError(
+            "validation_failed",
+            422,
+            storage_kind=storage_kind,
+            message=f"暂不支持的 storage_kind: {storage_kind}",
+        )
+    raw_fields = raw.get("fields")
+    if not isinstance(raw_fields, list) or not raw_fields:
+        raise DatasetError("validation_failed", 422, message="fields 必须是非空数组")
+
+    seen_ids: set[str] = set()
+    fields: List[Dict[str, Any]] = []
+    for item in raw_fields:
+        if not isinstance(item, dict):
+            raise DatasetError("validation_failed", 422, message="field 定义必须是对象")
+        fid = item.get("id")
+        if not isinstance(fid, str) or not FIELD_ID_RE.fullmatch(fid):
+            raise DatasetError("validation_failed", 422, field=fid, message=f"无效字段 ID: {fid!r}")
+        if fid in seen_ids:
+            raise DatasetError("validation_failed", 422, field=fid, message=f"字段 ID 重复: {fid}")
+        seen_ids.add(fid)
+
+        ftype = item.get("type")
+        if ftype not in FIELD_TYPES:
+            raise DatasetError("validation_failed", 422, field=fid, message=f"无效字段类型: {ftype!r}")
+
+        normalized: Dict[str, Any] = {"id": fid, "type": ftype}
+        if "role" in item and item["role"] is not None:
+            if item["role"] not in FIELD_ROLES:
+                raise DatasetError("validation_failed", 422, field=fid, message=f"无效字段角色: {item['role']!r}")
+            normalized["role"] = item["role"]
+        if "required" in item:
+            if type(item["required"]) is not bool:
+                raise DatasetError("validation_failed", 422, field=fid, message="required 必须是布尔值")
+            normalized["required"] = item["required"]
+        if "maxLength" in item and item["maxLength"] is not None:
+            if type(item["maxLength"]) is not int or item["maxLength"] < 1:
+                raise DatasetError("validation_failed", 422, field=fid, message="maxLength 必须是正整数")
+            normalized["maxLength"] = item["maxLength"]
+        if "ref_target" in item and item["ref_target"] is not None:
+            normalized["ref_target"] = str(item["ref_target"])
+        if "default" in item:
+            _validate_field_value(normalized, item["default"])
+            normalized["default"] = item["default"]
+        fields.append(normalized)
+
+    allowed_ops = raw.get("allowed_operations", ["describe", "read", "aggregate", "create", "update", "delete"])
+    if not isinstance(allowed_ops, list) or any(op not in ALL_OPERATIONS for op in allowed_ops):
+        raise DatasetError("validation_failed", 422, message="allowed_operations 包含未知操作")
+
+    return {
+        "id": dataset_id,
+        "label": label.strip(),
+        "version": int(raw.get("version") or 1),
+        "storage_kind": storage_kind,
+        "fields": fields,
+        "allowed_operations": list(dict.fromkeys(allowed_ops)),
+    }
+
+
+def _validate_field_value(field_def: Dict[str, Any], value: Any) -> Any:
+    fid = field_def["id"]
+    ftype = field_def["type"]
+    if value is None:
+        if field_def.get("required"):
+            raise DatasetError("validation_failed", 422, field=fid, message=f"字段 {fid} 不能为空")
+        return None
+    if ftype in ("text", "markdown", "datetime", "ref"):
+        if not isinstance(value, str):
+            raise DatasetError("validation_failed", 422, field=fid, message=f"字段 {fid} 必须是字符串")
+        if field_def.get("required") and not value.strip():
+            raise DatasetError("validation_failed", 422, field=fid, message=f"字段 {fid} 不能为空")
+        max_len = field_def.get("maxLength")
+        if max_len is not None and len(value) > max_len:
+            raise DatasetError("validation_failed", 422, field=fid, message=f"字段 {fid} 长度超过 {max_len}")
+        return value
+    if ftype == "boolean":
+        if type(value) is not bool:
+            raise DatasetError("validation_failed", 422, field=fid, message=f"字段 {fid} 必须是布尔值")
+        return value
+    if ftype == "number":
+        if type(value) is bool or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise DatasetError("validation_failed", 422, field=fid, message=f"字段 {fid} 必须是有限数字")
+        return value
+    raise DatasetError("validation_failed", 422, field=fid, message=f"不支持的字段类型: {ftype}")
+
+
+def _validate_record_fields(schema: Dict[str, Any], payload: Any, *, partial: bool) -> Dict[str, Any]:
+    if not isinstance(payload, dict):
+        raise DatasetError("validation_failed", 422, message="data 必须是对象")
+    by_id = {f["id"]: f for f in schema["fields"]}
+    unknown = sorted(k for k in payload if k not in by_id)
+    if unknown:
+        raise DatasetError("validation_failed", 422, errors=[{"path": f"/data/{k}", "message": "unknown field"} for k in unknown])
+    if partial and not payload:
+        raise DatasetError("validation_failed", 422, message="update 的 data 不能为空对象")
+
+    out: Dict[str, Any] = {}
+    for fid, fdef in by_id.items():
+        if fid in payload:
+            out[fid] = _validate_field_value(fdef, payload[fid])
+        elif not partial:
+            if "default" in fdef:
+                out[fid] = fdef["default"]
+            elif fdef.get("required"):
+                raise DatasetError("validation_failed", 422, field=fid, message=f"缺少必填字段 {fid}")
+    return out
+
+
+class DatasetStore:
+    """File-first dataset storage engine with flock + backup/.txn crash recovery."""
+
+    def __init__(self, datasets_dir: Path):
+        self.datasets_dir = Path(datasets_dir)
+
+    def _ensure_root(self) -> None:
+        if self.datasets_dir.is_symlink():
+            raise DatasetError("path_escape", 403, path=str(self.datasets_dir))
+        self.datasets_dir.mkdir(parents=True, exist_ok=True)
+
+    @contextlib.contextmanager
+    def _locked(self, ds_dir: Path, *, exclusive: bool) -> Iterator[None]:
+        ds_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = ds_dir / LOCK_NAME
+        if lock_path.is_symlink():
+            raise DatasetError("path_escape", 403, path=str(lock_path))
+        mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH
+        with lock_path.open("a+", encoding="utf-8") as fh:
+            fcntl.flock(fh, mode)
+            try:
+                if exclusive:
+                    self._recover_locked(ds_dir)
+                elif (ds_dir / TXN_NAME).exists():
+                    # Upgrade to exclusive lock so readers never observe a half-commit.
+                    fcntl.flock(fh, fcntl.LOCK_UN)
+                    fcntl.flock(fh, fcntl.LOCK_EX)
+                    try:
+                        self._recover_locked(ds_dir)
+                    finally:
+                        fcntl.flock(fh, fcntl.LOCK_UN)
+                    fcntl.flock(fh, fcntl.LOCK_SH)
+                yield
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+
+    def _backup_locked(self, ds_dir: Path) -> None:
+        bdir = ds_dir / BACKUP_DIR
+        bdir.mkdir(parents=True, exist_ok=True)
+        ok_marker = bdir / "OK"
+        ok_marker.unlink(missing_ok=True)
+        for name in MANAGED_FILES:
+            src = ds_dir / name
+            dst = bdir / name
+            if src.exists():
+                _atomic_write(dst, src.read_text(encoding="utf-8"))
+            else:
+                dst.unlink(missing_ok=True)
+        _atomic_write(ok_marker, "1\n")
+
+    def _recover_locked(self, ds_dir: Path) -> Optional[Dict[str, Any]]:
+        txn_path = ds_dir / TXN_NAME
+        if not txn_path.exists():
+            return None
+        bdir = ds_dir / BACKUP_DIR
+        if not (bdir / "OK").is_file():
+            raise DatasetError(
+                "recovery_failed",
+                500,
+                dataset=ds_dir.name,
+                message="检测到未完成事务 .txn，但备份标记 .backup/OK 缺失，拒绝返回不一致状态",
+            )
+        restored: List[str] = []
+        for name in MANAGED_FILES:
+            bak = bdir / name
+            dst = ds_dir / name
+            if bak.exists():
+                _atomic_write(dst, bak.read_text(encoding="utf-8"))
+                restored.append(name)
+            elif dst.exists():
+                dst.unlink()
+                restored.append(f"{name}(deleted)")
+        _fsync_dir(ds_dir)
+        txn_path.unlink(missing_ok=True)
+        _fsync_dir(ds_dir)
+        return {"recovered": True, "restored": restored}
+
+    def _commit_files_locked(
+        self,
+        ds_dir: Path,
+        updates: Dict[str, Optional[str]],
+        *,
+        fault_hook: Optional[Callable[[str], None]] = None,
+    ) -> None:
+        self._backup_locked(ds_dir)
+        if fault_hook:
+            fault_hook("after_backup")
+
+        txn_path = ds_dir / TXN_NAME
+        marker = {
+            "dataset": ds_dir.name,
+            "targets": {name: _sha256_text(text) if text is not None else None for name, text in updates.items()},
+        }
+        _atomic_write(txn_path, json.dumps(marker, ensure_ascii=False, indent=2) + "\n")
+        if fault_hook:
+            fault_hook("after_txn_marker")
+
+        ordered_names = [n for n in ("schema.json", "records.json", "receipts.json") if n in updates]
+        try:
+            for idx, name in enumerate(ordered_names):
+                text = updates[name]
+                target = ds_dir / name
+                if text is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    _atomic_write(target, text)
+                if fault_hook:
+                    if idx == 0:
+                        fault_hook("after_first_file")
+                    if name == "receipts.json":
+                        fault_hook("after_receipt")
+            if fault_hook:
+                fault_hook("before_txn_unlink")
+        except Exception as exc:
+            self._recover_locked(ds_dir)
+            raise DatasetError("io_failed", 500, dataset=ds_dir.name, message=f"写入失败并已回滚：{exc}") from exc
+
+        txn_path.unlink(missing_ok=True)
+        _fsync_dir(ds_dir)
+
+    def _existing_dir(self, dataset_id: str) -> Path:
+        self._ensure_root()
+        ds_dir = _safe_dataset_dir(self.datasets_dir, dataset_id)
+        if not (ds_dir / "schema.json").exists():
+            raise DatasetError("dataset_not_found", 404, resource=RESOURCE_PREFIX + dataset_id)
+        return ds_dir
+
+    def create_dataset(
+        self,
+        raw_schema: Dict[str, Any],
+        *,
+        fault_hook: Optional[Callable[[str], None]] = None,
+    ) -> Dict[str, Any]:
+        schema = _validate_schema_definition(raw_schema)
+        dataset_id = schema["id"]
+        self._ensure_root()
+        ds_dir = _safe_dataset_dir(self.datasets_dir, dataset_id)
+        with self._locked(ds_dir, exclusive=True):
+            if (ds_dir / "schema.json").exists():
+                raise DatasetError("dataset_exists", 409, dataset_id=dataset_id)
+            initial_records = {"schema_version": 1, "seq": 0, "dataset_revision": 0, "records": []}
+            initial_receipts = {"schema_version": 1, "receipts": {}}
+            self._commit_files_locked(
+                ds_dir,
+                {
+                    "schema.json": json.dumps(schema, ensure_ascii=False, indent=2) + "\n",
+                    "records.json": json.dumps(initial_records, ensure_ascii=False, indent=2) + "\n",
+                    "receipts.json": json.dumps(initial_receipts, ensure_ascii=False, indent=2) + "\n",
+                },
+                fault_hook=fault_hook,
+            )
+        return self.describe(dataset_id)
+
+    def list_datasets(self) -> List[Dict[str, Any]]:
+        if not self.datasets_dir.exists() or self.datasets_dir.is_symlink():
+            return []
+        out: List[Dict[str, Any]] = []
+        for entry in sorted(self.datasets_dir.iterdir()):
+            if entry.name.startswith(".") or not entry.is_dir() or entry.is_symlink():
+                continue
+            if not (entry / "schema.json").is_file() or not DATASET_ID_RE.fullmatch(entry.name):
+                continue
+            out.append(self.describe(entry.name))
+        return out
+
+    def describe(self, dataset_id: str) -> Dict[str, Any]:
+        ds_dir = self._existing_dir(dataset_id)
+        resource = RESOURCE_PREFIX + dataset_id
+        with self._locked(ds_dir, exclusive=False):
+            schema = _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
+        return {
+            "id": resource,
+            "dataset_id": dataset_id,
+            "label": schema["label"],
+            "description": schema["label"],
+            "storage": f"file:{schema['storage_kind']}",
+            "storage_kind": schema["storage_kind"],
+            "version": schema["version"],
+            "fields": schema["fields"],
+            "operations": list(schema["allowed_operations"]),
+        }
+
+    def _filter_records(
+        self,
+        records: List[Dict[str, Any]],
+        filter_map: Optional[Dict[str, Any]],
+        q: Optional[str],
+    ) -> List[Dict[str, Any]]:
+        out = records
+        if filter_map:
+            out = [
+                rec for rec in out
+                if all(rec.get("fields", {}).get(k) == v for k, v in filter_map.items())
+            ]
+        if q and q.strip():
+            needle = q.strip().casefold()
+            out = [
+                rec for rec in out
+                if any(
+                    isinstance(val, str) and needle in val.casefold()
+                    for val in rec.get("fields", {}).values()
+                )
+            ]
+        return out
+
+    def read(
+        self,
+        dataset_id: str,
+        *,
+        record_id: Optional[str] = None,
+        filter_map: Optional[Dict[str, Any]] = None,
+        q: Optional[str] = None,
+        offset: int = 0,
+        limit: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        ds_dir = self._existing_dir(dataset_id)
+        resource = RESOURCE_PREFIX + dataset_id
+        with self._locked(ds_dir, exclusive=False):
+            _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
+            rec_doc = _read_json_file(ds_dir / "records.json", resource)
+        records = rec_doc.get("records")
+        if not isinstance(records, list):
+            raise DatasetError("resource_corrupt", 500, resource=resource, message="records 必须是数组")
+        dataset_revision = int(rec_doc.get("dataset_revision") or 0)
+
+        if record_id is not None:
+            record = next((r for r in records if r.get("id") == record_id), None)
+            if record is None:
+                raise DatasetError("record_not_found", 404, resource=resource, id=record_id)
+            return {
+                "ok": True,
+                "resource": resource,
+                "id": record_id,
+                "revision": int(record["revision"]),
+                "dataset_revision": dataset_revision,
+                "data": record,
+            }
+
+        filtered = self._filter_records(records, filter_map, q)
+        total = len(filtered)
+        eff_offset = max(0, int(offset or 0))
+        eff_limit = max(1, min(500, int(limit))) if limit is not None else total or 50
+        page = filtered[eff_offset: eff_offset + eff_limit]
+        return {
+            "ok": True,
+            "resource": resource,
+            "dataset_revision": dataset_revision,
+            "data": {
+                "records": page,
+                "total": total,
+                "offset": eff_offset,
+                "limit": eff_limit,
+                "has_more": eff_offset + len(page) < total,
+            },
+        }
+
+    def aggregate(
+        self,
+        dataset_id: str,
+        *,
+        op: str,
+        field: Optional[str] = None,
+        filter_map: Optional[Dict[str, Any]] = None,
+        label: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        ds_dir = self._existing_dir(dataset_id)
+        resource = RESOURCE_PREFIX + dataset_id
+        with self._locked(ds_dir, exclusive=False):
+            schema = _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
+            rec_doc = _read_json_file(ds_dir / "records.json", resource)
+        records = rec_doc.get("records")
+        if not isinstance(records, list):
+            raise DatasetError("resource_corrupt", 500, resource=resource, message="records 必须是数组")
+        dataset_revision = int(rec_doc.get("dataset_revision") or 0)
+        filtered = self._filter_records(records, filter_map, None)
+        total = len(filtered)
+
+        if op == "count":
+            return {
+                "ok": True,
+                "resource": resource,
+                "dataset_revision": dataset_revision,
+                "data": {
+                    "op": "count",
+                    "count": total,
+                    "total": total,
+                    "defined": True,
+                    "label": label or "记录数",
+                },
+            }
+        if op == "ratio":
+            fdef = next((f for f in schema["fields"] if f["id"] == field), None)
+            if fdef is None or fdef["type"] != "boolean":
+                raise DatasetError("validation_failed", 422, field=field, message="ratio 聚合需要已声明的布尔字段")
+            matched = sum(1 for r in filtered if r.get("fields", {}).get(field) is True)
+            if total == 0:
+                payload = {
+                    "op": "ratio", "field": field, "matched": 0, "total": 0,
+                    "ratio": None, "percent": None, "defined": False, "label": label or "完成率",
+                }
+            else:
+                payload = {
+                    "op": "ratio", "field": field, "matched": matched, "total": total,
+                    "ratio": matched / total, "percent": round(matched * 100.0 / total, 1),
+                    "defined": True, "label": label or "完成率",
+                }
+            return {
+                "ok": True,
+                "resource": resource,
+                "dataset_revision": dataset_revision,
+                "data": payload,
+            }
+        raise DatasetError("validation_failed", 422, op=op, message=f"不支持的聚合操作: {op!r}")
+
+    def _check_and_prune_receipts(
+        self,
+        receipts_doc: Dict[str, Any],
+        principal_id: str,
+        request_id: str,
+        request_hash: str,
+        now_ts: float,
+    ) -> Optional[Dict[str, Any]]:
+        raw = receipts_doc.get("receipts")
+        if not isinstance(raw, dict):
+            raise DatasetError("resource_corrupt", 500, message="receipts 必须是对象")
+        # Lazy TTL prune
+        expired = [k for k, v in raw.items() if float(v.get("expires_at", 0)) <= now_ts]
+        for k in expired:
+            del raw[k]
+        key = f"{principal_id}:{request_id}"
+        existing = raw.get(key)
+        if existing is None:
+            return None
+        if existing.get("request_hash") != request_hash:
+            raise DatasetError("idempotency_conflict", 409, request_id=request_id)
+        out = dict(existing["response"])
+        out["_replayed"] = True
+        return out
+
+    def _require_request_id(self, request_id: Optional[str]) -> str:
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
+            raise DatasetError("validation_failed", 422, field="request_id", message="写操作必须提供 request_id")
+        return request_id.strip()
+
+    def create(
+        self,
+        dataset_id: str,
+        data: Any,
+        *,
+        principal_id: str,
+        request_id: Optional[str],
+        fault_hook: Optional[Callable[[str], None]] = None,
+    ) -> Dict[str, Any]:
+        req_id = self._require_request_id(request_id)
+        ds_dir = self._existing_dir(dataset_id)
+        resource = RESOURCE_PREFIX + dataset_id
+        req_hash = _sha256_text(_canonical_json({"op": "create", "data": data}))
+
+        with self._locked(ds_dir, exclusive=True):
+            schema = _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
+            if "create" not in schema["allowed_operations"]:
+                raise DatasetError("invalid_operation", 422, resource=resource, operation="create")
+            rec_doc = _read_json_file(ds_dir / "records.json", resource)
+            receipts_doc = _read_json_file(ds_dir / "receipts.json", resource)
+            now_ts = time.time()
+            prior = self._check_and_prune_receipts(receipts_doc, principal_id, req_id, req_hash, now_ts)
+            if prior is not None:
+                return prior
+
+            fields = _validate_record_fields(schema, data, partial=False)
+            seq = int(rec_doc.get("seq") or 0) + 1
+            dataset_rev = int(rec_doc.get("dataset_revision") or 0) + 1
+            now_iso = _iso_now(now_ts)
+            rec_id = f"rec-{seq:04d}"
+            record = {
+                "id": rec_id,
+                "revision": 1,
+                "created_at": now_iso,
+                "updated_at": now_iso,
+                "fields": fields,
+            }
+            records = list(rec_doc.get("records") or [])
+            records.append(record)
+            new_rec_doc = {
+                "schema_version": 1,
+                "seq": seq,
+                "dataset_revision": dataset_rev,
+                "records": records,
+            }
+            response = {
+                "ok": True,
+                "resource": resource,
+                "operation": "create",
+                "id": rec_id,
+                "revision": 1,
+                "dataset_revision": dataset_rev,
+                "request_id": req_id,
+                "data": record,
+            }
+            receipts_doc["receipts"][f"{principal_id}:{req_id}"] = {
+                "request_hash": req_hash,
+                "expires_at": now_ts + RECEIPT_TTL_SECONDS,
+                "response": response,
+            }
+            self._commit_files_locked(
+                ds_dir,
+                {
+                    "records.json": json.dumps(new_rec_doc, ensure_ascii=False, indent=2) + "\n",
+                    "receipts.json": json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n",
+                },
+                fault_hook=fault_hook,
+            )
+            return response
+
+    def update(
+        self,
+        dataset_id: str,
+        record_id: Optional[str],
+        expected_revision: Optional[int],
+        data: Any,
+        *,
+        principal_id: str,
+        request_id: Optional[str],
+        fault_hook: Optional[Callable[[str], None]] = None,
+    ) -> Dict[str, Any]:
+        req_id = self._require_request_id(request_id)
+        if not isinstance(record_id, str) or not record_id:
+            raise DatasetError("validation_failed", 422, field="id", message="update 必须提供记录 id")
+        if type(expected_revision) is not int or expected_revision < 1:
+            raise DatasetError("revision_required", 422, field="expected_revision")
+
+        ds_dir = self._existing_dir(dataset_id)
+        resource = RESOURCE_PREFIX + dataset_id
+        req_hash = _sha256_text(_canonical_json({
+            "op": "update", "id": record_id, "expected_revision": expected_revision, "data": data,
+        }))
+
+        with self._locked(ds_dir, exclusive=True):
+            schema = _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
+            if "update" not in schema["allowed_operations"]:
+                raise DatasetError("invalid_operation", 422, resource=resource, operation="update")
+            rec_doc = _read_json_file(ds_dir / "records.json", resource)
+            receipts_doc = _read_json_file(ds_dir / "receipts.json", resource)
+            now_ts = time.time()
+            prior = self._check_and_prune_receipts(receipts_doc, principal_id, req_id, req_hash, now_ts)
+            if prior is not None:
+                return prior
+
+            records = list(rec_doc.get("records") or [])
+            idx = next((i for i, r in enumerate(records) if r.get("id") == record_id), None)
+            if idx is None:
+                raise DatasetError("record_not_found", 404, resource=resource, id=record_id)
+            current = records[idx]
+            cur_rev = int(current["revision"])
+            if cur_rev != expected_revision:
+                raise DatasetError(
+                    "revision_conflict",
+                    409,
+                    resource=resource,
+                    id=record_id,
+                    current_revision=cur_rev,
+                    current_record=current,
+                )
+
+            patch = _validate_record_fields(schema, data, partial=True)
+            merged_fields = dict(current["fields"])
+            merged_fields.update(patch)
+            _validate_record_fields(schema, merged_fields, partial=False)
+
+            new_rev = cur_rev + 1
+            dataset_rev = int(rec_doc.get("dataset_revision") or 0) + 1
+            updated_record = {
+                **current,
+                "revision": new_rev,
+                "updated_at": _iso_now(now_ts),
+                "fields": merged_fields,
+            }
+            records[idx] = updated_record
+            new_rec_doc = {
+                "schema_version": 1,
+                "seq": int(rec_doc.get("seq") or 0),
+                "dataset_revision": dataset_rev,
+                "records": records,
+            }
+            response = {
+                "ok": True,
+                "resource": resource,
+                "operation": "update",
+                "id": record_id,
+                "revision": new_rev,
+                "dataset_revision": dataset_rev,
+                "request_id": req_id,
+                "data": updated_record,
+            }
+            receipts_doc["receipts"][f"{principal_id}:{req_id}"] = {
+                "request_hash": req_hash,
+                "expires_at": now_ts + RECEIPT_TTL_SECONDS,
+                "response": response,
+            }
+            self._commit_files_locked(
+                ds_dir,
+                {
+                    "records.json": json.dumps(new_rec_doc, ensure_ascii=False, indent=2) + "\n",
+                    "receipts.json": json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n",
+                },
+                fault_hook=fault_hook,
+            )
+            return response
+
+    def delete(
+        self,
+        dataset_id: str,
+        record_id: Optional[str],
+        expected_revision: Optional[int],
+        *,
+        principal_id: str,
+        request_id: Optional[str],
+        fault_hook: Optional[Callable[[str], None]] = None,
+    ) -> Dict[str, Any]:
+        req_id = self._require_request_id(request_id)
+        if not isinstance(record_id, str) or not record_id:
+            raise DatasetError("validation_failed", 422, field="id", message="delete 必须提供记录 id")
+        if type(expected_revision) is not int or expected_revision < 1:
+            raise DatasetError("revision_required", 422, field="expected_revision")
+
+        ds_dir = self._existing_dir(dataset_id)
+        resource = RESOURCE_PREFIX + dataset_id
+        req_hash = _sha256_text(_canonical_json({
+            "op": "delete", "id": record_id, "expected_revision": expected_revision,
+        }))
+
+        with self._locked(ds_dir, exclusive=True):
+            schema = _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
+            if "delete" not in schema["allowed_operations"]:
+                raise DatasetError("invalid_operation", 422, resource=resource, operation="delete")
+            rec_doc = _read_json_file(ds_dir / "records.json", resource)
+            receipts_doc = _read_json_file(ds_dir / "receipts.json", resource)
+            now_ts = time.time()
+            prior = self._check_and_prune_receipts(receipts_doc, principal_id, req_id, req_hash, now_ts)
+            if prior is not None:
+                return prior
+
+            records = list(rec_doc.get("records") or [])
+            idx = next((i for i, r in enumerate(records) if r.get("id") == record_id), None)
+            if idx is None:
+                raise DatasetError("record_not_found", 404, resource=resource, id=record_id)
+            current = records[idx]
+            cur_rev = int(current["revision"])
+            if cur_rev != expected_revision:
+                raise DatasetError(
+                    "revision_conflict",
+                    409,
+                    resource=resource,
+                    id=record_id,
+                    current_revision=cur_rev,
+                    current_record=current,
+                )
+
+            deleted = records.pop(idx)
+            dataset_rev = int(rec_doc.get("dataset_revision") or 0) + 1
+            new_rec_doc = {
+                "schema_version": 1,
+                "seq": int(rec_doc.get("seq") or 0),
+                "dataset_revision": dataset_rev,
+                "records": records,
+            }
+            response = {
+                "ok": True,
+                "resource": resource,
+                "operation": "delete",
+                "id": record_id,
+                "revision": cur_rev,
+                "dataset_revision": dataset_rev,
+                "request_id": req_id,
+                "data": deleted,
+            }
+            receipts_doc["receipts"][f"{principal_id}:{req_id}"] = {
+                "request_hash": req_hash,
+                "expires_at": now_ts + RECEIPT_TTL_SECONDS,
+                "response": response,
+            }
+            self._commit_files_locked(
+                ds_dir,
+                {
+                    "records.json": json.dumps(new_rec_doc, ensure_ascii=False, indent=2) + "\n",
+                    "receipts.json": json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n",
+                },
+                fault_hook=fault_hook,
+            )
+            return response

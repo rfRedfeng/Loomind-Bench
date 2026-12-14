@@ -81,11 +81,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         }
       }
     },
@@ -148,11 +150,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         }
       }
     },
@@ -225,11 +229,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         }
       }
     },
@@ -331,11 +337,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         }
       }
     },
@@ -416,11 +424,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         }
       },
       "inputAlternatives": [
@@ -522,11 +532,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         }
       }
     },
@@ -585,11 +597,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         }
       }
     },
@@ -691,11 +705,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         },
         "limit": {
           "label": "最多显示条目数",
@@ -794,11 +810,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         },
         "collapseDays": {
           "label": "折叠早于昨天的动态",
@@ -932,11 +950,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         },
         "legend": {
           "label": "显示事件图例",
@@ -1041,11 +1061,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         },
         "tags": {
           "label": "标签字段",
@@ -1159,11 +1181,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         },
         "detailTags": {
           "label": "详情标签字段",
@@ -1236,11 +1260,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         },
         "variant": {
           "label": "指标组样式",
@@ -1319,11 +1345,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         }
       }
     },
@@ -1391,11 +1419,13 @@
           "label": "统计方式",
           "options": [
             "count",
-            "ratio"
+            "ratio",
+            "sum",
+            "avg"
           ]
         },
         "field": {
-          "label": "布尔统计字段"
+          "label": "统计字段"
         }
       }
     },
@@ -1481,6 +1511,169 @@
         },
         "targetView": {
           "label": "目标视图 ID"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        }
+      }
+    },
+    {
+      "id": "RecordTable",
+      "name": "数据表",
+      "description": "支持多字段展示、筛选、排序与行内编辑的数据表",
+      "inputs": {},
+      "dataSchema": {},
+      "defaultSize": [
+        12,
+        6
+      ],
+      "minSize": [
+        4,
+        4
+      ],
+      "maxSize": [
+        12,
+        null
+      ],
+      "heightModes": [
+        "auto",
+        "fixed"
+      ],
+      "defaultHeightMode": "auto",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "source": {
+          "label": "数据来源"
+        },
+        "actions": {
+          "label": "允许操作",
+          "type": "json"
+        },
+        "columns": {
+          "label": "展示字段",
+          "type": "json"
+        },
+        "defaultSort": {
+          "label": "默认排序",
+          "type": "json"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        }
+      }
+    },
+    {
+      "id": "KanbanBoard",
+      "name": "看板",
+      "description": "按单选枚举字段分栏展示并支持状态流转的看板",
+      "inputs": {},
+      "dataSchema": {},
+      "defaultSize": [
+        12,
+        6
+      ],
+      "minSize": [
+        6,
+        4
+      ],
+      "maxSize": [
+        12,
+        null
+      ],
+      "heightModes": [
+        "auto",
+        "fixed"
+      ],
+      "defaultHeightMode": "auto",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "source": {
+          "label": "数据来源"
+        },
+        "actions": {
+          "label": "允许操作",
+          "type": "json"
+        },
+        "groupField": {
+          "label": "分栏字段"
+        },
+        "titleField": {
+          "label": "标题字段"
+        },
+        "metaFields": {
+          "label": "摘要字段",
+          "type": "json"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        }
+      }
+    },
+    {
+      "id": "ChartCard",
+      "name": "统计图",
+      "description": "基于数据集分组聚合的实时柱状图",
+      "inputs": {},
+      "dataSchema": {},
+      "defaultSize": [
+        6,
+        4
+      ],
+      "minSize": [
+        3,
+        3
+      ],
+      "maxSize": [
+        12,
+        8
+      ],
+      "heightModes": [
+        "auto",
+        "fixed"
+      ],
+      "defaultHeightMode": "auto",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "label": {
+          "label": "图表名称"
+        },
+        "source": {
+          "label": "数据来源"
+        },
+        "groupBy": {
+          "label": "分组字段"
+        },
+        "metricOp": {
+          "label": "统计方式",
+          "options": [
+            "count",
+            "sum",
+            "avg"
+          ]
+        },
+        "metricField": {
+          "label": "数值字段"
         },
         "frame": {
           "label": "外框",

@@ -51,7 +51,25 @@ FUNCTIONAL_COMPONENTS: Dict[str, Dict[str, Any]] = {
     },
     "Metric": {
         "id": "Metric",
-        "description": "指标卡片：直连数据集真实聚合统计（count / ratio）",
+        "description": "指标卡片：直连数据集真实聚合统计（count / ratio / sum / avg）",
+        "required_roles": {},
+        "allowed_actions": ("read",),
+    },
+    "RecordTable": {
+        "id": "RecordTable",
+        "description": "通用数据表：支持多字段展示、筛选、排序与行内增删改",
+        "required_roles": {},
+        "allowed_actions": ("create", "update", "delete"),
+    },
+    "KanbanBoard": {
+        "id": "KanbanBoard",
+        "description": "看板视图：按单选枚举字段分栏展示并流转状态",
+        "required_roles": {"group": "enum"},
+        "allowed_actions": ("create", "update", "delete"),
+    },
+    "ChartCard": {
+        "id": "ChartCard",
+        "description": "统计图：基于数据集 group_by 分组聚合的实时柱状图",
         "required_roles": {},
         "allowed_actions": ("read",),
     },
@@ -419,12 +437,107 @@ class BuilderService:
                     view_extra["child_view"] = {
                         "source": c_rid, "ref_field": c_ref, "text_field": c_text, "actions": c_actions,
                     }
+            elif vtype == "RecordTable":
+                non_archived = [f["id"] for f in schema_fields if not f.get("archived") and f["type"] != "markdown"]
+                raw_cols = raw_view.get("columns")
+                if raw_cols is not None:
+                    if not isinstance(raw_cols, list) or not raw_cols:
+                        raise BuilderError("validation_failed", 422, field=f"views[{idx}].columns", message="columns 必须是非空字段 ID 数组")
+                    valid_ids = {f["id"] for f in schema_fields}
+                    unknown_cols = [c for c in raw_cols if c not in valid_ids]
+                    if unknown_cols:
+                        raise BuilderError("unknown_field", 422, field=f"views[{idx}].columns", fields=unknown_cols, message=f"未知列字段 {unknown_cols}")
+                    columns = [str(c) for c in raw_cols]
+                else:
+                    columns = non_archived or [f["id"] for f in schema_fields]
+                default_sort = raw_view.get("default_sort")
+                if default_sort is not None and not isinstance(default_sort, list):
+                    raise BuilderError("validation_failed", 422, field=f"views[{idx}].default_sort", message="default_sort 必须是数组")
+                props = {
+                    "heading": heading,
+                    "source": source_rid,
+                    "actions": actions,
+                    "columns": columns,
+                    "frame": frame,
+                }
+                if default_sort:
+                    props["defaultSort"] = default_sort
+                roles_meta = {}
+                view_extra = {"columns": columns, **({"default_sort": default_sort} if default_sort else {})}
+            elif vtype == "KanbanBoard":
+                group_field = raw_view.get("group_field") or self._resolve_field_role(
+                    schema_fields, "group", "enum", explicit_roles, vid
+                )
+                if not any(f["id"] == group_field and f["type"] == "enum" for f in schema_fields):
+                    raise BuilderError("invalid_field_role", 422, view=vid, role="group", field=group_field, message="KanbanBoard 的分栏字段必须是 enum 类型")
+                title_field = raw_view.get("title_field") or self._resolve_field_role(
+                    schema_fields, "title", "text", explicit_roles, vid
+                )
+                meta_fields = raw_view.get("meta_fields")
+                if meta_fields is not None:
+                    valid_ids = {f["id"] for f in schema_fields}
+                    if not isinstance(meta_fields, list) or any(m not in valid_ids for m in meta_fields):
+                        raise BuilderError("validation_failed", 422, field=f"views[{idx}].meta_fields", message="meta_fields 包含未知字段")
+                else:
+                    meta_fields = [
+                        f["id"] for f in schema_fields
+                        if not f.get("archived") and f["id"] not in (title_field, group_field) and f["type"] != "markdown"
+                    ][:3]
+                props = {
+                    "heading": heading,
+                    "source": source_rid,
+                    "actions": actions,
+                    "groupField": group_field,
+                    "titleField": title_field,
+                    "metaFields": meta_fields,
+                    "frame": frame,
+                }
+                roles_meta = {"group": group_field, "title": title_field}
+                view_extra = {"group_field": group_field, "title_field": title_field, "meta_fields": meta_fields}
+            elif vtype == "ChartCard":
+                chart_cfg = raw_view.get("chart") or {
+                    k: raw_view[k] for k in ("group_by", "metric_op", "metric_field", "label") if k in raw_view
+                }
+                if not isinstance(chart_cfg, dict):
+                    raise BuilderError("validation_failed", 422, field=f"views[{idx}].chart")
+                group_by = chart_cfg.get("group_by")
+                gdef = next((f for f in schema_fields if f["id"] == group_by), None)
+                if gdef is None or gdef["type"] not in ("enum", "boolean", "tags", "text", "date"):
+                    raise BuilderError("validation_failed", 422, field=f"views[{idx}].chart.group_by", message="ChartCard 需要声明 enum/boolean/tags/text/date 分组字段")
+                metric_op = str(chart_cfg.get("metric_op") or "count")
+                if metric_op not in ("count", "sum", "avg"):
+                    raise BuilderError("validation_failed", 422, field=f"views[{idx}].chart.metric_op")
+                metric_field = chart_cfg.get("metric_field")
+                if metric_op in ("sum", "avg"):
+                    mdef = next((f for f in schema_fields if f["id"] == metric_field), None)
+                    if mdef is None or mdef["type"] != "number":
+                        raise BuilderError("validation_failed", 422, field=f"views[{idx}].chart.metric_field", message=f"ChartCard 的 {metric_op} 需要已声明的数值字段")
+                c_label = str(chart_cfg.get("label") or heading)
+                props = {
+                    "heading": heading,
+                    "label": c_label,
+                    "source": source_rid,
+                    "groupBy": group_by,
+                    "metricOp": metric_op,
+                    "frame": frame,
+                }
+                if metric_field:
+                    props["metricField"] = metric_field
+                roles_meta = {}
+                view_extra = {
+                    "chart": {
+                        "group_by": group_by,
+                        "metric_op": metric_op,
+                        "label": c_label,
+                        **({"metric_field": metric_field} if metric_field else {}),
+                    }
+                }
             else:  # Metric
                 metric_cfg = raw_view.get("metric", {key: raw_view[key] for key in ("op", "field", "label") if key in raw_view})
                 if not isinstance(metric_cfg, dict):
                     raise BuilderError("validation_failed", 422, field=f"views[{idx}].metric")
                 op = str(metric_cfg.get("op") or "count")
-                if op not in ("count", "ratio"):
+                if op not in ("count", "ratio", "sum", "avg"):
                     raise BuilderError("validation_failed", 422, field=f"views[{idx}].metric.op")
                 m_field = metric_cfg.get("field")
                 if op == "ratio":
@@ -445,6 +558,10 @@ class BuilderService:
                                 "message": "ratio 统计需要明确的布尔字段，不能从自由文本推断完成百分比",
                             },
                         ) from exc
+                elif op in ("sum", "avg"):
+                    mdef = next((f for f in schema_fields if f["id"] == m_field), None)
+                    if mdef is None or mdef["type"] != "number":
+                        raise BuilderError("validation_failed", 422, field=f"views[{idx}].metric.field", message=f"{op} 统计需要已声明的数值字段")
                 m_label = str(metric_cfg.get("label") or heading)
                 props = {
                     "heading": heading,
@@ -459,7 +576,7 @@ class BuilderService:
                 view_extra = {"metric": {"op": op, "label": m_label, **({"field": m_field} if m_field else {})}}
 
             compiled_components.append({"id": vid, "type": vtype, "props": props})
-            default_protected = vtype in ("TaskList", "MasterDetail")
+            default_protected = vtype in ("TaskList", "MasterDetail", "RecordTable", "KanbanBoard")
             app_views.append({
                 "id": vid,
                 "type": vtype,
@@ -740,6 +857,32 @@ class BuilderService:
 
         ds_id = source_rid[len(RESOURCE_PREFIX):]
         ds_store = self._dataset_store()
+        vtype = str(target_view.get("type") or "Metric")
+        if vtype == "ChartCard":
+            chart_cfg = target_view.get("chart") or {}
+            try:
+                agg = ds_store.aggregate(
+                    ds_id,
+                    op="group_by",
+                    group_by=chart_cfg.get("group_by"),
+                    metric_op=str(chart_cfg.get("metric_op") or "count"),
+                    metric_field=chart_cfg.get("metric_field"),
+                    label=str(chart_cfg.get("label") or target_view.get("heading") or view_id),
+                )
+            except DatasetError as exc:
+                raise BuilderError("source_unavailable" if exc.status == 404 else exc.reason, exc.status, **exc.details) from exc
+            return {
+                "ok": True,
+                "view_type": "ChartCard",
+                "app_id": app_id,
+                "view_id": view_id,
+                "app_label": app_doc.get("label") or app_id,
+                "app_route": app_doc.get("route") or f"/{app_id}",
+                "source": source_rid,
+                "dataset_revision": agg["dataset_revision"],
+                "chart": agg["data"],
+            }
+
         metric_cfg = target_view.get("metric") or {}
         try:
             agg = ds_store.aggregate(
@@ -753,6 +896,7 @@ class BuilderService:
 
         return {
             "ok": True,
+            "view_type": "Metric",
             "app_id": app_id,
             "view_id": view_id,
             "app_label": app_doc.get("label") or app_id,
@@ -798,6 +942,19 @@ class BuilderService:
         diff_summary: List[str] = []
         cascade_unpinned: List[str] = []
 
+        ds_store = self._dataset_store()
+        source_contracts: Dict[str, str] = {}
+        resolved_schemas: Dict[str, Dict[str, Any]] = {}
+        for cid, meta in (app_doc.get("datasets") or {}).items():
+            rid = meta.get("resource") or (RESOURCE_PREFIX + cid)
+            if (self.datasets_dir / cid / "schema.json").exists():
+                if not principal.allows("read", rid):
+                    raise BuilderError("forbidden", 403, resource=rid, failed_index=0, current_revision=current_rev)
+                desc = ds_store.describe(cid)
+                resolved_schemas[rid] = desc
+                source_contracts[rid] = _sha256(desc)
+        dataset_evolutions: List[Dict[str, Any]] = []
+
         overview_rev: Optional[str] = None
         overview_page: Optional[Dict[str, Any]] = None
         overview_bindings: Optional[Dict[str, Any]] = None
@@ -838,7 +995,7 @@ class BuilderService:
                     t_idx = next((i for i, v in enumerate(views) if v["id"] == target), None)
                     if t_idx is None:
                         raise BuilderError("unknown_target", 404, target=target, message=f"目标视图 {target!r} 不存在")
-                    allowed_update = {"heading", "actions", "roles", "frame", "metric", "child_view"}
+                    allowed_update = {"heading", "actions", "roles", "frame", "metric", "chart", "columns", "default_sort", "group_field", "title_field", "meta_fields", "child_view"}
                     patch_fields = op_item.get("patch") if isinstance(op_item.get("patch"), dict) else {
                         k: v for k, v in op_item.items() if k not in ("action", "target")
                     }
@@ -877,13 +1034,43 @@ class BuilderService:
                             diff_summary.append(f"cascade_unpin:{cid}")
                         overview_touched = True
                     diff_summary.append(f"remove:{target}")
+                elif action == "evolve_dataset":
+                    raw_ds = str(op_item.get("dataset") or "")
+                    ds_rid = raw_ds if is_dataset_resource(raw_ds) else (RESOURCE_PREFIX + raw_ds)
+                    if not is_dataset_resource(ds_rid):
+                        raise BuilderError("unknown_source", 422, dataset=raw_ds)
+                    ds_id = ds_rid[len(RESOURCE_PREFIX):]
+                    if not (self.datasets_dir / ds_id / "schema.json").exists():
+                        raise BuilderError("unknown_source", 404, dataset=raw_ds, message=f"数据集 {raw_ds!r} 不存在")
+                    if not principal.allows("write", ds_rid):
+                        raise BuilderError("forbidden", 403, resource=ds_rid, message=f"无权修改数据集 {ds_rid} 结构")
+                    changes = op_item.get("changes")
+                    try:
+                        cur_desc = ds_store.describe(ds_id)
+                        dry = ds_store.evolve_schema(ds_id, changes, dry_run=True)
+                    except DatasetError as exc:
+                        raise BuilderError(exc.reason, exc.status, **exc.details) from exc
+                    source_contracts.setdefault(ds_rid, _sha256(cur_desc))
+                    evolved_schema = dry["schema"]
+                    resolved_schemas[ds_rid] = {
+                        **cur_desc,
+                        "version": evolved_schema["version"],
+                        "fields": evolved_schema["fields"],
+                    }
+                    dataset_evolutions.append({
+                        "dataset_id": ds_id,
+                        "resource": ds_rid,
+                        "expected_schema_version": cur_desc["version"],
+                        "changes": changes,
+                    })
+                    diff_summary.append(f"evolve_dataset:{ds_id}")
                 elif action == "pin_to_overview":
                     target = op_item.get("target")
                     t_view = next((v for v in views if v.get("id") == target), None)
                     if t_view is None:
                         raise BuilderError("unknown_target", 404, target=target, message=f"目标视图 {target!r} 不存在")
-                    if t_view.get("type") != "Metric":
-                        raise BuilderError("unsupported_pin_target", 422, target=target, message="目前仅支持将 Metric 统计视图固定到总览")
+                    if t_view.get("type") not in ("Metric", "ChartCard"):
+                        raise BuilderError("unsupported_pin_target", 422, target=target, message="目前仅支持将 Metric 或 ChartCard 视图固定到总览")
                     raw_src = str(t_view.get("source") or "")
                     src_rid = raw_src if is_dataset_resource(raw_src) else (RESOURCE_PREFIX + raw_src)
                     if not (self.datasets_dir / src_rid[len(RESOURCE_PREFIX):] / "schema.json").exists():
@@ -919,8 +1106,9 @@ class BuilderService:
                             },
                         },
                     ]
-                    ov_l["desktop"] = regions.add_to_first_region(ov_l["desktop"], ref_id, size=[4, 2])
-                    ov_l["mobile"] = regions.add_to_first_region(ov_l["mobile"], ref_id, size=[4, 2])
+                    pin_size = [6, 4] if t_view.get("type") == "ChartCard" else [4, 2]
+                    ov_l["desktop"] = regions.add_to_first_region(ov_l["desktop"], ref_id, size=pin_size)
+                    ov_l["mobile"] = regions.add_to_first_region(ov_l["mobile"], ref_id, size=pin_size)
                     overview_touched = True
                     diff_summary.append(f"pin_to_overview:{target}->{ref_id}")
                 elif action == "unpin_from_overview":
@@ -957,19 +1145,12 @@ class BuilderService:
                 message="应用至少需保留一个有效视图",
             )
 
-        ds_store = self._dataset_store()
-        resolved_schemas: Dict[str, Dict[str, Any]] = {}
-        for cid, meta in (app_doc.get("datasets") or {}).items():
-            rid = meta.get("resource") or (RESOURCE_PREFIX + cid)
-            if (self.datasets_dir / cid / "schema.json").exists():
-                if not principal.allows("read", rid):
-                    raise BuilderError("forbidden", 403, resource=rid, failed_index=0, current_revision=current_rev)
-                resolved_schemas[rid] = ds_store.describe(cid)
-
         try:
             compiled_components, app_views, layout_items, permissions_required, _ = self._compile_views(
                 views, resolved_schemas, principal, app_doc["label"]
             )
+            for ev in dataset_evolutions:
+                permissions_required.add(f"{ev['resource']}:write")
         except BuilderError as exc:
             raise BuilderError(
                 exc.reason,
@@ -1041,8 +1222,10 @@ class BuilderService:
             "label": app_doc["label"],
             "datasets_to_create": [],
             "datasets_reused": [],
-            "source_contracts": {rid: _sha256(desc) for rid, desc in resolved_schemas.items()
-                                 if "dataset_id" in desc},
+            "source_contracts": source_contracts or {
+                rid: _sha256(desc) for rid, desc in resolved_schemas.items() if "dataset_id" in desc
+            },
+            "dataset_evolutions": dataset_evolutions,
             "permissions_required": sorted(permissions_required),
             "compiled_files": compiled_files,
             "compiled_digest": _sha256(digest_input),
@@ -1075,6 +1258,7 @@ class BuilderService:
             "diff_summary": diff_summary,
             "metric_summaries": metric_summaries,
             "cascade_unpinned": cascade_unpinned,
+            "dataset_evolutions": [e["dataset_id"] for e in dataset_evolutions],
             "permissions_required": compiled["permissions_required"],
             "compiled_digest": compiled["compiled_digest"],
             "warnings": [],
@@ -1082,6 +1266,209 @@ class BuilderService:
         if overview_patch:
             out["expected_overview_revision"] = overview_patch["expected_revision"]
         return out
+
+    def preview_rollback(
+        self,
+        app_id: Optional[str],
+        expected_revision: Optional[str],
+        principal: Principal,
+        *,
+        target_revision: Optional[str] = None,
+        ttl_seconds: int = 900,
+    ) -> Dict[str, Any]:
+        if not isinstance(app_id, str) or not APP_ID_RE.fullmatch(app_id):
+            raise BuilderError("invalid_app_id", 422, field="app_id")
+        app_dir = self.pages_dir / app_id
+        app_path = app_dir / "app.json"
+        if not app_path.is_file():
+            raise BuilderError("app_not_found", 404, app_id=app_id, message=f"应用 {app_id!r} 不存在")
+        if "write" not in principal.permissions:
+            raise BuilderError("forbidden", 403, app_id=app_id)
+        current_rev = page_editor.revision(self.pages_dir, app_id)
+        if not isinstance(expected_revision, str) or expected_revision != current_rev:
+            raise BuilderError("revision_conflict", 409, app_id=app_id, current_revision=current_rev)
+
+        hist_dir = app_dir / ".history"
+        if not hist_dir.is_dir():
+            raise BuilderError("no_history", 404, app_id=app_id, message="尚无可回退的历史配置快照")
+        if target_revision:
+            if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", target_revision):
+                raise BuilderError("validation_failed", 422, field="target_revision")
+            snap_path = hist_dir / f"{target_revision}.json"
+            if not snap_path.is_file():
+                raise BuilderError("history_not_found", 404, target_revision=target_revision, message="指定的历史版本不存在")
+        else:
+            snaps = sorted(hist_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+            if not snaps:
+                raise BuilderError("no_history", 404, app_id=app_id, message="尚无可回退的历史配置快照")
+            snap_path = snaps[0]
+
+        prev_app = json.loads(snap_path.read_text(encoding="utf-8"))
+        ds_store = self._dataset_store()
+        resolved_schemas: Dict[str, Dict[str, Any]] = {}
+        for cid, meta in (prev_app.get("datasets") or {}).items():
+            rid = meta.get("resource") or (RESOURCE_PREFIX + cid)
+            if (self.datasets_dir / cid / "schema.json").exists():
+                if not principal.allows("read", rid):
+                    raise BuilderError("forbidden", 403, resource=rid)
+                resolved_schemas[rid] = ds_store.describe(cid)
+
+        compiled_components, app_views, layout_items, permissions_required, _ = self._compile_views(
+            prev_app.get("views") or [], resolved_schemas, principal, prev_app.get("label") or app_id
+        )
+        next_app = {**prev_app, "views": app_views}
+        page_doc = {
+            "formatVersion": 1,
+            "schemaVersion": 1,
+            "revision": "1",
+            "id": app_id,
+            "label": next_app["label"],
+            "route": next_app["route"],
+            "purpose": next_app.get("purpose", next_app["label"]),
+            "schema": {"type": "object"},
+            "components": compiled_components,
+            "data": {},
+        }
+        region = {"id": "main", "mode": "columns", "columns": [{"width": 12, "items": layout_items}]}
+        layout_doc = {"revision": "1", "desktop": [region], "mobile": [json.loads(_canonical(region))]}
+        compiled_files = {"app.json": next_app, "page.json": page_doc, "binding.json": {}, "layout.json": layout_doc}
+        compiled = {
+            "app_id": app_id,
+            "route": next_app["route"],
+            "label": next_app["label"],
+            "datasets_to_create": [],
+            "datasets_reused": [],
+            "source_contracts": {rid: _sha256(desc) for rid, desc in resolved_schemas.items() if "dataset_id" in desc},
+            "dataset_evolutions": [],
+            "permissions_required": sorted(permissions_required),
+            "compiled_files": compiled_files,
+            "compiled_digest": _sha256(compiled_files),
+        }
+
+        plan_id = "plan-" + secrets.token_hex(12)
+        expires_at = time.time() + max(1, int(ttl_seconds))
+        with self._plans_lock:
+            self._plans[plan_id] = {
+                "plan_id": plan_id,
+                "mode": "rollback",
+                "target_revision": snap_path.stem,
+                "principal_id": principal.principal_id,
+                "workspace_root": str(self.instance_dir.resolve()),
+                "app_id": app_id,
+                "expected_revision": expected_revision,
+                "overview_patch": None,
+                "expires_at": expires_at,
+                "compiled": compiled,
+            }
+        return {
+            "ok": True,
+            "mode": "rollback",
+            "plan_id": plan_id,
+            "expires_at": expires_at,
+            "app_id": app_id,
+            "expected_revision": expected_revision,
+            "target_revision": snap_path.stem,
+            "affected_pages": [app_id],
+            "permissions_required": compiled["permissions_required"],
+            "compiled_digest": compiled["compiled_digest"],
+            "warnings": [],
+        }
+
+    def preview_delete(
+        self,
+        app_id: Optional[str],
+        expected_revision: Optional[str],
+        principal: Principal,
+        *,
+        delete_datasets: bool = False,
+        ttl_seconds: int = 900,
+    ) -> Dict[str, Any]:
+        if not isinstance(app_id, str) or not APP_ID_RE.fullmatch(app_id):
+            raise BuilderError("invalid_app_id", 422, field="app_id")
+        app_path = self.pages_dir / app_id / "app.json"
+        if not app_path.is_file():
+            raise BuilderError("app_not_found", 404, app_id=app_id, message=f"应用 {app_id!r} 不存在")
+        if "write" not in principal.permissions:
+            raise BuilderError("forbidden", 403, app_id=app_id)
+        current_rev = page_editor.revision(self.pages_dir, app_id)
+        if not isinstance(expected_revision, str) or expected_revision != current_rev:
+            raise BuilderError("revision_conflict", 409, app_id=app_id, current_revision=current_rev)
+
+        app_doc = json.loads(app_path.read_text(encoding="utf-8"))
+        managed_ds: List[str] = []
+        for cid, meta in (app_doc.get("datasets") or {}).items():
+            if isinstance(meta, dict) and meta.get("mode") == "managed" and (self.datasets_dir / cid / "schema.json").exists():
+                managed_ds.append(cid)
+        if delete_datasets:
+            for cid in managed_ds:
+                if not principal.allows("write", RESOURCE_PREFIX + cid):
+                    raise BuilderError("forbidden", 403, resource=RESOURCE_PREFIX + cid)
+
+        ov_rev = page_editor.revision(self.pages_dir, "overview")
+        ov_p, ov_b, ov_l = self._load_page_state("overview")
+        matched_refs = [
+            c["id"] for c in (ov_p.get("components") or [])
+            if isinstance(c, dict) and c.get("type") == "ViewRef" and (c.get("props") or {}).get("targetApp") == app_id
+        ]
+        overview_patch: Optional[Dict[str, Any]] = None
+        if matched_refs:
+            if not principal.allows("write", "page:overview"):
+                raise BuilderError("forbidden", 403, resource="page:overview")
+            matched_set = set(matched_refs)
+            ov_p["components"] = [c for c in ov_p["components"] if c.get("id") not in matched_set]
+            for cid in matched_refs:
+                ov_b.pop(cid, None)
+                ov_l["desktop"] = regions.remove_from_regions(ov_l["desktop"], cid)
+                ov_l["mobile"] = regions.remove_from_regions(ov_l["mobile"], cid)
+            overview_patch = {
+                "expected_revision": ov_rev,
+                "compiled_files": {"page.json": ov_p, "binding.json": ov_b, "layout.json": ov_l},
+            }
+
+        plan_id = "plan-" + secrets.token_hex(12)
+        expires_at = time.time() + max(1, int(ttl_seconds))
+        compiled = {
+            "app_id": app_id,
+            "route": app_doc.get("route") or f"/{app_id}",
+            "label": app_doc.get("label") or app_id,
+            "datasets_to_create": [],
+            "datasets_reused": [],
+            "source_contracts": {},
+            "dataset_evolutions": [],
+            "permissions_required": [],
+            "compiled_files": {},
+            "compiled_digest": _sha256({"delete": app_id, "refs": matched_refs, "delete_datasets": bool(delete_datasets)}),
+        }
+        with self._plans_lock:
+            self._plans[plan_id] = {
+                "plan_id": plan_id,
+                "mode": "delete",
+                "delete_datasets": bool(delete_datasets),
+                "datasets_target": managed_ds if delete_datasets else [],
+                "datasets_preserved": [] if delete_datasets else managed_ds,
+                "principal_id": principal.principal_id,
+                "workspace_root": str(self.instance_dir.resolve()),
+                "app_id": app_id,
+                "expected_revision": expected_revision,
+                "overview_patch": overview_patch,
+                "expires_at": expires_at,
+                "compiled": compiled,
+            }
+        affected = [app_id, "overview"] if overview_patch else [app_id]
+        return {
+            "ok": True,
+            "mode": "delete",
+            "plan_id": plan_id,
+            "expires_at": expires_at,
+            "app_id": app_id,
+            "expected_revision": expected_revision,
+            "affected_pages": affected,
+            "cascade_unpinned": matched_refs,
+            "datasets_preserved": [] if delete_datasets else [RESOURCE_PREFIX + c for c in managed_ds],
+            "datasets_to_delete": [RESOURCE_PREFIX + c for c in managed_ds] if delete_datasets else [],
+            "compiled_digest": compiled["compiled_digest"],
+            "warnings": [],
+        }
 
     def _read_receipts_locked(self) -> Dict[str, Any]:
         path = self.instance_dir / ".builder_receipts.json"
@@ -1115,7 +1502,12 @@ class BuilderService:
             txn.unlink()
             return {"recovered": True, "committed": True, "app_id": app_id}
 
-        if marker.get("mode") in ("patch", "patch_two_page"):
+        if marker.get("mode") in ("patch", "patch_two_page", "rollback"):
+            for ds_id in marker.get("evolved_datasets") or []:
+                if isinstance(ds_id, str) and DATASET_ID_RE.fullmatch(ds_id):
+                    b_schema = self.datasets_dir / ds_id / ".backup" / "schema.json"
+                    if b_schema.is_file():
+                        _atomic_write(self.datasets_dir / ds_id / "schema.json", b_schema.read_text(encoding="utf-8"))
             for page in marker["pages"]:
                 if page not in (app_id, "overview"):
                     raise BuilderError("invalid_journal", 500)
@@ -1124,6 +1516,13 @@ class BuilderService:
                         raise BuilderError("missing_backup", 500)
                     page_txn.restore_backup(self.pages_dir, page)
                     (self.pages_dir / page / page_txn.TXN_NAME).unlink(missing_ok=True)
+        elif marker.get("mode") == "delete":
+            for page in marker.get("pages") or []:
+                if page == "overview":
+                    with page_txn.page_lock(self.pages_dir, "overview"):
+                        if (self.pages_dir / "overview" / page_txn.BACKUP_DIR / "OK").exists():
+                            page_txn.restore_backup(self.pages_dir, "overview")
+                            (self.pages_dir / "overview" / page_txn.TXN_NAME).unlink(missing_ok=True)
         elif marker.get("mode") == "create":
             # Only undo directories moved from our staging area. Never remove
             # pre-existing datasets or records added by another writer.
@@ -1145,6 +1544,17 @@ class BuilderService:
             page_txn.recover(self.pages_dir, app_id)
         txn.unlink()
         return {"recovered": True, "app_id": app_id}
+
+    def _save_app_history(self, app_id: str, rev: str) -> None:
+        app_path = self.pages_dir / app_id / "app.json"
+        if not app_path.is_file():
+            return
+        hist_dir = self.pages_dir / app_id / ".history"
+        hist_dir.mkdir(parents=True, exist_ok=True)
+        _atomic_write(hist_dir / f"{rev}.json", app_path.read_text(encoding="utf-8"))
+        snaps = sorted(hist_dir.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        for old in snaps[10:]:
+            old.unlink(missing_ok=True)
 
     def publish(
         self,
@@ -1186,12 +1596,14 @@ class BuilderService:
 
             compiled = plan["compiled"]
             app_id = compiled["app_id"]
-            patch = plan.get("mode") == "patch"
+            mode = plan.get("mode") or "create"
+            patch = mode in ("patch", "rollback")
+            is_delete = mode == "delete"
             overview = plan.get("overview_patch")
             pages = [app_id, "overview"] if overview else [app_id]
             if overview and not principal.allows("write", "page:overview"):
                 raise BuilderError("forbidden", 403, resource="page:overview")
-            if not patch:
+            if not patch and not is_delete:
                 if not can_create_dataset(principal):
                     raise BuilderError("forbidden", 403)
                 if (self.pages_dir / app_id).exists():
@@ -1211,10 +1623,53 @@ class BuilderService:
                     raise BuilderError("revision_conflict", 409, resource=rid, message="数据契约已变化，请重新预览")
 
             txn = self.instance_dir / ".builder_publish.txn"
-            marker = {"mode": "patch" if patch else "create", "app_id": app_id,
-                      "pages": pages, "key": rkey, "plan_id": pid}
+            evolved_ds_ids = [ev["dataset_id"] for ev in compiled.get("dataset_evolutions") or []]
+            marker = {
+                "mode": mode,
+                "app_id": app_id,
+                "pages": pages,
+                "evolved_datasets": evolved_ds_ids,
+                "key": rkey,
+                "plan_id": pid,
+            }
             try:
                 with contextlib.ExitStack() as stack:
+                    if is_delete:
+                        for page in sorted(pages):
+                            stack.enter_context(page_txn.page_lock(self.pages_dir, page))
+                            expected = plan if page == app_id else overview
+                            rev = page_editor.revision(self.pages_dir, page)
+                            if rev != expected["expected_revision"]:
+                                raise BuilderError("revision_conflict", 409, page_id=page, current_revision=rev)
+                        if overview:
+                            page_txn.backup_state(self.pages_dir, "overview")
+                            _atomic_write(txn, json.dumps(marker))
+                            page_txn.commit_state(self.pages_dir, "overview", overview["compiled_files"])
+                        shutil.rmtree(self.pages_dir / app_id, ignore_errors=True)
+                        if plan.get("delete_datasets"):
+                            for ds_id in plan.get("datasets_target") or []:
+                                if DATASET_ID_RE.fullmatch(ds_id):
+                                    shutil.rmtree(self.datasets_dir / ds_id, ignore_errors=True)
+                        if overview:
+                            self.page_store.get_def("overview")
+                        response = {
+                            "ok": True,
+                            "mode": "delete",
+                            "app_id": app_id,
+                            "affected_pages": pages,
+                            "datasets_preserved": [RESOURCE_PREFIX + c for c in (plan.get("datasets_preserved") or [])],
+                            "datasets_deleted": [RESOURCE_PREFIX + c for c in (plan.get("datasets_target") or [])],
+                            "summary": f"已移除应用 {compiled['label']}",
+                            "request_id": req_id,
+                        }
+                        receipts_doc["receipts"][rkey] = {"plan_id": pid, "response": response}
+                        _atomic_write(self.instance_dir / ".builder_receipts.json",
+                                      json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n")
+                        txn.unlink(missing_ok=True)
+                        if getattr(self.db, "event_bus", None) is not None:
+                            self.db._publish("pages_changed", {"app_id": app_id, "affected_pages": pages, "deleted": True})
+                        return response
+
                     if patch:
                         for page in sorted(pages):
                             stack.enter_context(page_txn.page_lock(self.pages_dir, page))
@@ -1225,6 +1680,14 @@ class BuilderService:
                         for page in pages:
                             page_txn.backup_state(self.pages_dir, page)
                         _atomic_write(txn, json.dumps(marker))
+                        ds_store = self._dataset_store()
+                        for ev in compiled.get("dataset_evolutions") or []:
+                            ds_store.evolve_schema(
+                                ev["dataset_id"],
+                                ev["changes"],
+                                expected_schema_version=ev["expected_schema_version"],
+                            )
+                        self._save_app_history(app_id, plan["expected_revision"])
                         page_txn.commit_state(self.pages_dir, app_id, compiled["compiled_files"])
                         if fault_hook:
                             fault_hook("after_app_commit")
@@ -1262,11 +1725,13 @@ class BuilderService:
                     response = {
                         "ok": True, "app_id": app_id, "route": compiled["route"], "label": compiled["label"],
                         "config_revision": page_editor.revision(self.pages_dir, app_id),
-                        "summary": f"已{'更新' if patch else '发布'}应用 {compiled['label']}（{compiled['route']}）",
+                        "summary": f"已{'回退' if mode == 'rollback' else ('更新' if patch else '发布')}应用 {compiled['label']}（{compiled['route']}）",
                         "request_id": req_id,
                     }
                     if patch:
-                        response.update(mode="patch", affected_pages=pages)
+                        response.update(mode=mode, affected_pages=pages)
+                        if evolved_ds_ids:
+                            response["evolved_datasets"] = [RESOURCE_PREFIX + d for d in evolved_ds_ids]
                         if overview:
                             response.update(overview_revision=page_editor.revision(self.pages_dir, "overview"),
                                             summary=f"已原子更新 {compiled['label']} 与总览")
@@ -1289,4 +1754,6 @@ class BuilderService:
 
             if getattr(self.db, "event_bus", None) is not None:
                 self.db._publish("pages_changed", {"app_id": app_id, "route": compiled["route"], "affected_pages": pages})
+                for ds_id in evolved_ds_ids:
+                    self.db._publish("dataset_changed", {"resource": RESOURCE_PREFIX + ds_id, "dataset_id": ds_id, "operation": "evolve_schema"})
             return response

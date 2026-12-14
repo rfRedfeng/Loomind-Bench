@@ -20,11 +20,11 @@
 
 ## 里程碑 2 · Builder 组件扩展与生命周期闭环（`builder.py` / `builder_api.py` / `mcp.py`）
 
-- [ ] 在 `component-manifest.json` 与 `standard.manifest.json` 注册 `RecordTable`、`KanbanBoard`、`ChartCard`，并扩展 `Metric.op` 支持 `sum` / `avg`。
-- [ ] `BuilderService` 支持编译 `RecordTable`、`KanbanBoard`、`ChartCard`；`preview_patch` 新增 `evolve_dataset` 动作（同批先演进数据集再添加依赖新字段的视图）。
-- [ ] 总览 `ViewRef` 扩展：支持将 `ChartCard` 与 `Metric` 一并固定到总览，实时查询并逐次鉴权。
-- [ ] 应用生命周期：`preview_patch` 前自动保留 `.history/` 快照；支持 `mode="rollback"` 回退上一版本且不破坏业务数据；支持 `mode="delete"` 级联摘除总览 `ViewRef` 并默认保留业务数据集。
-- [ ] 新增测试 `tests/test_p1_builder_lifecycle.py`。
+- [x] 在 `component-manifest.json` 与 `standard.manifest.json` 注册 `RecordTable`、`KanbanBoard`、`ChartCard`，并扩展 `Metric.op` 支持 `sum` / `avg`。
+- [x] `BuilderService` 支持编译 `RecordTable`、`KanbanBoard`、`ChartCard`；`preview_patch` 新增 `evolve_dataset` 动作（同批先演进数据集再添加依赖新字段的视图）。
+- [x] 总览 `ViewRef` 扩展：支持将 `ChartCard` 与 `Metric` 一并固定到总览，实时查询并逐次鉴权。
+- [x] 应用生命周期：`preview_patch` 前自动保留 `.history/` 快照；支持 `mode="rollback"` 回退上一版本且不破坏业务数据；支持 `mode="delete"` 级联摘除总览 `ViewRef` 并默认保留业务数据集。
+- [x] 新增测试 `tests/test_p1_builder_lifecycle.py`。（2026-12-14：已通过 `tests/test_p1_builder_lifecycle.py`）
 
 ## 里程碑 3 · 前端通用组件三件套与体验升级
 

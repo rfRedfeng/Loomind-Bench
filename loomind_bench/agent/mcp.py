@@ -498,8 +498,10 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
         app_id: Optional[str] = None,
         expected_revision: Optional[str] = None,
         operations: Optional[List[Dict[str, Any]]] = None,
+        target_revision: Optional[str] = None,
+        delete_datasets: bool = False,
     ) -> Dict[str, Any]:
-        """Discover capabilities, preview an app create/patch without side effects, or publish a previewed plan."""
+        """Discover capabilities, preview an app create/patch/rollback/delete without side effects, or publish a previewed plan."""
         from loomind_bench.core.builder import BuilderError
         principal = _current_principal(config)
         svc = _builder()
@@ -509,6 +511,10 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
             if action == "preview":
                 if mode == "patch":
                     return svc.preview_patch(app_id, expected_revision, operations, principal)
+                if mode == "rollback":
+                    return svc.preview_rollback(app_id, expected_revision, principal, target_revision=target_revision)
+                if mode == "delete":
+                    return svc.preview_delete(app_id, expected_revision, principal, delete_datasets=delete_datasets)
                 if not isinstance(spec, dict):
                     return {"ok": False, "reason": "validation_failed", "status": 422, "message": "preview 需要 spec 对象"}
                 return svc.preview(spec, principal)

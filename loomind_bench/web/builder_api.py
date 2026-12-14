@@ -54,6 +54,20 @@ def create_builder_router(config: SiteConfig, builder: BuilderService) -> APIRou
                     body.get("operations"),
                     principal,
                 )
+            if body.get("mode") == "rollback":
+                return builder.preview_rollback(
+                    body.get("app_id"),
+                    body.get("expected_revision"),
+                    principal,
+                    target_revision=body.get("target_revision"),
+                )
+            if body.get("mode") == "delete":
+                return builder.preview_delete(
+                    body.get("app_id"),
+                    body.get("expected_revision"),
+                    principal,
+                    delete_datasets=bool(body.get("delete_datasets", False)),
+                )
             return builder.preview(body, principal)
         except BuilderError as exc:
             return JSONResponse(status_code=exc.status, content=exc.as_dict())

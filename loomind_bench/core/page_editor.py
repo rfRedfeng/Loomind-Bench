@@ -144,6 +144,78 @@ def validate_values(components, bindings, data, schema, components_dir):
                 raise ValueError('%s.%s 类型错误：%s' % (c['id'], name, exc.message)) from exc
 
 
+def validate_protection(page_id, components, bindings, data=None):
+    """Enforce trusted built-in slot protection rules (never read from client drafts)."""
+    import json
+    from .page_runtime import BUILTIN_DIR
+
+    builtin_page = BUILTIN_DIR / page_id / 'page.json'
+    if not builtin_page.is_file():
+        return
+    try:
+        raw = json.loads(builtin_page.read_text(encoding='utf-8'))
+    except (OSError, json.JSONDecodeError):
+        return
+    protection = raw.get('protection')
+    if not isinstance(protection, dict):
+        return
+    required_slots = protection.get('requiredSlots') or []
+    by_id = {c.get('id'): c for c in (components or []) if isinstance(c, dict) and c.get('id')}
+
+    for slot in required_slots:
+        sid = slot.get('id')
+        comp = by_id.get(sid)
+        if comp is None:
+            raise page_txn.TxnError(
+                'protected_slot',
+                f'受保护的功能槽位 {sid!r} 不可被移除',
+                {'slot': sid, 'rule': 'missing-protected-slot'},
+            )
+        allowed_types = slot.get('types') or []
+        if allowed_types and comp.get('type') not in allowed_types:
+            raise page_txn.TxnError(
+                'protected_slot',
+                f'受保护槽位 {sid!r} 必须保持为 {allowed_types} 类型',
+                {'slot': sid, 'rule': 'invalid-slot-type'},
+            )
+        comp_bindings = (bindings or {}).get(sid) or {}
+        if not comp_bindings and isinstance(comp.get('bind'), str) and comp['bind']:
+            comp_bindings = {'data': comp['bind']}
+        for input_name, rule in (slot.get('requiredBindings') or {}).items():
+            pointer = comp_bindings.get(input_name)
+            if not pointer:
+                raise page_txn.TxnError(
+                    'protected_slot',
+                    f'受保护槽位 {sid!r} 缺少必需绑定 {input_name!r}',
+                    {'slot': sid, 'input': input_name, 'rule': 'missing-protected-binding'},
+                )
+            allowed_ptrs = rule.get('allowed') or []
+            if allowed_ptrs and pointer not in allowed_ptrs:
+                raise page_txn.TxnError(
+                    'protected_slot',
+                    f'受保护槽位 {sid!r} 的输入 {input_name!r} 绑定路径 {pointer!r} 不符合约束 {allowed_ptrs}',
+                    {'slot': sid, 'input': input_name, 'pointer': pointer, 'allowed': allowed_ptrs},
+                )
+            expected_shape = rule.get('shape')
+            if expected_shape and data is not None:
+                val = data
+                found = True
+                for part in pointer[1:].split('/') if pointer else []:
+                    key = part.replace('~1', '/').replace('~0', '~')
+                    if isinstance(val, dict) and key in val:
+                        val = val[key]
+                    elif isinstance(val, list) and key.isdigit() and int(key) < len(val):
+                        val = val[int(key)]
+                    else:
+                        found = False
+                        break
+                if found:
+                    if expected_shape == 'array' and not isinstance(val, list):
+                        raise page_txn.TxnError('protected_slot', f'槽位 {sid!r} 期望数组数据形态', {'slot': sid})
+                    if expected_shape == 'object' and not isinstance(val, dict):
+                        raise page_txn.TxnError('protected_slot', f'槽位 {sid!r} 期望对象数据形态', {'slot': sid})
+
+
 def save_edit(pages_dir, page_id, body, read_data):
     """Apply the editor's complete draft under the shared page lock."""
     import json
@@ -168,6 +240,7 @@ def save_edit(pages_dir, page_id, body, read_data):
         validate_config(components, bindings, layout, pages_dir.parent / 'components')
         data, schema = read_data()
         validate_values(components, bindings, data, schema, pages_dir.parent / 'components')
+        validate_protection(page_id, components, bindings, data)
 
     def update(current):
         from .page_runtime import BUILTIN_DIR

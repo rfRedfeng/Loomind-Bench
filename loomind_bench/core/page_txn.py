@@ -249,6 +249,8 @@ def mutate(
         if validate_fn is not None:
             try:
                 validate_fn(new_state)
+            except TxnError:
+                raise
             except Exception as exc:
                 raise TxnError(
                     "invalid_config",

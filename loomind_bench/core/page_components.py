@@ -236,8 +236,11 @@ def add_component(
         return {"page.json": page, "binding.json": bindings, "layout.json": layout}
 
     def validate(state):
-        from .page_editor import validate_config
-        validate_config((state.get('page.json') or {}).get('components') or [], state.get('binding.json') or {}, state.get('layout.json') or {}, pages_dir.parent / 'components', complete=True)
+        from .page_editor import validate_config, validate_protection
+        comps = (state.get('page.json') or {}).get('components') or []
+        bnds = state.get('binding.json') or {}
+        validate_config(comps, bnds, state.get('layout.json') or {}, pages_dir.parent / 'components', complete=True)
+        validate_protection(page_id, comps, bnds)
         page = state.get("page.json") or {}
         comps = page.get("components") or []
         ids = {c.get("id") for c in comps}
@@ -312,8 +315,11 @@ def remove_component(pages_dir: Path, page_id: str, component_id: str, expected_
         }
 
     def validate(state):
-        from .page_editor import validate_config
-        validate_config((state.get('page.json') or {}).get('components') or [], state.get('binding.json') or {}, state.get('layout.json') or {}, pages_dir.parent / 'components', complete=True)
+        from .page_editor import validate_config, validate_protection
+        comps = (state.get('page.json') or {}).get('components') or []
+        bnds = state.get('binding.json') or {}
+        validate_config(comps, bnds, state.get('layout.json') or {}, pages_dir.parent / 'components', complete=True)
+        validate_protection(page_id, comps, bnds)
         page = state.get("page.json") or {}
         ids = {c.get("id") for c in (page.get("components") or [])}
         for key in (state.get("binding.json") or {}):
@@ -432,8 +438,11 @@ def update_component(
         }
 
     def validate(state):
-        from .page_editor import validate_config
-        validate_config((state.get('page.json') or {}).get('components') or [], state.get('binding.json') or {}, state.get('layout.json') or {}, pages_dir.parent / 'components', complete=True)
+        from .page_editor import validate_config, validate_protection
+        comps = (state.get('page.json') or {}).get('components') or []
+        bnds = state.get('binding.json') or {}
+        validate_config(comps, bnds, state.get('layout.json') or {}, pages_dir.parent / 'components', complete=True)
+        validate_protection(page_id, comps, bnds)
         page = state.get("page.json") or {}
         ids = {c.get("id") for c in (page.get("components") or [])}
         comp_ids = {c.get("id"): c.get("type") for c in (page.get("components") or [])}

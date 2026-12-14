@@ -35,6 +35,13 @@ def create_builder_router(config: SiteConfig, builder: BuilderService) -> APIRou
         if not isinstance(body, dict):
             raise HTTPException(status_code=422, detail="需要声明对象")
         try:
+            if body.get("mode") == "patch":
+                return builder.preview_patch(
+                    body.get("app_id"),
+                    body.get("expected_revision"),
+                    body.get("operations"),
+                    principal,
+                )
             return builder.preview(body, principal)
         except BuilderError as exc:
             return JSONResponse(status_code=exc.status, content=exc.as_dict())

@@ -646,7 +646,7 @@ def create_app(
             return page_editor.save_edit(page_dir, page_id, body, read_edit_data)
         except (page_txn.TxnError, ValueError, TypeError) as exc:
             detail = exc.as_dict() if isinstance(exc, page_txn.TxnError) else str(exc)
-            status = {'conflict': 409, 'app_managed': 409, 'not_found': 404}.get(getattr(exc, 'reason', ''), 422)
+            status = {'conflict': 409, 'app_managed': 409, 'not_found': 404, 'protected_slot': 422}.get(getattr(exc, 'reason', ''), 422)
             raise HTTPException(status_code=status, detail=detail)
 
     @app.post('/api/v1/pages/{page_id}/components')
@@ -661,6 +661,7 @@ def create_app(
 
         if not isinstance(body.get('revision'), str) or not body['revision']:
             raise HTTPException(status_code=422, detail='需要读取的配置 revision')
+        from loomind_bench.core import page_txn
         from loomind_bench.core.page_components import ComponentError, add_component
         try:
             return add_component(
@@ -671,8 +672,8 @@ def create_app(
                 body.get('size') if isinstance(body.get('size'), list) else None,
                 expected_revision=body['revision'],
             )
-        except ComponentError as exc:
-            status = 409 if exc.reason == 'app_managed' else 404
+        except (ComponentError, page_txn.TxnError) as exc:
+            status = {'app_managed': 409, 'conflict': 409, 'protected_slot': 422, 'invalid_config': 422, 'invalid_layout': 422}.get(exc.reason, 404)
             raise HTTPException(status_code=status, detail=exc.as_dict())
 
     @app.delete('/api/v1/pages/{page_id}/components/{component_id}')
@@ -680,11 +681,12 @@ def create_app(
         """Remove a component instance and its boxes from every breakpoint."""
         _api_guard(request, 'write')
 
+        from loomind_bench.core import page_txn
         from loomind_bench.core.page_components import ComponentError, remove_component
         try:
             return remove_component(page_dir, page_id, component_id, expected_revision=revision)
-        except ComponentError as exc:
-            status = 409 if exc.reason == 'app_managed' else 404
+        except (ComponentError, page_txn.TxnError) as exc:
+            status = {'app_managed': 409, 'conflict': 409, 'protected_slot': 422, 'invalid_config': 422, 'invalid_layout': 422}.get(exc.reason, 404)
             raise HTTPException(status_code=status, detail=exc.as_dict())
 
     @app.get('/api/v1/components')

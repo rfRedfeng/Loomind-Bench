@@ -49,5 +49,22 @@
       ]
     }
   ],
-  "order": 2
+  "order": 2,
+  "protection": {
+    "requiredSlots": [
+      {
+        "id": "ideas",
+        "types": [
+          "MasterDetail"
+        ],
+        "requiredBindings": {
+          "data": {
+            "allowed": [
+              "/ideas"
+            ]
+          }
+        }
+      }
+    ]
+  }
 }

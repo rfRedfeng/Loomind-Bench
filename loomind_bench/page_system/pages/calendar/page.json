@@ -76,5 +76,51 @@
       }
     }
   ],
-  "order": 3
+  "order": 3,
+  "protection": {
+    "requiredSlots": [
+      {
+        "id": "current",
+        "types": [
+          "Calendar"
+        ],
+        "requiredBindings": {
+          "data": {
+            "allowed": [
+              "/months/0"
+            ],
+            "shape": "object"
+          }
+        }
+      },
+      {
+        "id": "next",
+        "types": [
+          "Calendar"
+        ],
+        "requiredBindings": {
+          "data": {
+            "allowed": [
+              "/months/1"
+            ],
+            "shape": "object"
+          }
+        }
+      },
+      {
+        "id": "agenda",
+        "types": [
+          "Calendar"
+        ],
+        "requiredBindings": {
+          "data": {
+            "allowed": [
+              "/months"
+            ],
+            "shape": "array"
+          }
+        }
+      }
+    ]
+  }
 }

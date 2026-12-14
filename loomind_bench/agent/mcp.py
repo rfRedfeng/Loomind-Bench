@@ -494,8 +494,12 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
         spec: Optional[Dict[str, Any]] = None,
         plan_id: Optional[str] = None,
         request_id: Optional[str] = None,
+        mode: Optional[str] = None,
+        app_id: Optional[str] = None,
+        expected_revision: Optional[str] = None,
+        operations: Optional[List[Dict[str, Any]]] = None,
     ) -> Dict[str, Any]:
-        """Discover capabilities, preview an app spec without side effects, or publish a previewed plan."""
+        """Discover capabilities, preview an app create/patch without side effects, or publish a previewed plan."""
         from loomind_bench.core.builder import BuilderError
         principal = _current_principal(config)
         svc = _builder()
@@ -503,6 +507,8 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
             if action == "discover":
                 return svc.discover(principal)
             if action == "preview":
+                if mode == "patch":
+                    return svc.preview_patch(app_id, expected_revision, operations, principal)
                 if not isinstance(spec, dict):
                     return {"ok": False, "reason": "validation_failed", "status": 422, "message": "preview 需要 spec 对象"}
                 return svc.preview(spec, principal)

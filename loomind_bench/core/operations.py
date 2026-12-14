@@ -98,6 +98,7 @@ class OperationService:
                     dataset_id,
                     record_id=request.get("id"),
                     filter_map=opts.get("filter") if isinstance(opts.get("filter"), dict) else None,
+                    sort=opts.get("sort") if isinstance(opts.get("sort"), list) else None,
                     q=opts.get("q") if isinstance(opts.get("q"), str) else None,
                     offset=int(opts.get("offset") or 0),
                     limit=opts.get("limit"),
@@ -112,6 +113,9 @@ class OperationService:
                     field=params.get("field"),
                     filter_map=params.get("filter") if isinstance(params.get("filter"), dict) else None,
                     label=params.get("label"),
+                    group_by=params.get("group_by"),
+                    metric_op=str(params.get("metric_op") or "count"),
+                    metric_field=params.get("metric_field"),
                 )
             if operation == "create":
                 if request.get("id") is not None:

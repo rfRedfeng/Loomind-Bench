@@ -13,10 +13,10 @@
 
 ## 里程碑 1 · File-First 数据层升级（`datasets.py` / `operations.py` / `data_api.py`）
 
-- [ ] 新增字段类型：`enum`（必填有序 `options`）、`tags`（字符串数组）、`date`（`YYYY-MM-DD` 严格日期校验）；支持字段 `label` 与 `archived`。
-- [ ] 安全增量 Schema 演进（`DatasetStore.evolve_schema`）：支持 `add_field`、`update_field`（禁止改 `type`、禁止移除仍在使用的 `enum` 选项）、`archive_field`（禁止归档 `documents` 正文字段与 `parent_ref`），支持 `dry_run` 与 `.txn` 原子提交。
-- [ ] 查询与聚合扩展：`read` 支持结构化多条件 `filter`（`eq`/`ne`/`in`/`contains`/`gte`/`lte`）与多字段 `sort`；`aggregate` 补齐 `sum`、`avg`、`group_by`（按 `enum`/`boolean`/`tags`/`text`/`date` 分组计数、求和或均值）。
-- [ ] 新增测试 `tests/test_p1_datasets_evolution.py` 验证全部分支与 HTTP/MCP 一致性。
+- [x] 新增字段类型：`enum`（必填有序 `options`）、`tags`（字符串数组）、`date`（`YYYY-MM-DD` 严格日期校验）；支持字段 `label` 与 `archived`。
+- [x] 安全增量 Schema 演进（`DatasetStore.evolve_schema`）：支持 `add_field`、`update_field`（禁止改 `type`、禁止移除仍在使用的 `enum` 选项）、`archive_field`（禁止归档 `documents` 正文字段与 `parent_ref`），支持 `dry_run` 与 `.txn` 原子提交。
+- [x] 查询与聚合扩展：`read` 支持结构化多条件 `filter`（`eq`/`ne`/`in`/`contains`/`gte`/`lte`）与多字段 `sort`；`aggregate` 补齐 `sum`、`avg`、`group_by`（按 `enum`/`boolean`/`tags`/`text`/`date` 分组计数、求和或均值）。
+- [x] 新增测试 `tests/test_p1_datasets_evolution.py` 验证全部分支与 HTTP/MCP 一致性。（2026-12-14：`tests/test_p1_datasets_evolution.py` 通过）
 
 ## 里程碑 2 · Builder 组件扩展与生命周期闭环（`builder.py` / `builder_api.py` / `mcp.py`）
 

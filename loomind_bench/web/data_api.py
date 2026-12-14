@@ -60,10 +60,24 @@ def create_data_router(db: LoomindDB, config: SiteConfig, page_store=None) -> AP
                             status: str | None = Query(default=None),
                             project_slug: str | None = Query(default=None),
                             q: str | None = Query(default=None),
+                            sort: str | None = Query(default=None),
                             offset: int | None = Query(default=None, ge=0),
                             limit: int | None = Query(default=None, ge=1, le=500)):
         if is_dataset_resource(resource_id):
-            query_data = {k: v for k, v in (("q", q), ("offset", offset), ("limit", limit)) if v is not None}
+            query_data: dict[str, Any] = {k: v for k, v in (("q", q), ("offset", offset), ("limit", limit)) if v is not None}
+            if sort:
+                parsed_sort = []
+                for part in sort.split(","):
+                    part = part.strip()
+                    if not part:
+                        continue
+                    if ":" in part:
+                        f, d = part.split(":", 1)
+                        parsed_sort.append({"field": f.strip(), "dir": d.strip()})
+                    else:
+                        parsed_sort.append({"field": part, "dir": "asc"})
+                if parsed_sort:
+                    query_data["sort"] = parsed_sort
             payload: dict[str, Any] = {"operation": "read", "id": id}
             if query_data:
                 payload["data"] = query_data

@@ -17,7 +17,7 @@ Storage layout per dataset (``<datasets_root>/<dataset_id>/``):
 from __future__ import annotations
 
 import contextlib
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import fcntl
 import hashlib
 import json
@@ -41,8 +41,9 @@ WRITE_OPERATIONS = frozenset({"create", "update", "delete"})
 ALL_OPERATIONS = READ_OPERATIONS | WRITE_OPERATIONS
 
 SUPPORTED_STORAGE_KINDS = frozenset({"records", "documents", "append_log"})
-FIELD_TYPES = frozenset({"text", "boolean", "number", "markdown", "datetime", "ref"})
+FIELD_TYPES = frozenset({"text", "boolean", "number", "markdown", "datetime", "date", "enum", "tags", "ref"})
 FIELD_ROLES = frozenset({"title", "completed", "status", "body", "timestamp", "parent_ref"})
+DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 RECEIPT_TTL_SECONDS = 30 * 24 * 60 * 60
 MANAGED_FILES = ("schema.json", "records.json", "entries.jsonl", "receipts.json")
@@ -204,6 +205,15 @@ def _validate_schema_definition(raw: Dict[str, Any]) -> Dict[str, Any]:
             raise DatasetError("validation_failed", 422, field=fid, message=f"无效字段类型: {ftype!r}")
 
         normalized: Dict[str, Any] = {"id": fid, "type": ftype}
+        if "label" in item and item["label"] is not None:
+            if not isinstance(item["label"], str) or not item["label"].strip():
+                raise DatasetError("validation_failed", 422, field=fid, message="field.label 必须是非空字符串")
+            normalized["label"] = item["label"].strip()
+        if "archived" in item and item["archived"] is not None:
+            if type(item["archived"]) is not bool:
+                raise DatasetError("validation_failed", 422, field=fid, message="archived 必须是布尔值")
+            if item["archived"]:
+                normalized["archived"] = True
         if "role" in item and item["role"] is not None:
             if item["role"] not in FIELD_ROLES:
                 raise DatasetError("validation_failed", 422, field=fid, message=f"无效字段角色: {item['role']!r}")
@@ -216,11 +226,20 @@ def _validate_schema_definition(raw: Dict[str, Any]) -> Dict[str, Any]:
             if type(item["maxLength"]) is not int or item["maxLength"] < 1:
                 raise DatasetError("validation_failed", 422, field=fid, message="maxLength 必须是正整数")
             normalized["maxLength"] = item["maxLength"]
+        if "options" in item and item["options"] is not None:
+            raw_opts = item["options"]
+            if not isinstance(raw_opts, list) or any(not isinstance(o, str) or not o.strip() for o in raw_opts):
+                raise DatasetError("validation_failed", 422, field=fid, message="options 必须是非空字符串数组")
+            dedup_opts = list(dict.fromkeys(o.strip() for o in raw_opts))
+            if len(dedup_opts) != len(raw_opts):
+                raise DatasetError("validation_failed", 422, field=fid, message="options 不允许重复")
+            normalized["options"] = dedup_opts
+        if ftype == "enum" and not normalized.get("options"):
+            raise DatasetError("validation_failed", 422, field=fid, message="enum 字段必须声明非空 options")
         if "ref_target" in item and item["ref_target"] is not None:
             normalized["ref_target"] = str(item["ref_target"])
         if "default" in item:
-            _validate_field_value(normalized, item["default"])
-            normalized["default"] = item["default"]
+            normalized["default"] = _validate_field_value(normalized, item["default"])
         fields.append(normalized)
 
     allowed_ops = raw.get("allowed_operations", ["describe", "read", "aggregate", "create", "update", "delete"])
@@ -264,6 +283,31 @@ def _validate_field_value(field_def: Dict[str, Any], value: Any) -> Any:
         if field_def.get("required"):
             raise DatasetError("validation_failed", 422, field=fid, message=f"字段 {fid} 不能为空")
         return None
+    if ftype == "date":
+        if not isinstance(value, str) or not DATE_RE.fullmatch(value):
+            raise DatasetError("validation_failed", 422, field=fid, message=f"字段 {fid} 必须是 YYYY-MM-DD 日期")
+        try:
+            date.fromisoformat(value)
+        except ValueError as exc:
+            raise DatasetError("validation_failed", 422, field=fid, message=f"字段 {fid} 不是有效日期: {value!r}") from exc
+        return value
+    if ftype == "enum":
+        if not isinstance(value, str) or value not in (field_def.get("options") or []):
+            raise DatasetError(
+                "validation_failed",
+                422,
+                field=fid,
+                options=field_def.get("options") or [],
+                message=f"字段 {fid} 必须是预设选项之一: {field_def.get('options') or []}",
+            )
+        return value
+    if ftype == "tags":
+        if not isinstance(value, list) or any(not isinstance(t, str) for t in value):
+            raise DatasetError("validation_failed", 422, field=fid, message=f"字段 {fid} 必须是字符串数组")
+        cleaned = list(dict.fromkeys(t.strip() for t in value if t.strip()))
+        if field_def.get("required") and not cleaned:
+            raise DatasetError("validation_failed", 422, field=fid, message=f"字段 {fid} 不能为空")
+        return cleaned
     if ftype in ("text", "markdown", "datetime", "ref"):
         if not isinstance(value, str):
             raise DatasetError("validation_failed", 422, field=fid, message=f"字段 {fid} 必须是字符串")
@@ -298,7 +342,7 @@ def _validate_record_fields(schema: Dict[str, Any], payload: Any, *, partial: bo
     for fid, fdef in by_id.items():
         if fid in payload:
             out[fid] = _validate_field_value(fdef, payload[fid])
-        elif not partial:
+        elif not partial and not fdef.get("archived"):
             if "default" in fdef:
                 out[fid] = fdef["default"]
             elif fdef.get("required"):
@@ -528,6 +572,63 @@ class DatasetStore:
                            if schema["storage_kind"] != "append_log" or op not in ("update", "delete")],
         }
 
+    @staticmethod
+    def _match_filter_value(actual: Any, expected: Any) -> bool:
+        if isinstance(expected, dict):
+            for op, target in expected.items():
+                if op == "eq":
+                    if isinstance(actual, list):
+                        if target not in actual:
+                            return False
+                    elif actual != target:
+                        return False
+                elif op == "ne":
+                    if isinstance(actual, list):
+                        if target in actual:
+                            return False
+                    elif actual == target:
+                        return False
+                elif op == "in":
+                    if not isinstance(target, list):
+                        return False
+                    if isinstance(actual, list):
+                        if not any(v in target for v in actual):
+                            return False
+                    elif actual not in target:
+                        return False
+                elif op == "contains":
+                    needle = str(target).casefold()
+                    if isinstance(actual, list):
+                        if not any(needle in str(item).casefold() for item in actual):
+                            return False
+                    elif isinstance(actual, str):
+                        if needle not in actual.casefold():
+                            return False
+                    else:
+                        return False
+                elif op == "gte":
+                    if actual is None or type(actual) is bool:
+                        return False
+                    try:
+                        if actual < target:
+                            return False
+                    except TypeError:
+                        return False
+                elif op == "lte":
+                    if actual is None or type(actual) is bool:
+                        return False
+                    try:
+                        if actual > target:
+                            return False
+                    except TypeError:
+                        return False
+                else:
+                    raise DatasetError("validation_failed", 422, filter_op=op, message=f"不支持的过滤操作符: {op!r}")
+            return True
+        if isinstance(actual, list) and not isinstance(expected, list):
+            return expected in actual
+        return actual == expected
+
     def _filter_records(
         self,
         records: List[Dict[str, Any]],
@@ -538,17 +639,46 @@ class DatasetStore:
         if filter_map:
             out = [
                 rec for rec in out
-                if all(rec.get("fields", {}).get(k) == v for k, v in filter_map.items())
+                if all(self._match_filter_value(rec.get("fields", {}).get(k), v) for k, v in filter_map.items())
             ]
         if q and q.strip():
             needle = q.strip().casefold()
             out = [
                 rec for rec in out
                 if any(
-                    isinstance(val, str) and needle in val.casefold()
+                    (isinstance(val, str) and needle in val.casefold())
+                    or (isinstance(val, list) and any(isinstance(t, str) and needle in t.casefold() for t in val))
                     for val in rec.get("fields", {}).values()
                 )
             ]
+        return out
+
+    @staticmethod
+    def _sort_records(
+        records: List[Dict[str, Any]],
+        sort: Optional[List[Dict[str, str]]],
+    ) -> List[Dict[str, Any]]:
+        if not sort:
+            return records
+        out = list(records)
+        for spec in reversed(sort):
+            if not isinstance(spec, dict) or not isinstance(spec.get("field"), str) or not spec["field"]:
+                raise DatasetError("validation_failed", 422, field="sort", message="sort 项必须包含非空 field")
+            field = spec["field"]
+            direction = str(spec.get("dir") or "asc").lower()
+            if direction not in ("asc", "desc"):
+                raise DatasetError("validation_failed", 422, field="sort", message="sort.dir 必须为 asc 或 desc")
+            reverse = direction == "desc"
+
+            def _val(rec: Dict[str, Any]) -> Any:
+                if field in ("created_at", "updated_at", "id"):
+                    return rec.get(field)
+                return (rec.get("fields") or {}).get(field)
+
+            non_null = [r for r in out if _val(r) is not None]
+            nulls = [r for r in out if _val(r) is None]
+            non_null.sort(key=lambda r: (str(_val(r)) if not isinstance(_val(r), (int, float)) else _val(r)), reverse=reverse)
+            out = non_null + nulls
         return out
 
     def _load_entries(self, ds_dir: Path, resource: str) -> List[Dict[str, Any]]:
@@ -649,12 +779,100 @@ class DatasetStore:
                 message="存在引用该记录的子条目，禁止直接删除",
             )
 
+    def evolve_schema(
+        self,
+        dataset_id: str,
+        changes: List[Dict[str, Any]],
+        *,
+        expected_schema_version: Optional[int] = None,
+        dry_run: bool = False,
+    ) -> Dict[str, Any]:
+        if not isinstance(changes, list) or not changes:
+            raise DatasetError("validation_failed", 422, field="changes", message="changes 必须是非空数组")
+        ds_dir = self._existing_dir(dataset_id)
+        resource = RESOURCE_PREFIX + dataset_id
+        with self._locked(ds_dir, exclusive=not dry_run):
+            schema = _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
+            cur_ver = int(schema["version"])
+            if expected_schema_version is not None and int(expected_schema_version) != cur_ver:
+                raise DatasetError("revision_conflict", 409, resource=resource, current_schema_version=cur_ver)
+            if schema["storage_kind"] == "append_log":
+                records = self._load_entries(ds_dir, resource)
+            else:
+                rec_doc = _read_json_file(ds_dir / "records.json", resource)
+                records = rec_doc.get("records") if isinstance(rec_doc.get("records"), list) else []
+
+            fields = [dict(f) for f in schema["fields"]]
+            for ch in changes:
+                if not isinstance(ch, dict):
+                    raise DatasetError("validation_failed", 422, message="schema 变更项必须是对象")
+                op = ch.get("op")
+                if op == "add_field":
+                    new_field = dict(ch.get("field") or {k: v for k, v in ch.items() if k != "op"})
+                    fid = new_field.get("id")
+                    if any(f["id"] == fid for f in fields):
+                        raise DatasetError("field_exists", 409, field=fid, message=f"字段 {fid!r} 已存在")
+                    if new_field.get("required") and records and "default" not in new_field:
+                        raise DatasetError("validation_failed", 422, field=fid, message="已有记录时新增必填字段必须提供 default")
+                    fields.append(new_field)
+                elif op == "update_field":
+                    fid = ch.get("id")
+                    idx = next((i for i, f in enumerate(fields) if f["id"] == fid), None)
+                    if idx is None:
+                        raise DatasetError("field_not_found", 404, field=fid, message=f"字段 {fid!r} 不存在")
+                    cur = dict(fields[idx])
+                    patch = dict(ch.get("patch") or {k: v for k, v in ch.items() if k not in ("op", "id")})
+                    if "type" in patch and patch["type"] != cur["type"]:
+                        raise DatasetError("immutable_field_type", 422, field=fid, message=f"字段 {fid!r} 不允许修改类型")
+                    allowed_patch = {"label", "options", "default", "required", "maxLength", "archived"}
+                    unknown = sorted(k for k in patch if k not in allowed_patch)
+                    if unknown:
+                        raise DatasetError("validation_failed", 422, fields=unknown, message=f"不支持更新字段属性 {unknown}")
+                    if cur["type"] == "enum" and "options" in patch and isinstance(patch["options"], list):
+                        new_opts = set(patch["options"])
+                        for rec in records:
+                            val = (rec.get("fields") or {}).get(fid)
+                            if val is not None and val not in new_opts:
+                                raise DatasetError("option_in_use", 409, field=fid, value=val, message=f"选项 {val!r} 仍被既有记录使用，不可移除")
+                    if patch.get("required") is True and "default" not in patch and "default" not in cur:
+                        if any((rec.get("fields") or {}).get(fid) is None for rec in records):
+                            raise DatasetError("validation_failed", 422, field=fid, message="存在空值记录时设为必填必须提供 default")
+                    cur.update(patch)
+                    fields[idx] = cur
+                elif op == "archive_field":
+                    fid = ch.get("id")
+                    idx = next((i for i, f in enumerate(fields) if f["id"] == fid), None)
+                    if idx is None:
+                        raise DatasetError("field_not_found", 404, field=fid, message=f"字段 {fid!r} 不存在")
+                    cur = dict(fields[idx])
+                    if schema["storage_kind"] == "documents" and fid == _body_field_id(schema):
+                        raise DatasetError("protected_field", 422, field=fid, message="documents 正文字段不可归档")
+                    if cur.get("type") == "ref" and cur.get("role") == "parent_ref":
+                        raise DatasetError("protected_field", 422, field=fid, message="父引用字段不可归档")
+                    cur["archived"] = bool(ch.get("archived", True))
+                    fields[idx] = cur
+                else:
+                    raise DatasetError("unsupported_schema_op", 422, op=op, message=f"不支持的 schema 演进操作: {op!r}")
+
+            next_schema = _validate_schema_definition({
+                **schema,
+                "version": cur_ver + 1,
+                "fields": fields,
+            })
+            if dry_run:
+                return {"ok": True, "dry_run": True, "resource": resource, "schema_version": next_schema["version"], "schema": next_schema}
+
+            schema_text = json.dumps(next_schema, ensure_ascii=False, indent=2) + "\n"
+            self._commit_files_locked(ds_dir, {"schema.json": schema_text})
+            return {"ok": True, "resource": resource, "schema_version": next_schema["version"], "schema": next_schema}
+
     def read(
         self,
         dataset_id: str,
         *,
         record_id: Optional[str] = None,
         filter_map: Optional[Dict[str, Any]] = None,
+        sort: Optional[List[Dict[str, str]]] = None,
         q: Optional[str] = None,
         offset: int = 0,
         limit: Optional[int] = None,
@@ -693,6 +911,7 @@ class DatasetStore:
                 filtered = self._filter_records(hydrated, filter_map, q)
             else:
                 filtered = self._filter_records(records, filter_map, q)
+            filtered = self._sort_records(filtered, sort)
 
         total = len(filtered)
         eff_offset = max(0, int(offset or 0))
@@ -719,6 +938,9 @@ class DatasetStore:
         field: Optional[str] = None,
         filter_map: Optional[Dict[str, Any]] = None,
         label: Optional[str] = None,
+        group_by: Optional[str] = None,
+        metric_op: str = "count",
+        metric_field: Optional[str] = None,
     ) -> Dict[str, Any]:
         ds_dir = self._existing_dir(dataset_id)
         resource = RESOURCE_PREFIX + dataset_id
@@ -769,6 +991,115 @@ class DatasetStore:
                 "resource": resource,
                 "dataset_revision": dataset_revision,
                 "data": payload,
+            }
+        if op in ("sum", "avg"):
+            fdef = next((f for f in schema["fields"] if f["id"] == field), None)
+            if fdef is None or fdef["type"] != "number":
+                raise DatasetError("validation_failed", 422, field=field, message=f"{op} 聚合需要已声明的数值字段")
+            vals = [
+                float(v) for r in filtered
+                if (v := (r.get("fields") or {}).get(field)) is not None and type(v) is not bool and isinstance(v, (int, float))
+            ]
+            if op == "sum":
+                val = round(sum(vals), 6) if vals else 0
+                payload = {
+                    "op": "sum", "field": field, "value": val, "count": len(vals),
+                    "total": total, "defined": True, "label": label or f"{fdef.get('label') or field}合计",
+                }
+            else:
+                if not vals:
+                    payload = {
+                        "op": "avg", "field": field, "value": None, "count": 0,
+                        "total": total, "defined": False, "label": label or f"{fdef.get('label') or field}均值",
+                    }
+                else:
+                    payload = {
+                        "op": "avg", "field": field, "value": round(sum(vals) / len(vals), 4), "count": len(vals),
+                        "total": total, "defined": True, "label": label or f"{fdef.get('label') or field}均值",
+                    }
+            return {"ok": True, "resource": resource, "dataset_revision": dataset_revision, "data": payload}
+        if op == "group_by":
+            gfield = group_by or field
+            gdef = next((f for f in schema["fields"] if f["id"] == gfield), None)
+            if gdef is None or gdef["type"] not in ("enum", "boolean", "tags", "text", "date"):
+                raise DatasetError("validation_failed", 422, group_by=gfield, message="group_by 需要 enum/boolean/tags/text/date 字段")
+            if metric_op not in ("count", "sum", "avg"):
+                raise DatasetError("validation_failed", 422, metric_op=metric_op, message="metric_op 必须为 count、sum 或 avg")
+            if metric_op in ("sum", "avg"):
+                mdef = next((f for f in schema["fields"] if f["id"] == metric_field), None)
+                if mdef is None or mdef["type"] != "number":
+                    raise DatasetError("validation_failed", 422, metric_field=metric_field, message=f"{metric_op} 需要已声明的数值字段")
+
+            buckets_map: Dict[str, Dict[str, Any]] = {}
+            if gdef["type"] == "enum":
+                for opt in gdef.get("options") or []:
+                    buckets_map[opt] = {"key": opt, "label": opt, "vals": [], "count": 0}
+            elif gdef["type"] == "boolean":
+                buckets_map["true"] = {"key": "true", "label": "是", "vals": [], "count": 0}
+                buckets_map["false"] = {"key": "false", "label": "否", "vals": [], "count": 0}
+
+            def _add_bucket(key: str, b_label: str, num_val: Optional[float]) -> None:
+                entry = buckets_map.setdefault(key, {"key": key, "label": b_label, "vals": [], "count": 0})
+                entry["count"] += 1
+                if num_val is not None:
+                    entry["vals"].append(num_val)
+
+            for rec in filtered:
+                fmap = rec.get("fields") or {}
+                raw_g = fmap.get(gfield)
+                num_val: Optional[float] = None
+                if metric_op in ("sum", "avg") and metric_field:
+                    mv = fmap.get(metric_field)
+                    if mv is not None and type(mv) is not bool and isinstance(mv, (int, float)):
+                        num_val = float(mv)
+                if gdef["type"] == "tags":
+                    tags = raw_g if isinstance(raw_g, list) and raw_g else []
+                    if not tags:
+                        _add_bucket("__empty__", "未设置", num_val)
+                    else:
+                        for t in tags:
+                            _add_bucket(str(t), str(t), num_val)
+                elif gdef["type"] == "boolean":
+                    if raw_g is True:
+                        _add_bucket("true", "是", num_val)
+                    elif raw_g is False:
+                        _add_bucket("false", "否", num_val)
+                    else:
+                        _add_bucket("__empty__", "未设置", num_val)
+                else:
+                    if raw_g is None or raw_g == "":
+                        _add_bucket("__empty__", "未设置", num_val)
+                    else:
+                        _add_bucket(str(raw_g), str(raw_g), num_val)
+
+            out_buckets = []
+            for entry in buckets_map.values():
+                if metric_op == "count":
+                    val: Any = entry["count"]
+                elif metric_op == "sum":
+                    val = round(sum(entry["vals"]), 6) if entry["vals"] else 0
+                else:
+                    val = round(sum(entry["vals"]) / len(entry["vals"]), 4) if entry["vals"] else 0
+                out_buckets.append({
+                    "key": entry["key"],
+                    "label": entry["label"],
+                    "value": val,
+                    "count": entry["count"],
+                })
+            return {
+                "ok": True,
+                "resource": resource,
+                "dataset_revision": dataset_revision,
+                "data": {
+                    "op": "group_by",
+                    "group_by": gfield,
+                    "metric_op": metric_op,
+                    **({"metric_field": metric_field} if metric_field else {}),
+                    "buckets": out_buckets,
+                    "total": total,
+                    "defined": True,
+                    "label": label or f"按 {gdef.get('label') or gfield} 统计",
+                },
             }
         raise DatasetError("validation_failed", 422, op=op, message=f"不支持的聚合操作: {op!r}")
 

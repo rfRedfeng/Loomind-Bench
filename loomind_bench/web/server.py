@@ -30,6 +30,7 @@ from loomind_bench.core.page_runtime import definitions, business_data, has_busi
 from loomind_bench.core.layout import LayoutError
 from loomind_bench.core.db import LoomindDB
 from loomind_bench.core.events import EventBus
+from loomind_bench.semantic.updates import background_updates
 from loomind_bench.i18n import LocaleContext, request_locale
 from loomind_bench.i18n.messages import validation_response, present_result, N_
 from loomind_bench.agent.mcp import build_mcp_http_app, create_mcp_server, get_mcp_runtime_info
@@ -86,9 +87,12 @@ def create_app(
                 )
         except Exception as exc:  # 恢复失败不能挡住启动
             logging.getLogger(__name__).error("page recovery failed: %s", exc)
-        async with mcp_session_manager.run():
-            yield
-        event_bus.set_loop(None)
+        try:
+            with background_updates(store):
+                async with mcp_session_manager.run():
+                    yield
+        finally:
+            event_bus.set_loop(None)
 
     app = FastAPI(title=cfg.site_title, version=__version__, lifespan=lifespan)
     app.state.config = cfg

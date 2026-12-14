@@ -5,6 +5,7 @@ import json
 import math
 import os
 import struct
+from http.client import HTTPException
 from urllib.error import URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
@@ -61,7 +62,7 @@ class Embeddings:
                     raise ValueError("zero or invalid embedding")
                 vectors[index] = struct.pack(f"<{cfg.dimensions}f", *(value / norm for value in values))
             return [vectors[index] for index in range(len(texts))]
-        except (URLError, TimeoutError, OSError) as exc:
+        except (URLError, OSError, HTTPException) as exc:
             raise SemanticUnavailable("embedding_unreachable") from exc
         except (ValueError, TypeError, KeyError, OverflowError, struct.error) as exc:
             raise SemanticUnavailable("embedding_invalid_response") from exc

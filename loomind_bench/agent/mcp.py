@@ -708,6 +708,8 @@ def build_mcp_http_app(mcp_server: Any, config: SiteConfig) -> Tuple[Any, Any]:
 
 def run_stdio(db: LoomindDB, config: SiteConfig) -> None:
     """Run the Loomind MCP server over stdio."""
+    from loomind_bench.semantic.updates import background_updates
+
     auth_role_var.set("write")
     actor = os.environ.get("LOOMIND_ACTOR", "mcp-stdio")
     auth_actor_var.set(actor)
@@ -715,4 +717,5 @@ def run_stdio(db: LoomindDB, config: SiteConfig) -> None:
         "write", "open" if not config.auth.enabled else "bearer", actor
     ))
     mcp = create_mcp_server(db, config)
-    mcp.run(transport="stdio")
+    with background_updates(db):
+        mcp.run(transport="stdio")

@@ -1,9 +1,12 @@
 import asyncio
 from dataclasses import replace
 import struct
+from threading import Event
+from time import monotonic, sleep
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from loomind_bench.config import AuthConfig, SiteConfig
 from loomind_bench.core.db import LoomindDB
@@ -13,6 +16,7 @@ from loomind_bench.seed import seed_records
 from loomind_bench.semantic.contracts import SemanticConfig
 from loomind_bench.semantic.index import SemanticIndex
 from loomind_bench.semantic.provider import Embeddings, SemanticUnavailable
+from loomind_bench.semantic import updates
 from loomind_bench.web.server import create_app
 
 
@@ -125,6 +129,155 @@ def test_changed_source_during_embedding_never_commits(workspace, monkeypatch):
     assert SemanticIndex(db).sync("ideas", "repro") == {
         "updated": 0, "embedded": 1, "remaining": 1, "scope_truncated": False,
     }
+
+
+def _eventually(read, expected):
+    deadline = monotonic() + 8
+    while True:
+        actual = read()
+        if actual == expected:
+            return
+        if monotonic() >= deadline:
+            assert actual == expected
+        sleep(0.02)
+
+
+def _indexed_revision(db, record_id):
+    with db._connect() as conn:
+        exists = conn.execute("SELECT 1 FROM sqlite_master WHERE name='semantic_vectors'").fetchone()
+        if exists:
+            row = conn.execute(
+                "SELECT revision FROM semantic_vectors WHERE record_id=?",
+                (record_id,),
+            ).fetchone()
+            return row[0] if row else None
+
+
+def test_live_mutations_refresh_without_waiting_for_embedding(workspace, fake_embed, monkeypatch):
+    pytest.importorskip("sqlite_vec")
+    cfg, db, service = workspace
+    monkeypatch.setattr(updates, "IDLE_SECONDS", 0.02)
+    outside_write = Event()
+    release_provider = Event()
+    embed = Embeddings.embed
+
+    def delayed(self, texts):
+        if any("Hold this replay" in text for text in texts):
+            outside_write.set()
+            assert release_provider.wait(timeout=10)
+        return embed(self, texts)
+
+    monkeypatch.setattr(Embeddings, "embed", delayed)
+    path = "/api/v1/data/actions/operations"
+    headers = {"Authorization": "Bearer example-writer"}
+    with TestClient(create_app(cfg, db), headers=headers) as client:
+        _eventually(lambda: _indexed_revision(db, "repro"), 1)
+        created = client.post(path, json={
+            "operation": "create", "request_id": "auto-create", "data": {"title": "Hold this replay"},
+        })
+        assert created.status_code == 200
+        record_id = created.json()["id"]
+        try:
+            assert outside_write.wait(timeout=8)
+            assert _indexed_revision(db, record_id) is None
+            changed = client.post(path, json={
+                "operation": "update", "id": record_id, "expected_revision": 1,
+                "request_id": "auto-update", "data": {"title": "Corrected replay"},
+            })
+            assert changed.status_code == 200 and changed.json()["revision"] == 2
+            assert _indexed_revision(db, record_id) is None
+        finally:
+            release_provider.set()
+        _eventually(lambda: _indexed_revision(db, record_id), 2)
+
+        admin = principal_for_role("write", "open")
+        result = service.execute("context", {"operation": "similar", "data": {
+            "source": {"resource": "actions", "id": record_id}, "resources": ["ideas"],
+        }}, admin)
+        assert result["results"][0]["source"]["id"] == "repro"
+        before = len(fake_embed)
+        done = client.post(path, json={
+            "operation": "complete", "id": record_id, "expected_revision": 2,
+            "request_id": "auto-complete",
+        })
+        assert done.status_code == 200
+        _eventually(lambda: _indexed_revision(db, record_id), 3)
+        assert len(fake_embed) == before
+        archived = client.post(path, json={
+            "operation": "archive", "id": record_id, "expected_revision": 3,
+            "request_id": "auto-archive",
+        })
+        assert archived.status_code == 200
+        _eventually(lambda: _indexed_revision(db, record_id), None)
+
+
+def test_committed_mutations_survive_restart_and_deletes_clear_during_outage(workspace, fake_embed, monkeypatch):
+    pytest.importorskip("sqlite_vec")
+    cfg, db, service = workspace
+    monkeypatch.setattr(updates, "IDLE_SECONDS", 0.02)
+    failed = Event()
+    embed = Embeddings.embed
+    admin = principal_for_role("write", "open")
+    with TestClient(create_app(cfg, db)):
+        _eventually(lambda: _indexed_revision(db, "repro"), 1)
+        _eventually(lambda: _indexed_revision(db, "action-a"), 1)
+
+    def offline(self, texts):
+        failed.set()
+        raise SemanticUnavailable("embedding_unreachable")
+
+    monkeypatch.setattr(Embeddings, "embed", offline)
+    with TestClient(create_app(cfg, db)):
+        assert service.execute("ideas", {
+            "operation": "update", "id": "repro", "request_id": "auto-offline",
+            "expected_revision": 1, "data": {"title": "Replay by temporal sequence"},
+        }, admin)["ok"]
+        assert failed.wait(timeout=8)
+        with db._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("UPDATE actions SET id='rollback-only' WHERE id='action-a'")
+            assert conn.execute("SELECT 1 FROM semantic_pending WHERE record_id='rollback-only'").fetchone()
+            conn.execute("ROLLBACK")
+            assert conn.execute("SELECT 1 FROM actions WHERE id='action-a'").fetchone()
+            assert not conn.execute("SELECT 1 FROM semantic_pending WHERE record_id='rollback-only'").fetchone()
+            conn.execute("DELETE FROM actions WHERE id='action-a'")
+        _eventually(lambda: _indexed_revision(db, "action-a"), None)
+        assert _indexed_revision(db, "repro") == 1
+        assert service.execute("context", {"operation": "similar", "data": {
+            "source": {"resource": "ideas", "id": "repro"},
+        }}, admin)["reason"] == "source_not_indexed"
+        with db._connect() as conn:
+            assert conn.execute("SELECT 1 FROM semantic_pending WHERE record_id='repro'").fetchone()
+
+    monkeypatch.setattr(Embeddings, "embed", embed)
+    # The legacy import does not increment the project revision. Its changes
+    # must still be picked up while the server is stopped.
+    seed_records({"projects": [{"slug": "collector", "name": "A newer replay collector"}]}, db)
+    with TestClient(create_app(cfg, db)):
+        _eventually(lambda: _indexed_revision(db, "repro"), 2)
+        _eventually(lambda: "A newer replay collector" in fake_embed, True)
+        assert _indexed_revision(db, "action-a") is None
+
+
+def test_disabled_component_stops_tracking_new_changes(workspace, fake_embed, monkeypatch):
+    pytest.importorskip("sqlite_vec")
+    cfg, db, service = workspace
+    monkeypatch.setattr(updates, "IDLE_SECONDS", 0.02)
+    with TestClient(create_app(cfg, db)):
+        _eventually(lambda: _indexed_revision(db, "repro"), 1)
+    cfg.semantic_search.enabled = False
+    before = len(fake_embed)
+    with TestClient(create_app(cfg, db)):
+        assert service.execute("ideas", {
+            "operation": "update", "id": "repro", "request_id": "while-disabled",
+            "expected_revision": 1, "data": {"title": "Updated while disabled"},
+        }, principal_for_role("write", "open"))["ok"]
+        with db._connect() as conn:
+            assert not conn.execute("SELECT 1 FROM semantic_pending").fetchone()
+        assert len(fake_embed) == before and _indexed_revision(db, "repro") == 1
+    cfg.semantic_search.enabled = True
+    with TestClient(create_app(cfg, db)):
+        _eventually(lambda: _indexed_revision(db, "repro"), 2)
 
 
 def test_association_review_binds_to_source_revisions_and_needs_human_authority(workspace):

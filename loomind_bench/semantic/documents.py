@@ -69,6 +69,11 @@ def _select(resource):
     return ident, f"SELECT {ident}, revision, {title}, {body} FROM {resource} WHERE ({eligible})"
 
 
+def source_filter(resource):
+    ident, _, _, eligible = _SOURCES[resource]
+    return ident, eligible
+
+
 def read_document(conn, resource, record_id):
     ident, sql = _select(resource)
     row = conn.execute(f"{sql} AND {ident}=?", (record_id,)).fetchone()

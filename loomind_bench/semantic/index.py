@@ -37,6 +37,7 @@ def _create(conn):
         revision INTEGER NOT NULL, content_hash TEXT NOT NULL, vector BLOB NOT NULL,
         PRIMARY KEY (identity, resource, record_id)
     ) WITHOUT ROWID""")
+    conn.execute(f"CREATE INDEX IF NOT EXISTS {TABLE}_source ON {TABLE}(resource,record_id)")
 
 
 def _exists(conn):
@@ -132,6 +133,22 @@ class SemanticIndex:
                     pending.append((doc, cached))
             batch = pending[:limit]
 
+        vectors, embedded = self._embed_batch(batch)
+        updated = changed = 0
+        if batch:
+            with self.db._connect() as conn, conn:
+                conn.execute("BEGIN IMMEDIATE")
+                for doc, _ in batch:
+                    live = read_document(conn, doc.resource, doc.id)
+                    if live != doc:
+                        changed += 1
+                        continue
+                    self._store(conn, doc, vectors[(doc.resource, doc.id)])
+                    updated += 1
+        return {"updated": updated, "embedded": embedded,
+                "remaining": len(pending) - len(batch) + changed, "scope_truncated": truncated}
+
+    def _embed_batch(self, batch):
         vectors = {}
         requests = []
         for doc, cached in batch:
@@ -146,23 +163,14 @@ class SemanticIndex:
                 raise SemanticUnavailable("embedding_invalid_response")
             vectors.update(zip(((doc.resource, doc.id) for doc in requests), calculated, strict=True))
 
-        updated = changed = 0
-        if batch:
-            with self.db._connect() as conn, conn:
-                conn.execute("BEGIN IMMEDIATE")
-                for doc, _ in batch:
-                    live = read_document(conn, doc.resource, doc.id)
-                    if live != doc:
-                        changed += 1
-                        continue
-                    conn.execute(f"""INSERT INTO {TABLE}
-                        (identity,resource,record_id,revision,content_hash,vector) VALUES (?,?,?,?,?,?)
-                        ON CONFLICT(identity,resource,record_id) DO UPDATE SET
-                        revision=excluded.revision,content_hash=excluded.content_hash,vector=excluded.vector""",
-                        (self.identity, doc.resource, doc.id, doc.revision, doc.digest, vectors[(doc.resource, doc.id)]))
-                    updated += 1
-        return {"updated": updated, "embedded": len(requests),
-                "remaining": len(pending) - len(batch) + changed, "scope_truncated": truncated}
+        return vectors, len(requests)
+
+    def _store(self, conn, doc, vector):
+        conn.execute(f"""INSERT INTO {TABLE}
+            (identity,resource,record_id,revision,content_hash,vector) VALUES (?,?,?,?,?,?)
+            ON CONFLICT(identity,resource,record_id) DO UPDATE SET
+            revision=excluded.revision,content_hash=excluded.content_hash,vector=excluded.vector""",
+            (self.identity, doc.resource, doc.id, doc.revision, doc.digest, vector))
 
     def purge(self, resource=None, record_id=None):
         """Delete derived rows across model versions, without touching source records."""

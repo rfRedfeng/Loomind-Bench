@@ -8,6 +8,7 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from loomind_bench.config import SiteConfig
+from loomind_bench.core.datasets import is_dataset_resource
 from loomind_bench.core.db import LoomindDB
 from loomind_bench.core.identity import Principal
 from loomind_bench.core.operations import OperationService
@@ -57,7 +58,16 @@ def create_data_router(db: LoomindDB, config: SiteConfig, page_store=None) -> AP
                             id: str | None = Query(default=None),
                             slug: str | None = Query(default=None),
                             status: str | None = Query(default=None),
-                            project_slug: str | None = Query(default=None)):
+                            project_slug: str | None = Query(default=None),
+                            q: str | None = Query(default=None),
+                            offset: int | None = Query(default=None, ge=0),
+                            limit: int | None = Query(default=None, ge=1, le=500)):
+        if is_dataset_resource(resource_id):
+            query_data = {k: v for k, v in (("q", q), ("offset", offset), ("limit", limit)) if v is not None}
+            payload: dict[str, Any] = {"operation": "read", "id": id}
+            if query_data:
+                payload["data"] = query_data
+            return _response(operations.execute(resource_id, payload, _principal(request)))
         result = operations.execute(resource_id, {
             "operation": "read", "collection": collection, "id": id, "slug": slug,
             "status": status, "project_slug": project_slug,
@@ -67,7 +77,7 @@ def create_data_router(db: LoomindDB, config: SiteConfig, page_store=None) -> AP
     @router.post("/{resource_id}/operations")
     async def execute_operation(resource_id: str, request: Request, body: DataOperationRequest):
         is_search = resource_id == "context" and body.operation in ("search", "similar")
-        principal = _principal(request, write=not is_search and body.operation not in ("read", "describe"))
+        principal = _principal(request, write=not is_search and body.operation not in ("read", "describe", "aggregate"))
         payload = body.model_dump(exclude_none=True)
         # OperationService uses a protocol-neutral field name internally.
         if "next" in payload:

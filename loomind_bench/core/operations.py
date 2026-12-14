@@ -11,6 +11,15 @@ import jsonschema
 
 from loomind_bench.core.identity import Principal, can_confirm
 from loomind_bench.core.data_shape import shape_of
+from loomind_bench.core.datasets import (
+    ALL_OPERATIONS as DATASET_ALL_OPERATIONS,
+    READ_OPERATIONS as DATASET_READ_OPERATIONS,
+    WRITE_OPERATIONS as DATASET_WRITE_OPERATIONS,
+    DatasetError,
+    DatasetStore,
+    is_dataset_resource,
+    parse_dataset_id,
+)
 from loomind_bench.core.resources import READING_RESOURCE_SCHEMA, get_resource, list_resources, public_definition
 from loomind_bench.core.validator import StyleValidationError, validate_progress_text
 from loomind_bench.core.db import iso_from_ts
@@ -44,6 +53,96 @@ class OperationService:
         self.page_store = page_store
         self.locale = locale or db.config.agent_locale
 
+    def _dataset_store(self) -> DatasetStore:
+        from pathlib import Path
+        if self.page_store is not None:
+            datasets_dir = self.page_store.pages_dir.parent / "datasets"
+        elif getattr(self.db.config, "config_file", None):
+            datasets_dir = Path(self.db.config.config_file).parent / "datasets"
+        else:
+            datasets_dir = Path("instance/datasets")
+        return DatasetStore(datasets_dir)
+
+    def _execute_dataset(self, resource_id: str, request: dict[str, Any], principal: Principal) -> dict[str, Any]:
+        operation = str(request.get("operation") or "").strip()
+        if operation not in DATASET_ALL_OPERATIONS:
+            return _error("invalid_operation", 422, resource=resource_id, operation=operation)
+        permission = "read" if operation in DATASET_READ_OPERATIONS else "write"
+        if not principal.allows(permission, resource_id):
+            return _error("forbidden", 403, resource=resource_id, operation=operation)
+        try:
+            self._check_fields(request, {"operation", "id", "expected_revision", "request_id", "data"})
+            dataset_id = parse_dataset_id(resource_id)
+            store = self._dataset_store()
+            if operation == "describe":
+                return {"ok": True, "resource": store.describe(dataset_id)}
+            if operation == "read":
+                params = request.get("data")
+                if params is not None and not isinstance(params, dict):
+                    return _error("validation_failed", 422, message="read data 必须是对象")
+                opts = params or {}
+                return store.read(
+                    dataset_id,
+                    record_id=request.get("id"),
+                    filter_map=opts.get("filter") if isinstance(opts.get("filter"), dict) else None,
+                    q=opts.get("q") if isinstance(opts.get("q"), str) else None,
+                    offset=int(opts.get("offset") or 0),
+                    limit=opts.get("limit"),
+                )
+            if operation == "aggregate":
+                params = request.get("data")
+                if not isinstance(params, dict) or not params.get("op"):
+                    return _error("validation_failed", 422, field="data.op", message="aggregate 必须提供 data.op")
+                return store.aggregate(
+                    dataset_id,
+                    op=str(params["op"]),
+                    field=params.get("field"),
+                    filter_map=params.get("filter") if isinstance(params.get("filter"), dict) else None,
+                    label=params.get("label"),
+                )
+            if operation == "create":
+                if request.get("id") is not None:
+                    return _error("invalid_operation", 422, message="create ids are assigned by the server")
+                result = store.create(
+                    dataset_id,
+                    request.get("data"),
+                    principal_id=principal.principal_id,
+                    request_id=request.get("request_id"),
+                )
+            elif operation == "update":
+                result = store.update(
+                    dataset_id,
+                    request.get("id"),
+                    request.get("expected_revision"),
+                    request.get("data"),
+                    principal_id=principal.principal_id,
+                    request_id=request.get("request_id"),
+                )
+            else:  # delete
+                result = store.delete(
+                    dataset_id,
+                    request.get("id"),
+                    request.get("expected_revision"),
+                    principal_id=principal.principal_id,
+                    request_id=request.get("request_id"),
+                )
+        except OperationFailure as exc:
+            return _error(exc.reason, exc.status, **exc.details)
+        except DatasetError as exc:
+            return _error(exc.reason, exc.status, **exc.details)
+
+        replayed = bool(result.pop("_replayed", False))
+        if not replayed and getattr(self.db, "event_bus", None) is not None:
+            self.db._publish("dataset_changed", {
+                "resource": resource_id,
+                "dataset_id": dataset_id,
+                "operation": operation,
+                "id": result.get("id"),
+                "revision": result.get("revision"),
+                "dataset_revision": result.get("dataset_revision"),
+            })
+        return result
+
     def definitions(self, principal: Principal) -> dict[str, Any]:
         from loomind_bench.core.business_ops.associations import can_review
 
@@ -63,6 +162,16 @@ class OperationService:
                              or can_review(principal)))
                 ]
                 items.append(definition)
+        for spec in self._dataset_store().list_datasets():
+            rid = spec["id"]
+            if principal.allows("read", rid):
+                write = principal.allows("write", rid)
+                item = dict(spec)
+                item["availableOperations"] = [
+                    op for op in spec["operations"]
+                    if op in DATASET_READ_OPERATIONS or (write and op in DATASET_WRITE_OPERATIONS)
+                ]
+                items.append(item)
         cfg = self.db.config.semantic_search
         if cfg.enabled and any(principal.allows("read", resource) for resource in cfg.resources):
             from loomind_bench.semantic.index import DEFINITION
@@ -92,6 +201,8 @@ class OperationService:
                 source: str = "", actor_label: str | None = None) -> dict[str, Any]:
         if resource_id == "context":
             return self._discover(request, principal)
+        if is_dataset_resource(resource_id):
+            return self._execute_dataset(resource_id, request, principal)
         spec = get_resource(resource_id)
         if spec is None:
             return _error("resource_not_found", 404, resource=resource_id)

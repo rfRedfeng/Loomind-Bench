@@ -25,8 +25,11 @@ def create_builder_router(config: SiteConfig, builder: BuilderService) -> APIRou
         return principal
 
     @router.get("/discover")
-    async def discover(request: Request):
-        return builder.discover(_principal(request))
+    async def discover(request: Request, app_id: str | None = None):
+        try:
+            return builder.discover(_principal(request), app_id)
+        except BuilderError as exc:
+            return JSONResponse(status_code=exc.status, content=exc.as_dict())
 
     @router.get("/view-ref")
     async def view_ref(request: Request, app_id: str, view_id: str):

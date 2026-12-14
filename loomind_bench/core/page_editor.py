@@ -18,6 +18,9 @@ def revision(pages_dir, page_id, state=None):
     # Include packaged defaults in the token, including the first edit of a builtin.
     from .page_runtime import BUILTIN_DIR
     import json
+    app_path = pages_dir / page_id / "app.json"
+    if app_path.is_file():
+        state["app.json"] = json.loads(app_path.read_text(encoding="utf-8"))
     for name in page_txn.FILES:
         source = BUILTIN_DIR / page_id / name
         if state.get(name) is None and source.exists():

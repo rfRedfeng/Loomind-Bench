@@ -136,7 +136,28 @@ class BuilderService:
             finally:
                 fcntl.flock(fh, fcntl.LOCK_UN)
 
-    def discover(self, principal: Principal) -> Dict[str, Any]:
+    def discover(self, principal: Principal, app_id: Optional[str] = None) -> Dict[str, Any]:
+        if app_id is not None:
+            if not isinstance(app_id, str) or not APP_ID_RE.fullmatch(app_id):
+                raise BuilderError("invalid_app_id", 422)
+            path = self.pages_dir / app_id / "app.json"
+            if not path.is_file():
+                raise BuilderError("app_not_found", 404)
+            rev = page_editor.revision(self.pages_dir, app_id)
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            sources = {d["resource"] for d in doc.get("datasets", {}).values()}
+            views = []
+            for view in doc["views"]:
+                sources.add(view["source"])
+                if view.get("child_view"):
+                    sources.add(view["child_view"]["source"])
+                views.append({key: view[key] for key in ("id", "type", "source")})
+            if any(not principal.allows("read", rid) for rid in sources):
+                raise BuilderError("forbidden", 403)
+            if rev != page_editor.revision(self.pages_dir, app_id):
+                raise BuilderError("revision_conflict", 409)
+            return {"ok": True, "app_id": app_id, "config_revision": rev, "views": views,
+                    "sources": sorted(sources)}
         ds_store = self._dataset_store()
         datasets = [
             {
@@ -375,8 +396,8 @@ class BuilderService:
                             datasets_reused.append(c_rid)
                         else:
                             raise BuilderError("unknown_source", 422, field=f"views[{idx}].child_view.source", source=c_raw_src)
-                    c_actions = list(dict.fromkeys(child_view.get("actions") or ["create"]))
-                    if any(a != "create" for a in c_actions):
+                    c_actions = child_view.get("actions", ["create"])
+                    if not isinstance(c_actions, list) or any(a != "create" for a in c_actions):
                         raise BuilderError("invalid_action", 422, field=f"views[{idx}].child_view.actions")
                     permissions_required.add(f"{c_rid}:read")
                     if "create" in c_actions:
@@ -386,9 +407,11 @@ class BuilderService:
                     c_fields = resolved_schemas[c_rid]["fields"]
                     ref_candidates = [f["id"] for f in c_fields if f["type"] == "ref" and f.get("ref_target") == source_rid]
                     c_ref = child_view.get("ref_field") or (ref_candidates[0] if len(ref_candidates) == 1 else None)
-                    if not c_ref or not any(f["id"] == c_ref and f["type"] == "ref" for f in c_fields):
+                    if c_ref not in ref_candidates:
                         raise BuilderError("missing_required_field", 422, view=vid, role="parent_ref", candidates=ref_candidates)
                     c_text = child_view.get("text_field") or self._resolve_field_role(c_fields, "body", "text", {}, vid)
+                    if not any(f["id"] == c_text and f["type"] == "text" for f in c_fields):
+                        raise BuilderError("missing_required_field", 422, view=vid, role="body")
                     props["childSource"] = c_rid
                     props["childRefField"] = c_ref
                     props["childTextField"] = c_text
@@ -397,7 +420,7 @@ class BuilderService:
                         "source": c_rid, "ref_field": c_ref, "text_field": c_text, "actions": c_actions,
                     }
             else:  # Metric
-                metric_cfg = raw_view.get("metric") or {}
+                metric_cfg = raw_view.get("metric", {key: raw_view[key] for key in ("op", "field", "label") if key in raw_view})
                 if not isinstance(metric_cfg, dict):
                     raise BuilderError("validation_failed", 422, field=f"views[{idx}].metric")
                 op = str(metric_cfg.get("op") or "count")
@@ -475,7 +498,9 @@ class BuilderService:
             raise BuilderError("validation_failed", 422, message="声明必须是对象")
         _check_forbidden_keys(spec)
 
-        app_id = spec.get("id")
+        # Expand shorthand only for create. Never guess the target of a patch.
+        spec = copy.deepcopy(spec)
+        app_id = spec.get("id", "app-" + _sha256(spec.get("label"))[:12])
         if not isinstance(app_id, str) or not APP_ID_RE.fullmatch(app_id):
             raise BuilderError("invalid_app_id", 422, field="id", message="应用 ID 必须以小写字母开头，仅含小写字母/数字/_/-，不超过 40 字符")
 
@@ -509,6 +534,8 @@ class BuilderService:
         raw_datasets: Dict[str, Dict[str, Any]] = {}
         if "collection" in spec and spec["collection"] is not None:
             col = spec["collection"]
+            if isinstance(col, dict):
+                col.setdefault("id", app_id)
             if not isinstance(col, dict) or not col.get("id"):
                 raise BuilderError("validation_failed", 422, field="collection", message="collection 必须包含 id")
             cid = str(col["id"])
@@ -573,6 +600,12 @@ class BuilderService:
         if not isinstance(raw_views, list) or not raw_views:
             raise BuilderError("validation_failed", 422, field="views", message="views 必须是非空数组")
 
+        for i, view in enumerate(raw_views, start=1):
+            if isinstance(view, dict):
+                view.setdefault("id", f"view-{i}")
+                if len(raw_datasets) == 1:
+                    view.setdefault("source", next(iter(raw_datasets)))
+
         compiled_components, app_views, layout_items, permissions_required, extra_reused = self._compile_views(
             raw_views, resolved_schemas, principal, label
         )
@@ -616,6 +649,8 @@ class BuilderService:
             "label": label,
             "datasets_to_create": datasets_to_create,
             "datasets_reused": sorted(set(datasets_reused)),
+            "source_contracts": {rid: _sha256(desc) for rid, desc in resolved_schemas.items()
+                                 if rid in datasets_reused},
             "permissions_required": sorted(permissions_required),
             "compiled_files": compiled_files,
             "compiled_digest": _sha256(compiled_files),
@@ -649,6 +684,9 @@ class BuilderService:
             "route": compiled["route"],
             "label": compiled["label"],
             "summary": f"新建应用 {compiled['label']}（{compiled['route']}），创建 {len(compiled['datasets_to_create'])} 个数据集",
+            "view_ids": [v["id"] for v in compiled["compiled_files"]["app.json"]["views"]],
+            "delete_enabled": [v["id"] for v in compiled["compiled_files"]["app.json"]["views"]
+                               if "delete" in v.get("actions", [])],
             "datasets_to_create": [d["id"] for d in compiled["datasets_to_create"]],
             "datasets_reused": compiled["datasets_reused"],
             "permissions_required": compiled["permissions_required"],
@@ -779,7 +817,9 @@ class BuilderService:
                     raise BuilderError("validation_failed", 422, message="patch 项必须是对象")
                 action = op_item.get("action")
                 if action == "add":
-                    new_view = dict(op_item.get("view") or {k: v for k, v in op_item.items() if k not in ("action", "position")})
+                    new_view = op_item.get("view", {k: v for k, v in op_item.items() if k not in ("action", "position")})
+                    if not isinstance(new_view, dict):
+                        raise BuilderError("validation_failed", 422, field="view")
                     vid = new_view.get("id")
                     if not vid or any(v["id"] == vid for v in views):
                         raise BuilderError("duplicate_view_id", 422, id=vid, message=f"视图 ID {vid!r} 无效或已存在")
@@ -938,6 +978,8 @@ class BuilderService:
             ) from exc
 
         overview_patch: Optional[Dict[str, Any]] = None
+        if overview_touched and not principal.allows("write", "page:overview"):
+            raise BuilderError("forbidden", 403, resource="page:overview")
         if overview_touched and overview_page is not None and overview_bindings is not None and overview_layout is not None:
             try:
                 page_editor.validate_config(
@@ -999,6 +1041,8 @@ class BuilderService:
             "label": app_doc["label"],
             "datasets_to_create": [],
             "datasets_reused": [],
+            "source_contracts": {rid: _sha256(desc) for rid, desc in resolved_schemas.items()
+                                 if "dataset_id" in desc},
             "permissions_required": sorted(permissions_required),
             "compiled_files": compiled_files,
             "compiled_digest": _sha256(digest_input),
@@ -1049,46 +1093,58 @@ class BuilderService:
                 return raw
         except (OSError, json.JSONDecodeError):
             pass
-        return {"schema_version": 1, "receipts": {}}
+        raise BuilderError("invalid_receipts", 500, message="发布回执不可读，请恢复备份")
 
     def recover_unpublished(self) -> Optional[Dict[str, Any]]:
-        txn_path = self.instance_dir / ".builder_publish.txn"
-        if not txn_path.exists():
+        if not (self.instance_dir / ".builder_publish.txn").exists():
             return None
         with self._builder_lock():
-            if not txn_path.exists():
-                return None
-            try:
-                marker = json.loads(txn_path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError):
-                marker = {}
-            app_id = marker.get("app_id")
-            if marker.get("mode") == "patch_two_page":
-                for pid in marker.get("pages") or []:
-                    if isinstance(pid, str) and APP_ID_RE.fullmatch(pid):
-                        page_txn.restore_backup(self.pages_dir, pid)
-                        (self.pages_dir / pid / page_txn.TXN_NAME).unlink(missing_ok=True)
-                txn_path.unlink(missing_ok=True)
-                return {"recovered": True, "mode": "patch_two_page", "app_id": app_id}
-            if isinstance(app_id, str) and APP_ID_RE.fullmatch(app_id):
-                page_txn.recover(self.pages_dir, app_id)
-                app_dir = self.pages_dir / app_id
-                if app_dir.exists() and not (app_dir / "app.json").is_file():
-                    shutil.rmtree(app_dir, ignore_errors=True)
-            for ds_id in marker.get("created_datasets") or []:
-                if not isinstance(ds_id, str) or not DATASET_ID_RE.fullmatch(ds_id):
-                    continue
-                ds_dir = self.datasets_dir / ds_id
-                rec_path = ds_dir / "records.json"
-                if ds_dir.is_dir() and rec_path.is_file():
-                    try:
-                        rec_doc = json.loads(rec_path.read_text(encoding="utf-8"))
-                        if int(rec_doc.get("dataset_revision") or 0) == 0 and not rec_doc.get("records"):
-                            shutil.rmtree(ds_dir, ignore_errors=True)
-                    except (OSError, json.JSONDecodeError):
-                        pass
-            txn_path.unlink(missing_ok=True)
-            return {"recovered": True, "app_id": app_id}
+            return self._recover_locked()
+
+    def _recover_locked(self) -> Optional[Dict[str, Any]]:
+        txn = self.instance_dir / ".builder_publish.txn"
+        if not txn.exists():
+            return None
+        marker = json.loads(txn.read_text(encoding="utf-8"))
+        app_id = marker["app_id"]
+        if not APP_ID_RE.fullmatch(app_id):
+            raise BuilderError("invalid_journal", 500)
+        prior = self._read_receipts_locked()["receipts"].get(marker.get("key"))
+        # The atomic receipt replacement is the commit point.
+        if prior and prior["plan_id"] == marker["plan_id"]:
+            txn.unlink()
+            return {"recovered": True, "committed": True, "app_id": app_id}
+
+        if marker.get("mode") in ("patch", "patch_two_page"):
+            for page in marker["pages"]:
+                if page not in (app_id, "overview"):
+                    raise BuilderError("invalid_journal", 500)
+                with page_txn.page_lock(self.pages_dir, page):
+                    if not (self.pages_dir / page / page_txn.BACKUP_DIR / "OK").exists():
+                        raise BuilderError("missing_backup", 500)
+                    page_txn.restore_backup(self.pages_dir, page)
+                    (self.pages_dir / page / page_txn.TXN_NAME).unlink(missing_ok=True)
+        elif marker.get("mode") == "create":
+            # Only undo directories moved from our staging area. Never remove
+            # pre-existing datasets or records added by another writer.
+            for ds_id, inode in marker["created_datasets"].items():
+                if not DATASET_ID_RE.fullmatch(ds_id):
+                    raise BuilderError("invalid_journal", 500)
+                directory = self.datasets_dir / ds_id
+                if directory.exists() and directory.lstat().st_ino == inode:
+                    with self._dataset_store()._locked(directory, exclusive=True):
+                        records = json.loads((directory / "records.json").read_text(encoding="utf-8"))
+                        if not records["dataset_revision"] and not records["records"]:
+                            shutil.rmtree(directory)
+            directory = self.pages_dir / app_id
+            if directory.exists() and directory.lstat().st_ino == marker["page_inode"]:
+                shutil.rmtree(directory)
+        else:
+            # Original create journals did not record ownership or a commit point.
+            # Keep existing datasets even if they are empty.
+            page_txn.recover(self.pages_dir, app_id)
+        txn.unlink()
+        return {"recovered": True, "app_id": app_id}
 
     def publish(
         self,
@@ -1108,7 +1164,7 @@ class BuilderService:
         pid = plan_id.strip()
 
         with self._builder_lock():
-            self.recover_unpublished()
+            self._recover_locked()
             receipts_doc = self._read_receipts_locked()
             rkey = f"{principal.principal_id}:{req_id}"
             prior = receipts_doc["receipts"].get(rkey)
@@ -1130,168 +1186,107 @@ class BuilderService:
 
             compiled = plan["compiled"]
             app_id = compiled["app_id"]
-            if plan.get("mode") == "patch":
-                for v in compiled["compiled_files"]["app.json"].get("views") or []:
-                    src_rid = str(v.get("source") or "")
-                    if src_rid and not principal.allows("read", src_rid):
-                        raise BuilderError("forbidden", 403, resource=src_rid, message=f"发布时已失去 {src_rid} 读权限")
-                ov_patch = plan.get("overview_patch")
-                if ov_patch:
-                    txn_path = self.instance_dir / ".builder_publish.txn"
-                    with contextlib.ExitStack() as stack:
-                        for lock_id in sorted({app_id, "overview"}):
-                            stack.enter_context(page_txn.page_lock(self.pages_dir, lock_id))
-                        current_rev = page_editor.revision(self.pages_dir, app_id)
-                        if current_rev != plan["expected_revision"]:
-                            raise BuilderError("revision_conflict", 409, app_id=app_id, current_revision=current_rev)
-                        current_ov_rev = page_editor.revision(self.pages_dir, "overview")
-                        if current_ov_rev != ov_patch["expected_revision"]:
-                            raise BuilderError(
-                                "revision_conflict", 409, page_id="overview",
-                                current_revision=current_ov_rev,
-                                message="总览页面已被并发修改，请重新预览后再发布",
-                            )
-                        page_txn.backup_state(self.pages_dir, app_id)
-                        page_txn.backup_state(self.pages_dir, "overview")
-                        _atomic_write(txn_path, json.dumps({
-                            "mode": "patch_two_page",
-                            "app_id": app_id,
-                            "pages": [app_id, "overview"],
-                        }, ensure_ascii=False))
-                        try:
-                            page_txn.commit_state(self.pages_dir, app_id, compiled["compiled_files"])
-                            if fault_hook:
-                                fault_hook("after_app_commit")
-                            page_txn.commit_state(self.pages_dir, "overview", ov_patch["compiled_files"])
+            patch = plan.get("mode") == "patch"
+            overview = plan.get("overview_patch")
+            pages = [app_id, "overview"] if overview else [app_id]
+            if overview and not principal.allows("write", "page:overview"):
+                raise BuilderError("forbidden", 403, resource="page:overview")
+            if not patch:
+                if not can_create_dataset(principal):
+                    raise BuilderError("forbidden", 403)
+                if (self.pages_dir / app_id).exists():
+                    raise BuilderError("app_exists", 409, app_id=app_id)
+            for requirement in compiled["permissions_required"]:
+                resource, perm = requirement.rsplit(":", 1)
+                if not principal.allows(perm, resource):
+                    raise BuilderError("forbidden", 403, resource=resource)
+            for rid, digest in compiled["source_contracts"].items():
+                if not principal.allows("read", rid):
+                    raise BuilderError("forbidden", 403, resource=rid)
+                try:
+                    current = self._dataset_store().describe(rid[len(RESOURCE_PREFIX):])
+                except DatasetError as exc:
+                    raise BuilderError(exc.reason, exc.status, **exc.details) from exc
+                if _sha256(current) != digest:
+                    raise BuilderError("revision_conflict", 409, resource=rid, message="数据契约已变化，请重新预览")
+
+            txn = self.instance_dir / ".builder_publish.txn"
+            marker = {"mode": "patch" if patch else "create", "app_id": app_id,
+                      "pages": pages, "key": rkey, "plan_id": pid}
+            try:
+                with contextlib.ExitStack() as stack:
+                    if patch:
+                        for page in sorted(pages):
+                            stack.enter_context(page_txn.page_lock(self.pages_dir, page))
+                            expected = plan if page == app_id else overview
+                            rev = page_editor.revision(self.pages_dir, page)
+                            if rev != expected["expected_revision"]:
+                                raise BuilderError("revision_conflict", 409, page_id=page, current_revision=rev)
+                        for page in pages:
+                            page_txn.backup_state(self.pages_dir, page)
+                        _atomic_write(txn, json.dumps(marker))
+                        page_txn.commit_state(self.pages_dir, app_id, compiled["compiled_files"])
+                        if fault_hook:
+                            fault_hook("after_app_commit")
+                        if overview:
+                            page_txn.commit_state(self.pages_dir, "overview", overview["compiled_files"])
                             if fault_hook:
                                 fault_hook("after_overview_commit")
-                        except Exception as exc:
-                            page_txn.restore_backup(self.pages_dir, app_id)
-                            page_txn.restore_backup(self.pages_dir, "overview")
-                            (self.pages_dir / app_id / page_txn.TXN_NAME).unlink(missing_ok=True)
-                            (self.pages_dir / "overview" / page_txn.TXN_NAME).unlink(missing_ok=True)
-                            txn_path.unlink(missing_ok=True)
-                            if isinstance(exc, BuilderError):
-                                raise
-                            raise BuilderError("publish_failed", 500, message=f"双页发布失败并已回滚：{exc}") from exc
-                        txn_path.unlink(missing_ok=True)
+                    else:
+                        stage = Path(stack.enter_context(tempfile.TemporaryDirectory(dir=self.instance_dir)))
+                        staged_store = DatasetStore(stage / "datasets")
+                        self._dataset_store()._ensure_root()
+                        self.pages_dir.mkdir(parents=True, exist_ok=True)
+                        owned = {}
+                        for schema in compiled["datasets_to_create"]:
+                            ds_id = schema["id"]
+                            if (self.datasets_dir / ds_id).exists():
+                                raise BuilderError("dataset_exists", 409, dataset_id=ds_id)
+                            staged_store.create_dataset(schema)
+                            owned[ds_id] = (stage / "datasets" / ds_id).stat().st_ino
+                        with page_txn.page_lock(stage / "pages", app_id):
+                            page_txn.commit_state(stage / "pages", app_id, compiled["compiled_files"])
+                        staged_page = stage / "pages" / app_id
+                        marker.update(created_datasets=owned, page_inode=staged_page.stat().st_ino)
+                        _atomic_write(txn, json.dumps(marker))
+                        for ds_id in owned:
+                            (stage / "datasets" / ds_id).rename(self.datasets_dir / ds_id)
+                        if fault_hook:
+                            fault_hook("after_datasets")
+                        staged_page.rename(self.pages_dir / app_id)
+                        if fault_hook:
+                            fault_hook("after_page_commit")
 
-                    self.page_store.get_def(app_id)
-                    self.page_store.get_def("overview")
-                    config_rev = page_editor.revision(self.pages_dir, app_id)
-                    ov_rev = page_editor.revision(self.pages_dir, "overview")
+                    for page in pages:
+                        self.page_store.get_def(page)
                     response = {
-                        "ok": True,
-                        "mode": "patch",
-                        "app_id": app_id,
-                        "route": compiled["route"],
-                        "label": compiled["label"],
-                        "config_revision": config_rev,
-                        "overview_revision": ov_rev,
-                        "affected_pages": [app_id, "overview"],
-                        "summary": f"已原子更新 {compiled['label']} 与总览",
+                        "ok": True, "app_id": app_id, "route": compiled["route"], "label": compiled["label"],
+                        "config_revision": page_editor.revision(self.pages_dir, app_id),
+                        "summary": f"已{'更新' if patch else '发布'}应用 {compiled['label']}（{compiled['route']}）",
                         "request_id": req_id,
                     }
+                    if patch:
+                        response.update(mode="patch", affected_pages=pages)
+                        if overview:
+                            response.update(overview_revision=page_editor.revision(self.pages_dir, "overview"),
+                                            summary=f"已原子更新 {compiled['label']} 与总览")
+                    else:
+                        response["view_ids"] = [v["id"] for v in compiled["compiled_files"]["app.json"]["views"]]
+                        response["datasets"] = [RESOURCE_PREFIX + key for key in owned] + compiled["datasets_reused"]
                     receipts_doc["receipts"][rkey] = {"plan_id": pid, "response": response}
-                    _atomic_write(
-                        self.instance_dir / ".builder_receipts.json",
-                        json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n",
-                    )
-                    if getattr(self.db, "event_bus", None) is not None:
-                        self.db._publish("pages_changed", {"app_id": app_id, "route": compiled["route"], "affected_pages": [app_id, "overview"]})
-                    return response
-
-                current_rev = page_editor.revision(self.pages_dir, app_id)
-                if current_rev != plan["expected_revision"]:
-                    raise BuilderError("revision_conflict", 409, app_id=app_id, current_revision=current_rev)
-                with page_txn.page_lock(self.pages_dir, app_id):
-                    page_txn.commit_state(self.pages_dir, app_id, compiled["compiled_files"])
-                self.page_store.get_def(app_id)
-                config_rev = page_editor.revision(self.pages_dir, app_id)
-                response = {
-                    "ok": True,
-                    "mode": "patch",
-                    "app_id": app_id,
-                    "route": compiled["route"],
-                    "label": compiled["label"],
-                    "config_revision": config_rev,
-                    "affected_pages": [app_id],
-                    "summary": f"已更新应用 {compiled['label']}（{compiled['route']}）",
-                    "request_id": req_id,
-                }
-                receipts_doc["receipts"][rkey] = {"plan_id": pid, "response": response}
-                _atomic_write(
-                    self.instance_dir / ".builder_receipts.json",
-                    json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n",
-                )
-                if getattr(self.db, "event_bus", None) is not None:
-                    self.db._publish("pages_changed", {"app_id": app_id, "route": compiled["route"], "affected_pages": [app_id]})
-                return response
-
-            if not can_create_dataset(principal):
-                raise BuilderError("forbidden", 403, message="当前凭据无权创建新应用")
-            if (self.pages_dir / app_id).exists():
-                raise BuilderError("app_exists", 409, app_id=app_id, message=f"应用 {app_id!r} 已存在")
-
-            ds_store = self._dataset_store()
-            created_ds_ids: List[str] = []
-            txn_path = self.instance_dir / ".builder_publish.txn"
-            _atomic_write(txn_path, json.dumps({
-                "app_id": app_id,
-                "created_datasets": [d["id"] for d in compiled["datasets_to_create"]],
-            }, ensure_ascii=False))
-
-            try:
-                for ds_schema in compiled["datasets_to_create"]:
-                    ds_store.create_dataset(ds_schema)
-                    created_ds_ids.append(ds_schema["id"])
-                if fault_hook:
-                    fault_hook("after_datasets")
-
-                with page_txn.page_lock(self.pages_dir, app_id):
-                    page_txn.commit_state(self.pages_dir, app_id, compiled["compiled_files"])
-                if fault_hook:
-                    fault_hook("after_page_commit")
+                    _atomic_write(self.instance_dir / ".builder_receipts.json",
+                                  json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n")
+                    if fault_hook:
+                        fault_hook("after_receipt")
+                    txn.unlink()
             except Exception as exc:
-                page_txn.recover(self.pages_dir, app_id)
-                app_dir = self.pages_dir / app_id
-                if app_dir.exists() and not (app_dir / "app.json").is_file():
-                    shutil.rmtree(app_dir, ignore_errors=True)
-                for ds_id in created_ds_ids:
-                    ds_dir = self.datasets_dir / ds_id
-                    if ds_dir.is_dir():
-                        shutil.rmtree(ds_dir, ignore_errors=True)
-                txn_path.unlink(missing_ok=True)
+                self._recover_locked()
                 if isinstance(exc, BuilderError):
                     raise
                 if isinstance(exc, DatasetError):
                     raise BuilderError(exc.reason, exc.status, **exc.details) from exc
-                raise BuilderError("publish_failed", 500, message=f"发布失败并已回滚：{exc}") from exc
-
-            # Readback verification
-            self.page_store.get_def(app_id)
-            config_rev = page_editor.revision(self.pages_dir, app_id)
-
-            response = {
-                "ok": True,
-                "app_id": app_id,
-                "route": compiled["route"],
-                "label": compiled["label"],
-                "config_revision": config_rev,
-                "datasets": [RESOURCE_PREFIX + d["id"] for d in compiled["datasets_to_create"]] + compiled["datasets_reused"],
-                "summary": f"已发布应用 {compiled['label']}（{compiled['route']}）",
-                "request_id": req_id,
-            }
-            receipts_doc["receipts"][rkey] = {
-                "plan_id": pid,
-                "response": response,
-            }
-            _atomic_write(
-                self.instance_dir / ".builder_receipts.json",
-                json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n",
-            )
-            txn_path.unlink(missing_ok=True)
+                raise BuilderError("publish_failed", 500, message="发布异常，请使用原请求 ID 重试") from exc
 
             if getattr(self.db, "event_bus", None) is not None:
-                self.db._publish("pages_changed", {"app_id": app_id, "route": compiled["route"]})
+                self.db._publish("pages_changed", {"app_id": app_id, "route": compiled["route"], "affected_pages": pages})
             return response

@@ -229,3 +229,18 @@ export async function executeDatasetAction(
   });
   return parseJsonOrThrow(response);
 }
+
+// Keep small local datasets complete even when the API caps an individual page.
+export async function readCollection(source: string, filter?: Record<string, unknown>) {
+  const page = (offset: number) => filter
+    ? queryDataset(source, {filter, offset, limit: 100})
+    : readDataset(source, {offset, limit: 100});
+  const result = await page(0);
+  while (result.data.records.length < result.data.total) {
+    const next = await page(result.data.records.length);
+    if (next.dataset_revision !== result.dataset_revision || !next.data.records.length)
+      throw new Error('读取时数据已变化，请刷新重试');
+    result.data.records.push(...next.data.records);
+  }
+  return result.data.records;
+}

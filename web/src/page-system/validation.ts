@@ -1,23 +1,15 @@
-import Ajv from 'ajv';
+import { validate } from 'jsonschema';
 import type { ComponentInstance, PageLayout, Schema } from './types';
 import { normalizeRegions, regionIds } from './regions';
-
-const ajv = new Ajv({ allErrors: true, strict: false, allowUnionTypes: true });
-const validators = new WeakMap<Schema, ReturnType<typeof ajv.compile>>();
 
 export function mobileMinWidth(minW: number): number {
   return minW <= 4 ? 6 : 12;
 }
 
 export function validateData(schema: Schema, data: unknown): void {
-  let check = validators.get(schema);
-  if (!check) {
-    check = ajv.compile(schema);
-    validators.set(schema, check);
-  }
-  if (!check(data)) {
-    throw new Error(ajv.errorsText(check.errors, { separator: '；' }));
-  }
+  // Interpret dynamic schemas without runtime code generation (strict CSP).
+  const result = validate(data, schema);
+  if (!result.valid) throw new Error(result.errors.map(e => e.stack).join('；'));
 }
 
 export function resolveBinding(data: unknown, pointer = ''): unknown {

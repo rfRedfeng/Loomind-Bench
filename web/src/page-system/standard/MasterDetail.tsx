@@ -8,8 +8,7 @@ import {
   describeDataset,
   executeDatasetAction,
   newRequestId,
-  queryDataset,
-  readDataset,
+  readCollection,
   readDatasetRecord,
   type DatasetDefinition,
   type DatasetRecord,
@@ -93,43 +92,53 @@ function DatasetMasterDetail({ cfg, autoHeight }: { cfg: Config; autoHeight?: bo
 
   const editDraft = useRecordDraft(source, selectedId);
 
+  const listSeq = useRef(0);
   const loadList = useCallback(async () => {
+    const seq = ++listSeq.current;
     try {
-      const requests: [Promise<DatasetDefinition>, Promise<{ data: { records: DatasetRecord[] } }>, Promise<DatasetDefinition | null>] = [
+      const requests: [Promise<DatasetDefinition>, Promise<DatasetRecord[]>, Promise<DatasetDefinition | null>] = [
         describeDataset(source),
-        readDataset(source, { limit: 200 }),
+        readCollection(source),
         childSource ? describeDataset(childSource) : Promise.resolve(null),
       ];
       const [d, l, cd] = await Promise.all(requests);
+      if (seq !== listSeq.current) return;
       setDef(d);
-      setList(l.data.records);
+      setList(l);
       setChildDef(cd);
       setError('');
     } catch (err) {
+      if (seq !== listSeq.current) return;
+      setDef(null);
       setError((err as Error).message || '加载列表失败');
     } finally {
       setLoading(false);
     }
   }, [source, childSource]);
 
+  const currentId = useRef(selectedId);
+  currentId.current = selectedId;
   const loadDetail = useCallback(
     async (id: string) => {
+      if (id !== currentId.current) return;
+      const seq = ++fetchSeqRef.current;
       if (!id) {
         setDetail(null);
         setProgress([]);
         return;
       }
-      const seq = ++fetchSeqRef.current;
       try {
         const [recResp, progResp] = await Promise.all([
           readDatasetRecord(source, id),
-          childSource ? queryDataset(childSource, { filter: { [childRefField]: id }, limit: 200 }) : Promise.resolve(null),
+          childSource ? readCollection(childSource, { [childRefField]: id }) : Promise.resolve(null),
         ]);
         if (fetchSeqRef.current !== seq) return; // Stale response guard
         setDetail(recResp.data);
-        setProgress(progResp ? progResp.data.records : []);
+        setProgress(progResp || []);
       } catch (err) {
         if (fetchSeqRef.current !== seq) return;
+        setDetail(null);
+        setProgress([]);
         setActionError((err as Error).message || '加载详情失败');
       }
     },
@@ -143,7 +152,13 @@ function DatasetMasterDetail({ cfg, autoHeight }: { cfg: Config; autoHeight?: bo
 
   useEffect(() => {
     void loadDetail(selectedId);
-  }, [selectedId, loadDetail]);
+    const refresh = () => {
+      void loadList();
+      void loadDetail(selectedId);
+    };
+    window.addEventListener('loomind:live-update', refresh);
+    return () => window.removeEventListener('loomind:live-update', refresh);
+  }, [selectedId, loadDetail, loadList]);
 
   const available = new Set(def?.availableOperations || []);
   const canCreate = configuredActions.includes('create') && available.has('create');
@@ -184,7 +199,7 @@ function DatasetMasterDetail({ cfg, autoHeight }: { cfg: Config; autoHeight?: bo
   const handleSaveBody = async (e: FormEvent, overrideRevision?: number) => {
     e.preventDefault();
     if (!detail || !editDraft || !canUpdate || savingBody) return;
-    const reqId = editDraft.pendingRequestId || newRequestId();
+    const reqId = overrideRevision === undefined && editDraft.pendingRequestId || newRequestId();
     setRecordDraft(source, detail.id, { ...editDraft, pendingRequestId: reqId });
     setSavingBody(true);
     setActionError('');
@@ -240,6 +255,26 @@ function DatasetMasterDetail({ cfg, autoHeight }: { cfg: Config; autoHeight?: bo
   if (loading && !def) return <Loading what="载入内容" />;
   if (error && !def) return <ErrorBox message={error} onRetry={() => void loadList()} />;
 
+  const createForm = canCreate && (
+    <form className="mt-2 flex gap-1.5" onSubmit={(e) => void handleCreateProject(e)} aria-busy={creating}>
+      <input
+        type="text"
+        className="input min-w-0 flex-1"
+        required
+        enterKeyHint="done"
+        autoComplete="off"
+        aria-label="新建条目" disabled={creating}
+        placeholder="新建条目名称…"
+        value={newTitle}
+        onChange={(e) =>
+          setCreateDraft(source, { fields: { [titleField]: e.target.value }, pendingRequestId: undefined })
+        }
+      />
+      <button type="submit" className="btn-primary shrink-0 text-xs" disabled={creating}>
+        {creating ? '…' : '新建'}
+      </button>
+    </form>
+  );
   const currentTitle = detail ? String(detail.fields[titleField] ?? '') : '';
   const currentBody = detail ? String(detail.fields[bodyField] ?? '') : '';
 
@@ -270,6 +305,7 @@ function DatasetMasterDetail({ cfg, autoHeight }: { cfg: Config; autoHeight?: bo
             ))}
           </select>
         </label>
+        {createForm}
       </div>
 
       <div className="master-list">
@@ -281,26 +317,7 @@ function DatasetMasterDetail({ cfg, autoHeight }: { cfg: Config; autoHeight?: bo
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
-          {canCreate && (
-            <form className="mt-2 flex gap-1.5" onSubmit={(e) => void handleCreateProject(e)} aria-busy={creating}>
-              <input
-                type="text"
-                className="input"
-                required
-                enterKeyHint="done"
-                autoComplete="off"
-                aria-label="新建条目"
-                placeholder="新建条目名称…"
-                value={newTitle}
-                onChange={(e) =>
-                  setCreateDraft(source, { fields: { [titleField]: e.target.value }, pendingRequestId: undefined })
-                }
-              />
-              <button type="submit" className="btn-primary shrink-0 text-xs" disabled={creating}>
-                {creating ? '…' : '新建'}
-              </button>
-            </form>
-          )}
+          {createForm}
         </div>
         <div className="master-records">
           {visibleList.length === 0 ? (
@@ -328,7 +345,7 @@ function DatasetMasterDetail({ cfg, autoHeight }: { cfg: Config; autoHeight?: bo
             {actionError}
           </p>
         )}
-        {detail ? (
+        {detail && detail.id === selectedId ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3>{currentTitle}</h3>
@@ -358,7 +375,7 @@ function DatasetMasterDetail({ cfg, autoHeight }: { cfg: Config; autoHeight?: bo
               <form className="mt-4 flex flex-col gap-2" onSubmit={(e) => void handleSaveBody(e)} aria-busy={savingBody}>
                 <textarea
                   className="input dataset-doc-editor"
-                  aria-label="编辑 Markdown 正文"
+                  aria-label="编辑 Markdown 正文" disabled={savingBody}
                   rows={8}
                   value={String(editDraft.fields[bodyField] ?? '')}
                   onChange={(e) =>
@@ -425,7 +442,7 @@ function DatasetMasterDetail({ cfg, autoHeight }: { cfg: Config; autoHeight?: bo
                       required
                       enterKeyHint="done"
                       autoComplete="off"
-                      aria-label="追加进度"
+                      aria-label="追加进度" disabled={appending}
                       placeholder="记录最新进度…"
                       value={newProgressText}
                       onChange={(e) =>

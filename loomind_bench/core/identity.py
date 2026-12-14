@@ -69,7 +69,7 @@ def principal_for_token(token: str, config, source: str = "bearer", actor_label:
     for agent_id, credential in config.auth.agents.items():
         if hmac.compare_digest(candidate, credential.token.encode()):
             return Principal("agent:" + agent_id, "agent",
-                             frozenset({"read", "write"} if credential.role == "write" else {"read"}),
+                             frozenset({"read", "write"} if credential.role == "write" else {credential.role}),
                              frozenset(credential.resources), source, (actor_label or agent_id)[:120])
     for role, secret in (("write", config.auth.write_token), ("read", config.auth.read_token)):
         if secret and hmac.compare_digest(candidate, secret.encode()):

@@ -31,7 +31,7 @@ export default function Login({onDone}: {onDone: () => void}) {
 
   return <main className="mx-auto mt-16 max-w-md px-4">
     <h1 className="text-xl font-semibold">登录 Loomind</h1>
-    <p id="loomind-login-help" className="mt-2 text-sm text-dim">使用用户令牌登录。这台浏览器会记住登录状态。</p>
+    <p id="loomind-login-help" className="mt-2 text-sm text-dim">使用用户令牌登录后，可管理整个工作台。这台浏览器会记住登录状态。AI 令牌仅用于接口调用。</p>
     <form method="post" action="/api/v1/login" onSubmit={submit} aria-busy={busy} className="mt-6 flex flex-col gap-3">
       <label className="text-sm" htmlFor="loomind-token">用户令牌</label>
       <div className="flex gap-2">

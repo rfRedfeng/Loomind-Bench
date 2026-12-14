@@ -1,6 +1,43 @@
 # P0 · R1 分步实施计划
 
-2026-12-14 · 对应[设计规格](p0-r1-spec.md)和[三项产品验收](architecture-2026-12-09/README.md#acceptance)。本文件只编排工作与验证，接口以规格为准。当前仅完成设计核验和旧测试复核，下列开发步骤均未完成。
+2026-12-14 · 对应[设计规格](p0-r1-spec.md)和[三项产品验收](architecture-2026-12-09/README.md#acceptance)。本文件只编排工作与验证，接口以规格为准。三条 R1 流程已有实现。性能和真实 Agent 成本仍需单独测量。
+
+## 本地复验
+
+在仓库根目录运行。新环境需 Python 3.11+，先执行 `python -m pip install -e '.[dev]'`。随仓库提供 React 构建，无需另开前端服务。
+
+```bash
+PYTHONPATH=. python examples/r1/demo.py
+```
+
+脚本在新临时目录生成独立凭据，通过进程内 MCP 工具 `loomind_app` 执行发现、三次预览和发布。用终端显示的 **Web 用户令牌** 在 <http://127.0.0.1:8149/todos> 登录。换端口可加 `--port 8150`。请勿分享终端令牌或 site.json。
+
+1. **待办**。新增一条，修改标题，勾选后完成率为 100%，重开后为 0%。取消删除应保留记录，确认删除后刷新仍为空。
+2. **项目手记**。在 `/project-journal` 新建甲、乙两个项目。给甲保存多段 Markdown，追加一条进度。切换到乙不应看到甲的介绍或进度。刷新后回到甲，内容应完整保留。
+3. **总览**。另开 `/overview` 并排查看。给乙追加一条进度，项目页和总览均应显示“进度记录数（共 2 条）”。统计的是进度条数。将视口缩到 390 像素，仍能新建项目。
+4. **重启**。Ctrl+C 停服，用 `python -m loomind_bench serve --config /实际目录/site.json` 打开终端显示的配置并检查数据。再次运行 demo.py 默认创建新实例。需要保留目录时首次传 `--out instance/r1-demo`，已有目录会被拒绝。
+
+### 身份与授权
+
+| 凭据 | 用途 | 验证要求 |
+|---|---|---|
+| `auth.user_token` | 唯一 Web 登录令牌 | 用户可管理工作台、读写并确认操作。浏览器保存签名 HttpOnly 会话，刷新和新标签页无需再次输入。退出后要重新登录 |
+| `auth.read_token` 或 Agent 的 `role=read` | AI 读取授权内容 | 拒绝写入和网页登录 |
+| Agent 的 `role=write_only` | AI 对明确列出的单个或多个数据集执行其支持的写操作 | 拒绝通配授权、读取、统计和构建。成功仅返回回执，版本冲突不回传记录正文 |
+| Agent 的 `role=write` 或旧 `auth.write_token` | 需要读取声明、版本并修改的 AI | 保留原有读写语义，不能登录 Web 或代替人确认。修改总览另需 `page:overview` 或全局授权 |
+
+启用鉴权需 `auth.enabled=true`。演示默认已开启，`agents.inbox` 只写 `dataset.todos`，`agents.builder` 用于构建。AI 通过 HTTP 或远程 MCP 的 Bearer 凭据调用。不要把用户令牌交给 Agent。Web 全权仍遵守版本、CSRF 和数据约束。
+
+### 自动复验
+
+```bash
+python -m pip install playwright
+python -m playwright install chromium
+PYTHONPATH=. python examples/r1/verify_browser.py
+python -m pytest -q tests/test_user_session.py tests/test_dataset_operations.py tests/test_builder_minimal.py tests/test_r1*.py
+```
+
+浏览器脚本自行启动、关闭并清理隔离实例。1280 和 390 两组均出现 `TaskList OK` 与 `MasterDetail + ViewRef OK` 且退出码为 0 才算通过。它还检查 AI 登录失败、用户会话复用、长文末尾和跨标签页统计。测试使用固定声明调用 MCP，未调用真实模型。故障注入覆盖数据集、页面、回执写入后的中断与重试，尚未验证断电或多进程读者在提交瞬间的完整隔离。
 
 ## 为什么调整顺序
 
@@ -90,10 +127,10 @@
 ### 08 · 发布前整体验收
 
 - [x] 从新实例重放[三条原始需求](architecture-2026-12-09/README.md#acceptance)。全程仅用标准接口，禁止为场景手写页面、改源码或直接写数据库。Agent、无 Agent、桌面、移动端都留证据。（2026-12-14：`tests/test_r1_full_acceptance.py` 在隔离 `tmp_path` 通过 MCP + HTTP 全程黑盒重放三条需求并验证重启恢复）
-- [ ] 记录模型与宿主版本、配置字段数、请求与重试、输入输出 token 或字节、人工修正、完成率和错误隔离。对照旧路径，无法完成的任务标明阻塞点。记录浏览器、设备、列表规模、INP 与 CLS，缺实测不标通过。（说明：API 字节与调用次数已在 `test_r1_full_acceptance.py` 验证 <8KB；无头 CLI 环境未运行真实浏览器与物理设备，INP/CLS 暂缺实测，依规不标通过）
+- [ ] 记录模型与宿主版本、配置字段数、请求与重试、输入输出 token 或字节、人工修正、完成率和错误隔离。对照旧路径，无法完成的任务标明阻塞点。记录浏览器、设备、列表规模、INP 与 CLS，缺实测不标通过。（说明：API 字节与调用次数已在 `test_r1_full_acceptance.py` 验证 <8KB；已补测无头 Chromium 两档视口，物理设备、INP/CLS 暂缺实测，依规不标通过）
 - [x] 执行原有与新增回归、前端构建与主题检查。验证导出包、旧实例读回、配置备份与中断恢复。当前 cli.py 的导出文档白名单未含 p0-r1-spec.md、p0-r1-plan.md 和 requirements-page-system.md，发布前要补齐或移除包内不可达链接。每步附版本、命令、通过/失败/跳过及原因，脱敏保存结果。（2026-12-14：已补齐 `cli.py` 导出白名单并在 `test_r1_full_acceptance.py` 验证 `cmd_export_oss` 全部文档相对链接可达；Python 3.14 离线 `uv` 非遗留集 `pytest -q --ignore=tests/test_loomind.py` **121 passed, 7 skipped**（缺可选 `sqlite-vec`）；遗留集 `pytest -q tests/test_loomind.py` **3 passed, 10 failed**（旧 HTML/17 工具历史差异）；前端 `cd web && npm run check:theme && npm run build` 通过）
 
-## 基线与复核命令
+## 早期基线与复核命令
 
 本次还用 DataOperationRequest 对照了四个请求。顶层 op 和 limit 均被拒绝，放入 data 后可以解析。这里只验证参数入口，未证明运行时已支持聚合。
 

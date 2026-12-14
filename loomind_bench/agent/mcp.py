@@ -505,7 +505,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
         svc = _builder()
         try:
             if action == "discover":
-                return svc.discover(principal)
+                return svc.discover(principal, app_id)
             if action == "preview":
                 if mode == "patch":
                     return svc.preview_patch(app_id, expected_revision, operations, principal)

@@ -68,19 +68,32 @@ class OperationService:
         if operation not in DATASET_ALL_OPERATIONS:
             return _error("invalid_operation", 422, resource=resource_id, operation=operation)
         permission = "read" if operation in DATASET_READ_OPERATIONS else "write"
-        if not principal.allows(permission, resource_id):
+        if not principal.allows(permission, resource_id) and not (
+            permission == "write" and principal.allows("write_only", resource_id)
+        ):
             return _error("forbidden", 403, resource=resource_id, operation=operation)
         try:
             self._check_fields(request, {"operation", "id", "expected_revision", "request_id", "data"})
             dataset_id = parse_dataset_id(resource_id)
             store = self._dataset_store()
             if operation == "describe":
-                return {"ok": True, "resource": store.describe(dataset_id)}
+                definition = store.describe(dataset_id)
+                definition["availableOperations"] = [
+                    op for op in definition["operations"]
+                    if op in DATASET_READ_OPERATIONS or principal.allows("write", resource_id)
+                ]
+                return {"ok": True, "resource": definition}
             if operation == "read":
                 params = request.get("data")
                 if params is not None and not isinstance(params, dict):
                     return _error("validation_failed", 422, message="read data 必须是对象")
                 opts = params or {}
+                if not isinstance(opts.get("filter", {}), dict) or not isinstance(opts.get("q", ""), str):
+                    return _error("validation_failed", 422, message="filter 应为对象，q 应为文本")
+                if type(opts.get("offset", 0)) is not int or opts.get("offset", 0) < 0 or (
+                    "limit" in opts and (type(opts["limit"]) is not int or not 1 <= opts["limit"] <= 500)
+                ):
+                    return _error("validation_failed", 422, message="分页参数无效")
                 return store.read(
                     dataset_id,
                     record_id=request.get("id"),
@@ -200,6 +213,14 @@ class OperationService:
 
     def execute(self, resource_id: str, request: dict[str, Any], principal: Principal, *,
                 source: str = "", actor_label: str | None = None) -> dict[str, Any]:
+        if "write_only" in principal.permissions:
+            if (not is_dataset_resource(resource_id) or not principal.allows("write_only", resource_id)
+                    or request.get("operation") not in DATASET_WRITE_OPERATIONS):
+                return _error("forbidden", 403)
+            result = self._execute_dataset(resource_id, request, principal)
+            # Neither successful writes nor CAS conflicts may disclose records.
+            keys = ("ok", "status", "reason", "id", "revision", "request_id")
+            return {key: result[key] for key in keys if key in result}
         if resource_id == "context":
             return self._discover(request, principal)
         if is_dataset_resource(resource_id):

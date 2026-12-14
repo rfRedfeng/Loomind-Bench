@@ -130,13 +130,13 @@ HTTP POST 与 MCP 的顶层复用 operation、id、expected_revision、request_i
 
 ### 4.0 Agent 输入与持久化声明分开
 
-下例是拟议的最小预览输入，用于验证 Agent 能否只交业务差异。通过 MCP loomind_app 传入，HTTP 路径已指明操作时省略 operation。字段简写由 Builder 规范化，不能要求 Agent 直接生成 4.1 的持久化文件。
+下例可传给 MCP 工具 `loomind_app`。HTTP 创建预览直接 POST `spec` 内的对象到 `/api/v1/builder/preview`，局部修改预览则提交除 `action` 外的顶层字段。字段简写由 Builder 规范化，不能要求 Agent 直接生成 4.1 的持久化文件。
 
 ```json
 {
-  "operation": "preview",
+  "action": "preview",
   "mode": "create",
-  "intent": {
+  "spec": {
     "label": "待办管理",
     "collection": {"label": "待办", "fields": {"title": "text", "completed": "boolean"}},
     "views": [{"type": "TaskList", "actions": ["create", "update", "delete"]}]
@@ -144,13 +144,13 @@ HTTP POST 与 MCP 的顶层复用 operation、id、expected_revision、request_i
 }
 ```
 
-单来源可省略 source。多个集合用局部别名声明，视图与父引用显式指定别名，程序解析实际 ID。title 和 completed 仅在契约唯一匹配时推导角色。动作列表表达意图，不代表获得权限。删除能力须在预览中单列并遵守授权。物理布局、路由避让、保护规则和自动绑定由程序负责。预览与发布均返回稳定的应用、视图和数据集标识，供后续修改直接引用。
+创建时可省略应用 ID（按标题生成，同名冲突需另给 ID）、单集合 ID（沿用应用 ID）、视图 ID（按初始顺序生成并持久化）。单来源可省略 source。多个集合用局部别名声明，视图与父引用显式指定别名，程序解析实际 ID。title 和 completed 仅在契约唯一匹配时推导角色。动作列表表达意图，不代表获得权限。删除能力须在预览中单列并遵守授权。物理布局、路由避让、保护规则和自动绑定由程序负责。预览与发布均返回稳定的应用、视图和数据集标识，供后续修改直接引用。
 
 下面演示从场景二的已发布结果执行场景三。示例标识与版本来自假定的授权读回。discover 支持按 app_id 读取当前版本与可引用的视图、来源短清单。
 
 ```json
 {
-  "operation": "preview",
+  "action": "preview",
   "mode": "patch",
   "app_id": "project-journal",
   "expected_revision": "app-v3",

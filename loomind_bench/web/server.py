@@ -98,6 +98,8 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
+        # Never expose a partially published app if its journal cannot be recovered.
+        builder.recover_unpublished()
         event_bus.set_loop(asyncio.get_running_loop())
         # 上一次进程可能死在三个文件写到一半的时候。残留的 .txn 意味着页面
         # 配置可能不一致，先回滚到上一份有效配置再对外服务。
@@ -110,10 +112,6 @@ def create_app(
                 )
         except Exception as exc:  # 恢复失败不能挡住启动
             logging.getLogger(__name__).error("page recovery failed: %s", exc)
-        try:
-            builder.recover_unpublished()
-        except Exception as exc:
-            logging.getLogger(__name__).error("builder recovery failed: %s", exc)
         try:
             with background_updates(store):
                 async with mcp_session_manager.run():
@@ -238,7 +236,7 @@ def create_app(
     @app.get("/api/v1/session")
     async def api_session(request: Request):
         """Tell the SPA whether the current visitor may write."""
-        role = _current_role(request)
+        role = "write" if not cfg.auth.enabled or session_expiry(request, cfg.auth) is not None else None
         return {"authenticated": role is not None or not cfg.auth.enabled,
                 "role": role or ("write" if not cfg.auth.enabled else "read"),
                 "auth_enabled": cfg.auth.enabled,
@@ -585,6 +583,7 @@ def create_app(
                     else:
                         payload = pages.read_data(page_id)
                         writable = True
+                    managed = (page_dir / page_id / "app.json").is_file()
                     layout = pages.read_layout(page_id)
                     return dict(
                         definition=definition,
@@ -597,7 +596,7 @@ def create_app(
                         config_revision=page_editor.revision(page_dir, page_id),
                         layout_source=layout.get('source'),
                         layout_based_on=layout.get('basedOn'),
-                        capabilities=dict(writeData=writable, saveLayout=True),
+                        capabilities=dict(writeData=writable and not managed, saveLayout=not managed),
                     )
                 return dict(definition, data=rec['data'], source='file')
         cp = next((p for p in cfg.custom_pages if p.id == page_id), None)

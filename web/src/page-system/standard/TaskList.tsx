@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import type { ComponentProps } from '../types';
 import { Empty, ErrorBox, Loading } from '../../components/States';
 import {
@@ -7,7 +7,7 @@ import {
   describeDataset,
   executeDatasetAction,
   newRequestId,
-  readDataset,
+  readCollection,
   type DatasetAggregateResult,
   type DatasetDefinition,
   type DatasetRecord,
@@ -123,7 +123,7 @@ function TaskRow({
   };
 
   const handleDelete = async () => {
-    if (!canDelete || busy) return;
+    if (!canDelete || busy || !window.confirm(`确认删除任务「${title}」？`)) return;
     setBusy(true);
     onError('');
     try {
@@ -278,7 +278,9 @@ export default function TaskList({ config }: ComponentProps) {
   const createDraft = useCreateDraft(source);
   const newTitle = String(createDraft?.fields[titleField] ?? '');
 
+  const loadSeq = useRef(0);
   const loadAll = useCallback(async () => {
+    const seq = ++loadSeq.current;
     if (!source) {
       setLoadError('未配置数据来源 source。');
       setLoading(false);
@@ -287,15 +289,22 @@ export default function TaskList({ config }: ComponentProps) {
     try {
       const [def, list, agg] = await Promise.all([
         describeDataset(source),
-        readDataset(source, { limit: 200 }),
+        readCollection(source),
         aggregateDataset(source, { op: 'ratio', field: completedField, label: '完成率' }),
       ]);
+      if (seq !== loadSeq.current) return;
       setDefinition(def);
-      setRecords(list.data.records);
-      setTotal(list.data.total);
+      setRecords(list);
+      setTotal(list.length);
       setRatio(agg.data);
       setLoadError('');
     } catch (err) {
+      if (seq !== loadSeq.current) return;
+      if (err instanceof ActionError && [401,403,404].includes(err.status)) {
+        setDefinition(null);
+        setRecords([]);
+        setRatio(null);
+      }
       setLoadError((err as Error).message || '加载任务失败');
     } finally {
       setLoading(false);
@@ -305,6 +314,9 @@ export default function TaskList({ config }: ComponentProps) {
   useEffect(() => {
     setLoading(true);
     void loadAll();
+    const refresh = () => void loadAll();
+    window.addEventListener('loomind:live-update', refresh);
+    return () => window.removeEventListener('loomind:live-update', refresh);
   }, [loadAll]);
 
   const available = new Set(definition?.availableOperations || []);

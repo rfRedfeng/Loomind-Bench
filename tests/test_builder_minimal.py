@@ -268,3 +268,61 @@ def test_http_and_mcp_publish_and_block_legacy_config_bypass(tmp_path: Path):
             assert hpub.json()["app_id"] == "reading"
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("stage", ["after_datasets", "after_page_commit", "after_receipt"])
+def test_publish_interrupt_retry(tmp_path, stage):
+    cfg, _, _, builder, _, _ = _setup(tmp_path)
+    writer = principal_for_token("write-tok", cfg, "bearer")
+    pid = builder.preview(TODO_APP_SPEC, writer)["plan_id"]
+
+    def interrupt(point):
+        if point == stage:
+            raise SystemExit()
+
+    with pytest.raises(SystemExit):
+        builder.publish(pid, "retry", writer, fault_hook=interrupt)
+    assert (tmp_path / ".builder_publish.txn").exists()
+    result = builder.publish(pid, "retry", writer)
+    assert result["ok"] and result == builder.publish(pid, "retry", writer)
+    assert not (tmp_path / ".builder_publish.txn").exists()
+    assert (tmp_path / "pages/todos/app.json").is_file()
+    assert (tmp_path / "datasets/todos/schema.json").is_file()
+
+
+def test_publish_rechecks_scope_and_existing_directories(tmp_path):
+    from dataclasses import replace
+
+    cfg, _, _, builder, _, _ = _setup(tmp_path)
+    writer = principal_for_token("write-tok", cfg, "bearer")
+    pid = builder.preview(TODO_APP_SPEC, writer)["plan_id"]
+    limited = replace(writer, resource_grants=frozenset({"datasets:create"}))
+    with pytest.raises(BuilderError) as exc:
+        builder.publish(pid, "create", limited)
+    assert exc.value.status == 403
+    existing = tmp_path / "datasets/todos"
+    existing.mkdir(parents=True)
+    with pytest.raises(BuilderError) as exc:
+        builder.publish(pid, "create", writer)
+    assert exc.value.reason == "dataset_exists"
+    assert existing.is_dir() and not (tmp_path / "pages/todos").exists()
+
+
+def test_minimal_agent_input_and_scoped_discovery(tmp_path):
+    cfg, _, _, builder, _, _ = _setup(tmp_path)
+    writer = principal_for_token("write-tok", cfg, "bearer")
+    spec = {"label": "待办管理", "collection": {"fields": {"title": "text", "completed": "boolean"}},
+            "views": [{"type": "TaskList", "actions": ["create", "update", "delete"]}]}
+    plan = builder.preview(spec, writer)
+    assert plan["delete_enabled"] == plan["view_ids"] == ["view-1"]
+    assert builder.preview(spec, writer)["compiled_digest"] == plan["compiled_digest"]
+    assert "id" not in spec["views"][0] and "id" not in spec["collection"]
+    reply = builder.publish(plan["plan_id"], "minimal", writer)
+    found = builder.discover(writer, reply["app_id"])
+    assert found["config_revision"] == reply["config_revision"]
+    assert found["sources"] == reply["datasets"]
+    assert found["views"][0]["id"] == reply["view_ids"][0]
+    limited = principal_for_token("agent-nowrite-tok", cfg, "bearer")
+    with pytest.raises(BuilderError) as exc:
+        builder.discover(limited, reply["app_id"])
+    assert exc.value.status == 403

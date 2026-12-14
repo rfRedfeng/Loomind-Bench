@@ -24,7 +24,7 @@ def create_data_router(db: LoomindDB, config: SiteConfig, page_store=None) -> AP
         principal = principal_from_request(request, config)
         if write:
             role, source = extract_role_from_request(request, config)
-            if role != "write":
+            if role not in ("write", "write_only"):
                 raise HTTPException(status_code=403, detail="Write token required")
             check_csrf(request, source)
         return principal

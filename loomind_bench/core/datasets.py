@@ -524,7 +524,8 @@ class DatasetStore:
             "storage_kind": schema["storage_kind"],
             "version": schema["version"],
             "fields": schema["fields"],
-            "operations": list(schema["allowed_operations"]),
+            "operations": [op for op in schema["allowed_operations"]
+                           if schema["storage_kind"] != "append_log" or op not in ("update", "delete")],
         }
 
     def _filter_records(

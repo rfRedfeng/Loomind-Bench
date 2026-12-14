@@ -88,8 +88,17 @@ class CustomPageConfig(BaseModel):
 
 class AgentCredential(BaseModel):
     token: str = Field(min_length=1)
-    role: Literal["read", "write"] = "read"
+    role: Literal["read", "write", "write_only"] = "read"
     resources: List[str] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_write_only_scope(self):
+        if self.role == "write_only":
+            import re
+            if not self.resources or any(not re.fullmatch(r"dataset\.[a-z][a-z0-9_-]{0,39}", r)
+                                         for r in self.resources):
+                raise ValueError("write_only requires explicit dataset resources")
+        return self
 
 
 class AuthConfig(BaseModel):
@@ -254,4 +263,5 @@ def load_config(config_path: Optional[str] = None) -> SiteConfig:
     if os.environ.get("LOOMIND_PORT"):
         cfg.port = int(os.environ["LOOMIND_PORT"])
 
+    cfg.auth.distinct_credentials()
     return cfg

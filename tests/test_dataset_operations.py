@@ -72,6 +72,18 @@ def test_http_and_mcp_share_dataset_records_and_enforce_auth(tmp_path: Path):
             # Discovery reflects resource_grants
             list_ok = (await client.get("/api/v1/data", headers=scoped_ok)).json()["resources"]
             assert any(r["id"] == "dataset.todos" for r in list_ok)
+            # React renders its action buttons from the single-resource definition.
+            for headers in (reader, writer, scoped_ok):
+                detail = (await client.get("/api/v1/data/dataset.todos/definition", headers=headers)).json()
+                catalog = (await client.get("/api/v1/data", headers=headers)).json()["resources"]
+                entry = next(r for r in catalog if r["id"] == "dataset.todos")
+                assert detail["resource"]["availableOperations"] == entry["availableOperations"]
+                if headers == writer:
+                    assert {"create", "update", "delete"} <= set(entry["availableOperations"])
+            for invalid in ({"offset": "bad"}, {"limit": -1}, {"filter": "bad"}):
+                response = await client.post("/api/v1/data/dataset.todos/operations", headers=reader,
+                                             json={"operation": "read", "data": invalid})
+                assert response.status_code == 422
             list_no = (await client.get("/api/v1/data", headers=scoped_no)).json()["resources"]
             assert all(r["id"] != "dataset.todos" for r in list_no)
 
@@ -288,5 +300,40 @@ def test_pagination_total_and_ratio_aggregation(tmp_path: Path):
             assert ratio_agg.json()["data"]["total"] == 5
             assert ratio_agg.json()["data"]["percent"] == 40.0
             assert ratio_agg.json()["data"]["defined"] is True
+
+    asyncio.run(exercise())
+
+
+def test_write_only_ai_is_scoped_and_cannot_read_even_on_conflict(tmp_path):
+    cfg, _, _, app, mcp = _setup(tmp_path)
+    cfg.auth.agents["inbox"] = AgentCredential(token="inbox-token", role="write_only", resources=["dataset.todos"])
+
+    async def exercise():
+        path = "/api/v1/data/dataset.todos"
+        auth = {"Authorization": "Bearer inbox-token"}
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://localhost") as client:
+            assert (await client.post("/api/v1/login", json={"token": "inbox-token"})).status_code == 401
+            for url in (path, path + "/definition", "/api/v1/pages", "/api/v1/builder/discover"):
+                assert (await client.get(url, headers=auth)).status_code == 403
+            for op in ("read", "aggregate", "describe"):
+                assert (await client.post(path + "/operations", headers=auth, json={"operation": op})).status_code == 403
+            payload = {"operation": "create", "request_id": "new", "data": {"title": "Private content"}}
+            result = (await client.post(path + "/operations", headers=auth, json=payload)).json()
+            assert result["ok"] and "Private content" not in str(result)
+            assert (await client.post("/api/v1/data/dataset.other/operations", headers=auth, json=payload)).status_code == 403
+            token = auth_principal_var.set(principal_for_token("inbox-token", cfg, "mcp"))
+            try:
+                async def call(**args):
+                    return _unwrap_mcp(await mcp.call_tool("loomind_data", {"resource_id": "dataset.todos", **args}))
+
+                assert (await call(operation="read"))["status"] == 403
+                update = {"operation": "update", "id": result["id"], "data": {"completed": True},
+                          "expected_revision": result["revision"]}
+                assert (await call(**update, request_id="edit"))["ok"]
+                conflict = await call(**update, request_id="late")
+                assert conflict["status"] == 409 and "Private content" not in str(conflict)
+                assert "current_record" not in conflict
+            finally:
+                auth_principal_var.reset(token)
 
     asyncio.run(exercise())

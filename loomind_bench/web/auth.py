@@ -15,6 +15,8 @@ from loomind_bench.web.user_session import session_expiry
 
 def resolve_token_role(token: str, config: SiteConfig) -> Optional[str]:
     principal = principal_for_token(token, config)
+    if principal and "write_only" in principal.permissions:
+        return "write_only"
     return ("write" if "write" in principal.permissions else "read") if principal else None
 
 
@@ -26,14 +28,17 @@ def extract_role_from_request(request: Request, config: SiteConfig) -> Tuple[Opt
     if auth_hdr.lower().startswith("bearer "):
         tok = auth_hdr[7:].strip()
         role = resolve_token_role(tok, config)
-        if role:
-            return role, "bearer"
+        if role == "write_only" and not (request.method == "POST" and
+                request.url.path.startswith("/api/v1/data/dataset.") and request.url.path.endswith("/operations")):
+            raise HTTPException(status_code=403, detail="Dataset writes only")
+        return role, "bearer"
 
     q_tok = request.query_params.get("k")
     if q_tok:
         role = resolve_token_role(q_tok, config)
-        if role:
-            return role, "query"
+        if role == "write_only":
+            raise HTTPException(status_code=403, detail="Use Bearer authentication")
+        return role, "query"
 
     if session_expiry(request, config.auth) is not None:
         return "write", "cookie"
@@ -109,7 +114,7 @@ def _extract_asgi_auth(scope: dict, config: SiteConfig) -> Tuple[Optional[str], 
     k_vals = qs.get("k") or []
     if k_vals:
         role = resolve_token_role(k_vals[0], config)
-        if role:
+        if role and role != "write_only":
             return role, actor, "query"
 
     return None, actor, "none"

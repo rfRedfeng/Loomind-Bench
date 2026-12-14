@@ -61,9 +61,9 @@
 
 依赖 04。将 01 的中断测试扩展到正文文件和追加记录。
 
-- [ ] documents 只保留一份正文，校验正文哈希。加载后外部修改文件，再保存应明确报告冲突并保留原件与草稿。append_log 仅追加，验证引用权限、序列和写入中断。
-- [ ] MasterDetail 用稳定 ID 联动 Document 和进度列表，分开提交。延迟返回项目甲时切换至乙，不覆盖乙的编辑内容。
-- [ ] Agent 创建独立项目应用，避开内置 /projects。录入两个项目、长篇中文 Markdown 和代码块，分别追加多条带时间记录。比对正文哈希、历史顺序与归属，验证父项被引用时的删除保护。
+- [x] documents 只保留一份正文，校验正文哈希。加载后外部修改文件，再保存应明确报告冲突并保留原件与草稿。append_log 仅追加，验证引用权限、序列和写入中断。
+- [x] MasterDetail 用稳定 ID 联动 Document 和进度列表，分开提交。延迟返回项目甲时切换至乙，不覆盖乙的编辑内容。
+- [x] Agent 创建独立项目应用，避开内置 /projects。录入两个项目、长篇中文 Markdown 和代码块，分别追加多条带时间记录。比对正文哈希、历史顺序与归属，验证父项被引用时的删除保护。（2026-12-14：`npm run build && npm run check:theme` 通过；`test_r1_scene2_projects.py` + `test_builder_minimal.py` + `test_dataset_operations.py` 8 passed，验证 `project_hub` 独立应用与内置 `/projects` 隔离）
 
 **退出条件**　重启后能查回两个项目全文和各自历史，追加进度不重写介绍，原内置项目不变。记录实际应用 ID 供 06、07 使用。
 

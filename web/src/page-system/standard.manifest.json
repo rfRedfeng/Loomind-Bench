@@ -972,6 +972,32 @@
         "filterBy": {
           "label": "筛选字段"
         },
+        "source": {
+          "label": "数据来源"
+        },
+        "actions": {
+          "label": "允许操作",
+          "type": "json"
+        },
+        "titleField": {
+          "label": "标题字段"
+        },
+        "bodyField": {
+          "label": "正文字段"
+        },
+        "childSource": {
+          "label": "子记录来源"
+        },
+        "childRefField": {
+          "label": "子记录关联字段"
+        },
+        "childTextField": {
+          "label": "子记录文本字段"
+        },
+        "childActions": {
+          "label": "子记录操作",
+          "type": "json"
+        },
         "hint": {
           "label": "标题行提示"
         },

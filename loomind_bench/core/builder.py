@@ -42,6 +42,18 @@ FUNCTIONAL_COMPONENTS: Dict[str, Dict[str, Any]] = {
         "required_roles": {"title": "text", "completed": "boolean"},
         "allowed_actions": ("create", "update", "delete"),
     },
+    "MasterDetail": {
+        "id": "MasterDetail",
+        "description": "主从列表：支持条目选择、Markdown 长文编辑与子集合追加日志",
+        "required_roles": {"title": "text"},
+        "allowed_actions": ("create", "update", "delete"),
+    },
+    "Metric": {
+        "id": "Metric",
+        "description": "指标卡片：直连数据集真实聚合统计（count / ratio）",
+        "required_roles": {},
+        "allowed_actions": ("read",),
+    },
 }
 
 
@@ -382,7 +394,7 @@ class BuilderService:
                 else:
                     raise BuilderError("unknown_source", 422, field=f"views[{idx}].source", source=raw_source, message=f"未知数据源: {raw_source!r}")
 
-            actions = raw_view.get("actions") or ["read"]
+            actions = raw_view.get("actions") if raw_view.get("actions") is not None else []
             if not isinstance(actions, list) or any(a not in comp_meta["allowed_actions"] for a in actions):
                 raise BuilderError(
                     "invalid_action",
@@ -408,29 +420,110 @@ class BuilderService:
             explicit_roles = raw_view.get("roles") or {}
             if not isinstance(explicit_roles, dict):
                 raise BuilderError("validation_failed", 422, field=f"views[{idx}].roles")
-            title_field = self._resolve_field_role(schema_fields, "title", "text", explicit_roles, vid)
-            completed_field = self._resolve_field_role(schema_fields, "completed", "boolean", explicit_roles, vid)
 
             heading = str(raw_view.get("heading") or raw_view.get("label") or label)
             frame = str(raw_view.get("frame") or "card")
-            props = {
-                "heading": heading,
-                "source": source_rid,
-                "actions": actions,
-                "titleField": title_field,
-                "completedField": completed_field,
-                "frame": frame,
-            }
+
+            if vtype == "TaskList":
+                title_field = self._resolve_field_role(schema_fields, "title", "text", explicit_roles, vid)
+                completed_field = self._resolve_field_role(schema_fields, "completed", "boolean", explicit_roles, vid)
+                props: Dict[str, Any] = {
+                    "heading": heading,
+                    "source": source_rid,
+                    "actions": actions,
+                    "titleField": title_field,
+                    "completedField": completed_field,
+                    "frame": frame,
+                }
+                roles_meta: Dict[str, Any] = {"title": title_field, "completed": completed_field}
+                view_extra: Dict[str, Any] = {}
+            elif vtype == "MasterDetail":
+                title_field = self._resolve_field_role(schema_fields, "title", "text", explicit_roles, vid)
+                md_fields = [f["id"] for f in schema_fields if f["type"] == "markdown"]
+                body_field = None
+                if "body" in explicit_roles or md_fields:
+                    body_field = self._resolve_field_role(schema_fields, "body", "markdown", explicit_roles, vid)
+                props = {
+                    "heading": heading,
+                    "source": source_rid,
+                    "actions": actions,
+                    "titleField": title_field,
+                    "frame": frame,
+                }
+                if body_field:
+                    props["bodyField"] = body_field
+                roles_meta = {"title": title_field, **({"body": body_field} if body_field else {})}
+                view_extra = {}
+
+                child_view = raw_view.get("child_view")
+                if child_view is not None:
+                    if not isinstance(child_view, dict) or not child_view.get("source"):
+                        raise BuilderError("validation_failed", 422, field=f"views[{idx}].child_view")
+                    c_raw_src = str(child_view["source"])
+                    c_rid = c_raw_src if is_dataset_resource(c_raw_src) else (RESOURCE_PREFIX + c_raw_src)
+                    if c_rid not in resolved_schemas:
+                        if is_dataset_resource(c_rid) and (self.datasets_dir / c_rid[len(RESOURCE_PREFIX):] / "schema.json").exists():
+                            if not principal.allows("read", c_rid):
+                                raise BuilderError("forbidden", 403, resource=c_rid)
+                            resolved_schemas[c_rid] = ds_store.describe(c_rid[len(RESOURCE_PREFIX):])
+                            datasets_reused.append(c_rid)
+                        else:
+                            raise BuilderError("unknown_source", 422, field=f"views[{idx}].child_view.source", source=c_raw_src)
+                    c_actions = list(dict.fromkeys(child_view.get("actions") or ["create"]))
+                    if any(a != "create" for a in c_actions):
+                        raise BuilderError("invalid_action", 422, field=f"views[{idx}].child_view.actions")
+                    permissions_required.add(f"{c_rid}:read")
+                    if "create" in c_actions:
+                        if not principal.allows("write", c_rid):
+                            raise BuilderError("forbidden", 403, resource=c_rid, actions=c_actions)
+                        permissions_required.add(f"{c_rid}:write")
+                    c_fields = resolved_schemas[c_rid]["fields"]
+                    ref_candidates = [f["id"] for f in c_fields if f["type"] == "ref" and f.get("ref_target") == source_rid]
+                    c_ref = child_view.get("ref_field") or (ref_candidates[0] if len(ref_candidates) == 1 else None)
+                    if not c_ref or not any(f["id"] == c_ref and f["type"] == "ref" for f in c_fields):
+                        raise BuilderError("missing_required_field", 422, view=vid, role="parent_ref", candidates=ref_candidates)
+                    c_text = child_view.get("text_field") or self._resolve_field_role(c_fields, "body", "text", {}, vid)
+                    props["childSource"] = c_rid
+                    props["childRefField"] = c_ref
+                    props["childTextField"] = c_text
+                    props["childActions"] = c_actions
+                    view_extra["child_view"] = {
+                        "source": c_rid, "ref_field": c_ref, "text_field": c_text, "actions": c_actions,
+                    }
+            else:  # Metric
+                metric_cfg = raw_view.get("metric") or {}
+                if not isinstance(metric_cfg, dict):
+                    raise BuilderError("validation_failed", 422, field=f"views[{idx}].metric")
+                op = str(metric_cfg.get("op") or "count")
+                if op not in ("count", "ratio"):
+                    raise BuilderError("validation_failed", 422, field=f"views[{idx}].metric.op")
+                m_field = metric_cfg.get("field")
+                if op == "ratio":
+                    m_field = self._resolve_field_role(schema_fields, "completed", "boolean", {"completed": m_field} if m_field else explicit_roles, vid)
+                m_label = str(metric_cfg.get("label") or heading)
+                props = {
+                    "heading": heading,
+                    "label": m_label,
+                    "source": source_rid,
+                    "op": op,
+                    "frame": frame,
+                }
+                if m_field:
+                    props["field"] = m_field
+                roles_meta = {}
+                view_extra = {"metric": {"op": op, "label": m_label, **({"field": m_field} if m_field else {})}}
+
             compiled_components.append({"id": vid, "type": vtype, "props": props})
             app_views.append({
                 "id": vid,
                 "type": vtype,
                 "source": source_rid,
                 "actions": actions,
-                "roles": {"title": title_field, "completed": completed_field},
+                "roles": roles_meta,
                 "heading": heading,
                 "frame": frame,
                 "protected": bool(raw_view.get("protected", True)),
+                **view_extra,
             })
             layout_items.append({"id": vid, "h": "auto"})
 

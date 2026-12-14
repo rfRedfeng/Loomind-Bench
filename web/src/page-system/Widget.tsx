@@ -25,7 +25,10 @@ export default function Widget({ instance, page, bindings, auto, showSample, ref
         return <Loading what="加载组件"/>;
     const View = entry.render;
     const config = instance.props || {};
-    if (entry.inputs && Object.keys(entry.inputs).length === 0) {
+    if (
+        (entry.inputs && Object.keys(entry.inputs).length === 0) ||
+        (typeof config.source === 'string' && config.source.startsWith('dataset.'))
+    ) {
         return <View inputs={{}} data={undefined} config={config} autoHeight={auto} refresh={refresh} reload={refresh} writeData={write}/>;
     }
     const sample = standardSamples[instance.type];

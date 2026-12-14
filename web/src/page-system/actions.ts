@@ -60,12 +60,19 @@ export class ActionError extends Error {
   reason: string;
   currentRevision?: number;
   currentRecord?: DatasetRecord;
+  currentBody?: string;
+  currentBodySha256?: string;
 
   constructor(
     message: string,
     status: number,
     reason: string,
-    extra?: { currentRevision?: number; currentRecord?: DatasetRecord },
+    extra?: {
+      currentRevision?: number;
+      currentRecord?: DatasetRecord;
+      currentBody?: string;
+      currentBodySha256?: string;
+    },
   ) {
     super(message);
     this.name = 'ActionError';
@@ -73,6 +80,8 @@ export class ActionError extends Error {
     this.reason = reason;
     this.currentRevision = extra?.currentRevision;
     this.currentRecord = extra?.currentRecord;
+    this.currentBody = extra?.currentBody;
+    this.currentBodySha256 = extra?.currentBodySha256;
   }
 }
 
@@ -93,6 +102,8 @@ async function parseJsonOrThrow<T>(response: Response): Promise<T> {
     throw new ActionError(message, response.status, reason, {
       currentRevision: typeof payload?.current_revision === 'number' ? payload.current_revision : undefined,
       currentRecord: payload?.current_record as DatasetRecord | undefined,
+      currentBody: typeof payload?.current_body === 'string' ? payload.current_body : undefined,
+      currentBodySha256: typeof payload?.current_body_sha256 === 'string' ? payload.current_body_sha256 : undefined,
     });
   }
   return payload as T;
@@ -119,6 +130,34 @@ export async function readDataset(
   const response = await fetch(`/api/v1/data/${encodeURIComponent(resourceId)}${suffix}`, {
     credentials: 'same-origin',
     headers: { Accept: 'application/json' },
+  });
+  return parseJsonOrThrow<DatasetReadResult>(response);
+}
+
+export async function readDatasetRecord(
+  resourceId: string,
+  recordId: string,
+): Promise<{ ok: boolean; resource: string; id: string; revision: number; dataset_revision: number; data: DatasetRecord }> {
+  const response = await fetch(
+    `/api/v1/data/${encodeURIComponent(resourceId)}/records/${encodeURIComponent(recordId)}`,
+    { credentials: 'same-origin', headers: { Accept: 'application/json' } },
+  );
+  return parseJsonOrThrow(response);
+}
+
+export async function queryDataset(
+  resourceId: string,
+  params: { filter?: Record<string, unknown>; q?: string; offset?: number; limit?: number },
+): Promise<DatasetReadResult> {
+  const response = await fetch(`/api/v1/data/${encodeURIComponent(resourceId)}/operations`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+      'X-Loomind-CSRF': '1',
+    },
+    body: JSON.stringify({ operation: 'read', data: params }),
   });
   return parseJsonOrThrow<DatasetReadResult>(response);
 }

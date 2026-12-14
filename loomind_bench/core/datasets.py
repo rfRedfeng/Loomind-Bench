@@ -40,12 +40,12 @@ READ_OPERATIONS = frozenset({"describe", "read", "aggregate"})
 WRITE_OPERATIONS = frozenset({"create", "update", "delete"})
 ALL_OPERATIONS = READ_OPERATIONS | WRITE_OPERATIONS
 
-SUPPORTED_STORAGE_KINDS = frozenset({"records"})
+SUPPORTED_STORAGE_KINDS = frozenset({"records", "documents", "append_log"})
 FIELD_TYPES = frozenset({"text", "boolean", "number", "markdown", "datetime", "ref"})
 FIELD_ROLES = frozenset({"title", "completed", "status", "body", "timestamp", "parent_ref"})
 
 RECEIPT_TTL_SECONDS = 30 * 24 * 60 * 60
-MANAGED_FILES = ("schema.json", "records.json", "receipts.json")
+MANAGED_FILES = ("schema.json", "records.json", "entries.jsonl", "receipts.json")
 LOCK_NAME = ".lock"
 BACKUP_DIR = ".backup"
 TXN_NAME = ".txn"
@@ -227,6 +227,16 @@ def _validate_schema_definition(raw: Dict[str, Any]) -> Dict[str, Any]:
     if not isinstance(allowed_ops, list) or any(op not in ALL_OPERATIONS for op in allowed_ops):
         raise DatasetError("validation_failed", 422, message="allowed_operations 包含未知操作")
 
+    if storage_kind == "documents":
+        body_fields = [f for f in fields if f.get("role") == "body"] or [f for f in fields if f["type"] == "markdown"]
+        if len(body_fields) != 1:
+            raise DatasetError(
+                "validation_failed",
+                422,
+                storage_kind=storage_kind,
+                message="documents 形态必须明确声明唯一一个正文 markdown 字段",
+            )
+
     return {
         "id": dataset_id,
         "label": label.strip(),
@@ -235,6 +245,16 @@ def _validate_schema_definition(raw: Dict[str, Any]) -> Dict[str, Any]:
         "fields": fields,
         "allowed_operations": list(dict.fromkeys(allowed_ops)),
     }
+
+
+def _body_field_id(schema: Dict[str, Any]) -> str:
+    by_role = [f["id"] for f in schema["fields"] if f.get("role") == "body"]
+    if len(by_role) == 1:
+        return by_role[0]
+    by_type = [f["id"] for f in schema["fields"] if f["type"] == "markdown"]
+    if len(by_type) == 1:
+        return by_type[0]
+    raise DatasetError("resource_corrupt", 500, message="documents 缺少唯一正文字段")
 
 
 def _validate_field_value(field_def: Dict[str, Any], value: Any) -> Any:
@@ -322,7 +342,7 @@ class DatasetStore:
             finally:
                 fcntl.flock(fh, fcntl.LOCK_UN)
 
-    def _backup_locked(self, ds_dir: Path) -> None:
+    def _backup_locked(self, ds_dir: Path, doc_files: Optional[List[str]] = None) -> None:
         bdir = ds_dir / BACKUP_DIR
         bdir.mkdir(parents=True, exist_ok=True)
         ok_marker = bdir / "OK"
@@ -334,6 +354,20 @@ class DatasetStore:
                 _atomic_write(dst, src.read_text(encoding="utf-8"))
             else:
                 dst.unlink(missing_ok=True)
+        docs_bak_dir = bdir / "docs"
+        if docs_bak_dir.exists():
+            for old in list(docs_bak_dir.iterdir()):
+                old.unlink(missing_ok=True)
+        doc_meta: Dict[str, bool] = {}
+        for rel in doc_files or []:
+            src = ds_dir / rel
+            if src.is_symlink():
+                raise DatasetError("path_escape", 403, path=str(src))
+            doc_meta[rel] = src.exists()
+            if src.exists():
+                dst = docs_bak_dir / src.name
+                _atomic_write(dst, src.read_text(encoding="utf-8"))
+        _atomic_write(bdir / "docs.meta.json", json.dumps(doc_meta, ensure_ascii=False) + "\n")
         _atomic_write(ok_marker, "1\n")
 
     def _recover_locked(self, ds_dir: Path) -> Optional[Dict[str, Any]]:
@@ -358,6 +392,21 @@ class DatasetStore:
             elif dst.exists():
                 dst.unlink()
                 restored.append(f"{name}(deleted)")
+        meta_path = bdir / "docs.meta.json"
+        if meta_path.is_file():
+            try:
+                doc_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                doc_meta = {}
+            for rel, existed in doc_meta.items():
+                dst = ds_dir / rel
+                bak = bdir / "docs" / Path(rel).name
+                if existed and bak.is_file():
+                    _atomic_write(dst, bak.read_text(encoding="utf-8"))
+                    restored.append(rel)
+                elif not existed and dst.exists():
+                    dst.unlink()
+                    restored.append(f"{rel}(deleted)")
         _fsync_dir(ds_dir)
         txn_path.unlink(missing_ok=True)
         _fsync_dir(ds_dir)
@@ -368,23 +417,34 @@ class DatasetStore:
         ds_dir: Path,
         updates: Dict[str, Optional[str]],
         *,
+        doc_updates: Optional[Dict[str, Optional[str]]] = None,
         fault_hook: Optional[Callable[[str], None]] = None,
     ) -> None:
-        self._backup_locked(ds_dir)
+        doc_keys = list((doc_updates or {}).keys())
+        self._backup_locked(ds_dir, doc_files=doc_keys)
         if fault_hook:
             fault_hook("after_backup")
 
         txn_path = ds_dir / TXN_NAME
+        all_targets = {**updates, **(doc_updates or {})}
         marker = {
             "dataset": ds_dir.name,
-            "targets": {name: _sha256_text(text) if text is not None else None for name, text in updates.items()},
+            "targets": {name: _sha256_text(text) if text is not None else None for name, text in all_targets.items()},
         }
         _atomic_write(txn_path, json.dumps(marker, ensure_ascii=False, indent=2) + "\n")
         if fault_hook:
             fault_hook("after_txn_marker")
 
-        ordered_names = [n for n in ("schema.json", "records.json", "receipts.json") if n in updates]
+        ordered_names = [n for n in ("schema.json", "records.json", "entries.jsonl", "receipts.json") if n in updates]
         try:
+            for rel, text in (doc_updates or {}).items():
+                target = ds_dir / rel
+                if target.is_symlink() or (ds_dir / "docs").is_symlink():
+                    raise DatasetError("path_escape", 403, path=str(target))
+                if text is None:
+                    target.unlink(missing_ok=True)
+                else:
+                    _atomic_write(target, text)
             for idx, name in enumerate(ordered_names):
                 text = updates[name]
                 target = ds_dir / name
@@ -428,15 +488,14 @@ class DatasetStore:
                 raise DatasetError("dataset_exists", 409, dataset_id=dataset_id)
             initial_records = {"schema_version": 1, "seq": 0, "dataset_revision": 0, "records": []}
             initial_receipts = {"schema_version": 1, "receipts": {}}
-            self._commit_files_locked(
-                ds_dir,
-                {
-                    "schema.json": json.dumps(schema, ensure_ascii=False, indent=2) + "\n",
-                    "records.json": json.dumps(initial_records, ensure_ascii=False, indent=2) + "\n",
-                    "receipts.json": json.dumps(initial_receipts, ensure_ascii=False, indent=2) + "\n",
-                },
-                fault_hook=fault_hook,
-            )
+            updates: Dict[str, Optional[str]] = {
+                "schema.json": json.dumps(schema, ensure_ascii=False, indent=2) + "\n",
+                "records.json": json.dumps(initial_records, ensure_ascii=False, indent=2) + "\n",
+                "receipts.json": json.dumps(initial_receipts, ensure_ascii=False, indent=2) + "\n",
+            }
+            if schema["storage_kind"] == "append_log":
+                updates["entries.jsonl"] = ""
+            self._commit_files_locked(ds_dir, updates, fault_hook=fault_hook)
         return self.describe(dataset_id)
 
     def list_datasets(self) -> List[Dict[str, Any]]:
@@ -491,6 +550,104 @@ class DatasetStore:
             ]
         return out
 
+    def _load_entries(self, ds_dir: Path, resource: str) -> List[Dict[str, Any]]:
+        path = ds_dir / "entries.jsonl"
+        if path.is_symlink():
+            raise DatasetError("path_escape", 403, path=str(path))
+        if not path.exists():
+            return []
+        entries: List[Dict[str, Any]] = []
+        try:
+            lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            raise DatasetError("resource_corrupt", 500, resource=resource, message=str(exc)) from exc
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                item = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise DatasetError("resource_corrupt", 500, resource=resource, message=str(exc)) from exc
+            if not isinstance(item, dict):
+                raise DatasetError("resource_corrupt", 500, resource=resource, message="entries.jsonl 行必须是对象")
+            entries.append(item)
+        return entries
+
+    def _hydrate_doc_record(
+        self,
+        ds_dir: Path,
+        record: Dict[str, Any],
+        body_field: str,
+        *,
+        include_body: bool,
+    ) -> Dict[str, Any]:
+        out = json.loads(json.dumps(record))
+        rel = out.get("body_file") or f"docs/{out['id']}.md"
+        doc_path = ds_dir / rel
+        if doc_path.is_symlink() or (ds_dir / "docs").is_symlink():
+            raise DatasetError("path_escape", 403, path=str(doc_path))
+        if include_body:
+            body_text = doc_path.read_text(encoding="utf-8") if doc_path.is_file() else ""
+            live_sha = _sha256_text(body_text)
+            out["fields"][body_field] = body_text
+            out["body_sha256"] = live_sha
+            out["external_modified"] = live_sha != record.get("body_sha256")
+        return out
+
+    def _validate_refs(
+        self,
+        schema: Dict[str, Any],
+        fields: Dict[str, Any],
+        principal: Optional[Principal],
+    ) -> None:
+        for fdef in schema["fields"]:
+            if fdef["type"] != "ref" or not fdef.get("ref_target"):
+                continue
+            ref_val = fields.get(fdef["id"])
+            if not ref_val:
+                continue
+            target = str(fdef["ref_target"])
+            if principal is not None and not principal.allows("read", target):
+                raise DatasetError("forbidden", 403, resource=target, message="无权引用未授权的数据集")
+            target_id = parse_dataset_id(target)
+            # Verify target record exists
+            self.read(target_id, record_id=str(ref_val))
+
+    def _ensure_not_referenced(self, target_resource: str, record_id: str) -> None:
+        if not self.datasets_dir.exists() or self.datasets_dir.is_symlink():
+            return
+        referenced_by: List[str] = []
+        for entry in sorted(self.datasets_dir.iterdir()):
+            if entry.name.startswith(".") or not entry.is_dir() or entry.is_symlink():
+                continue
+            if not (entry / "schema.json").is_file() or not DATASET_ID_RE.fullmatch(entry.name):
+                continue
+            child_res = RESOURCE_PREFIX + entry.name
+            if child_res == target_resource:
+                continue
+            schema = _validate_schema_definition(_read_json_file(entry / "schema.json", child_res))
+            ref_fields = [f["id"] for f in schema["fields"] if f["type"] == "ref" and f.get("ref_target") == target_resource]
+            if not ref_fields:
+                continue
+            if schema["storage_kind"] == "append_log":
+                rows = self._load_entries(entry, child_res)
+            else:
+                rows = _read_json_file(entry / "records.json", child_res).get("records") or []
+            for row in rows:
+                rfields = row.get("fields", {})
+                if any(rfields.get(rf) == record_id for rf in ref_fields):
+                    referenced_by.append(child_res)
+                    break
+        if referenced_by:
+            raise DatasetError(
+                "ref_in_use",
+                409,
+                resource=target_resource,
+                id=record_id,
+                referenced_by=referenced_by,
+                message="存在引用该记录的子条目，禁止直接删除",
+            )
+
     def read(
         self,
         dataset_id: str,
@@ -504,27 +661,38 @@ class DatasetStore:
         ds_dir = self._existing_dir(dataset_id)
         resource = RESOURCE_PREFIX + dataset_id
         with self._locked(ds_dir, exclusive=False):
-            _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
+            schema = _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
             rec_doc = _read_json_file(ds_dir / "records.json", resource)
-        records = rec_doc.get("records")
-        if not isinstance(records, list):
-            raise DatasetError("resource_corrupt", 500, resource=resource, message="records 必须是数组")
-        dataset_revision = int(rec_doc.get("dataset_revision") or 0)
+            if schema["storage_kind"] == "append_log":
+                records = self._load_entries(ds_dir, resource)
+            else:
+                records = rec_doc.get("records")
+                if not isinstance(records, list):
+                    raise DatasetError("resource_corrupt", 500, resource=resource, message="records 必须是数组")
+            dataset_revision = int(rec_doc.get("dataset_revision") or 0)
 
-        if record_id is not None:
-            record = next((r for r in records if r.get("id") == record_id), None)
-            if record is None:
-                raise DatasetError("record_not_found", 404, resource=resource, id=record_id)
-            return {
-                "ok": True,
-                "resource": resource,
-                "id": record_id,
-                "revision": int(record["revision"]),
-                "dataset_revision": dataset_revision,
-                "data": record,
-            }
+            if record_id is not None:
+                record = next((r for r in records if r.get("id") == record_id), None)
+                if record is None:
+                    raise DatasetError("record_not_found", 404, resource=resource, id=record_id)
+                if schema["storage_kind"] == "documents":
+                    record = self._hydrate_doc_record(ds_dir, record, _body_field_id(schema), include_body=True)
+                return {
+                    "ok": True,
+                    "resource": resource,
+                    "id": record_id,
+                    "revision": int(record["revision"]),
+                    "dataset_revision": dataset_revision,
+                    "data": record,
+                }
 
-        filtered = self._filter_records(records, filter_map, q)
+            if schema["storage_kind"] == "documents" and q and q.strip():
+                body_field = _body_field_id(schema)
+                hydrated = [self._hydrate_doc_record(ds_dir, r, body_field, include_body=True) for r in records]
+                filtered = self._filter_records(hydrated, filter_map, q)
+            else:
+                filtered = self._filter_records(records, filter_map, q)
+
         total = len(filtered)
         eff_offset = max(0, int(offset or 0))
         eff_limit = max(1, min(500, int(limit))) if limit is not None else total or 50
@@ -556,9 +724,12 @@ class DatasetStore:
         with self._locked(ds_dir, exclusive=False):
             schema = _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
             rec_doc = _read_json_file(ds_dir / "records.json", resource)
-        records = rec_doc.get("records")
-        if not isinstance(records, list):
-            raise DatasetError("resource_corrupt", 500, resource=resource, message="records 必须是数组")
+            if schema["storage_kind"] == "append_log":
+                records = self._load_entries(ds_dir, resource)
+            else:
+                records = rec_doc.get("records")
+                if not isinstance(records, list):
+                    raise DatasetError("resource_corrupt", 500, resource=resource, message="records 必须是数组")
         dataset_revision = int(rec_doc.get("dataset_revision") or 0)
         filtered = self._filter_records(records, filter_map, None)
         total = len(filtered)
@@ -637,6 +808,7 @@ class DatasetStore:
         *,
         principal_id: str,
         request_id: Optional[str],
+        principal: Optional[Principal] = None,
         fault_hook: Optional[Callable[[str], None]] = None,
     ) -> Dict[str, Any]:
         req_id = self._require_request_id(request_id)
@@ -656,25 +828,87 @@ class DatasetStore:
                 return prior
 
             fields = _validate_record_fields(schema, data, partial=False)
+            self._validate_refs(schema, fields, principal)
+
             seq = int(rec_doc.get("seq") or 0) + 1
             dataset_rev = int(rec_doc.get("dataset_revision") or 0) + 1
             now_iso = _iso_now(now_ts)
-            rec_id = f"rec-{seq:04d}"
-            record = {
-                "id": rec_id,
-                "revision": 1,
-                "created_at": now_iso,
-                "updated_at": now_iso,
-                "fields": fields,
-            }
-            records = list(rec_doc.get("records") or [])
-            records.append(record)
-            new_rec_doc = {
-                "schema_version": 1,
-                "seq": seq,
-                "dataset_revision": dataset_rev,
-                "records": records,
-            }
+            kind = schema["storage_kind"]
+            doc_updates: Optional[Dict[str, Optional[str]]] = None
+
+            if kind == "append_log":
+                rec_id = f"ent-{seq:04d}"
+                record = {
+                    "id": rec_id,
+                    "revision": 1,
+                    "created_at": now_iso,
+                    "fields": fields,
+                }
+                entries_path = ds_dir / "entries.jsonl"
+                existing_text = entries_path.read_text(encoding="utf-8") if entries_path.exists() else ""
+                if existing_text and not existing_text.endswith("\n"):
+                    existing_text += "\n"
+                new_entries_text = existing_text + _canonical_json(record) + "\n"
+                new_rec_doc = {"schema_version": 1, "seq": seq, "dataset_revision": dataset_rev}
+                file_updates: Dict[str, Optional[str]] = {
+                    "records.json": json.dumps(new_rec_doc, ensure_ascii=False, indent=2) + "\n",
+                    "entries.jsonl": new_entries_text,
+                    "receipts.json": "",
+                }
+                response_record = record
+            elif kind == "documents":
+                rec_id = f"rec-{seq:04d}"
+                body_field = _body_field_id(schema)
+                body_text = str(fields.pop(body_field, "") or "")
+                body_rel = f"docs/{rec_id}.md"
+                body_sha = _sha256_text(body_text)
+                disk_record = {
+                    "id": rec_id,
+                    "revision": 1,
+                    "created_at": now_iso,
+                    "updated_at": now_iso,
+                    "body_file": body_rel,
+                    "body_sha256": body_sha,
+                    "fields": fields,
+                }
+                records = list(rec_doc.get("records") or [])
+                records.append(disk_record)
+                new_rec_doc = {
+                    "schema_version": 1,
+                    "seq": seq,
+                    "dataset_revision": dataset_rev,
+                    "records": records,
+                }
+                doc_updates = {body_rel: body_text}
+                file_updates = {
+                    "records.json": json.dumps(new_rec_doc, ensure_ascii=False, indent=2) + "\n",
+                    "receipts.json": "",
+                }
+                response_record = json.loads(json.dumps(disk_record))
+                response_record["fields"][body_field] = body_text
+            else:
+                rec_id = f"rec-{seq:04d}"
+                record = {
+                    "id": rec_id,
+                    "revision": 1,
+                    "created_at": now_iso,
+                    "updated_at": now_iso,
+                    "fields": fields,
+                }
+                records = list(rec_doc.get("records") or [])
+                records.append(record)
+                new_rec_doc = {
+                    "schema_version": 1,
+                    "seq": seq,
+                    "dataset_revision": dataset_rev,
+                    "records": records,
+                }
+                file_updates = {
+                    "records.json": json.dumps(new_rec_doc, ensure_ascii=False, indent=2) + "\n",
+                    "receipts.json": "",
+                }
+                response_record = record
+
             response = {
                 "ok": True,
                 "resource": resource,
@@ -683,19 +917,18 @@ class DatasetStore:
                 "revision": 1,
                 "dataset_revision": dataset_rev,
                 "request_id": req_id,
-                "data": record,
+                "data": response_record,
             }
             receipts_doc["receipts"][f"{principal_id}:{req_id}"] = {
                 "request_hash": req_hash,
                 "expires_at": now_ts + RECEIPT_TTL_SECONDS,
                 "response": response,
             }
+            file_updates["receipts.json"] = json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n"
             self._commit_files_locked(
                 ds_dir,
-                {
-                    "records.json": json.dumps(new_rec_doc, ensure_ascii=False, indent=2) + "\n",
-                    "receipts.json": json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n",
-                },
+                file_updates,
+                doc_updates=doc_updates,
                 fault_hook=fault_hook,
             )
             return response
@@ -725,6 +958,8 @@ class DatasetStore:
 
         with self._locked(ds_dir, exclusive=True):
             schema = _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
+            if schema["storage_kind"] == "append_log":
+                raise DatasetError("append_only", 422, resource=resource, message="append_log 仅支持追加，禁止覆盖历史记录")
             if "update" not in schema["allowed_operations"]:
                 raise DatasetError("invalid_operation", 422, resource=resource, operation="update")
             rec_doc = _read_json_file(ds_dir / "records.json", resource)
@@ -741,28 +976,81 @@ class DatasetStore:
             current = records[idx]
             cur_rev = int(current["revision"])
             if cur_rev != expected_revision:
+                current_view = (
+                    self._hydrate_doc_record(ds_dir, current, _body_field_id(schema), include_body=True)
+                    if schema["storage_kind"] == "documents"
+                    else current
+                )
                 raise DatasetError(
                     "revision_conflict",
                     409,
                     resource=resource,
                     id=record_id,
                     current_revision=cur_rev,
-                    current_record=current,
+                    current_record=current_view,
                 )
 
             patch = _validate_record_fields(schema, data, partial=True)
-            merged_fields = dict(current["fields"])
-            merged_fields.update(patch)
-            _validate_record_fields(schema, merged_fields, partial=False)
+            doc_updates: Optional[Dict[str, Optional[str]]] = None
 
-            new_rev = cur_rev + 1
-            dataset_rev = int(rec_doc.get("dataset_revision") or 0) + 1
-            updated_record = {
-                **current,
-                "revision": new_rev,
-                "updated_at": _iso_now(now_ts),
-                "fields": merged_fields,
-            }
+            if schema["storage_kind"] == "documents":
+                body_field = _body_field_id(schema)
+                rel = current.get("body_file") or f"docs/{record_id}.md"
+                doc_path = ds_dir / rel
+                if doc_path.is_symlink() or (ds_dir / "docs").is_symlink():
+                    raise DatasetError("path_escape", 403, path=str(doc_path))
+                live_body = doc_path.read_text(encoding="utf-8") if doc_path.is_file() else ""
+                live_sha = _sha256_text(live_body)
+                if body_field in patch:
+                    if live_sha != current.get("body_sha256"):
+                        raise DatasetError(
+                            "external_file_conflict",
+                            409,
+                            resource=resource,
+                            id=record_id,
+                            current_revision=cur_rev,
+                            current_body=live_body,
+                            current_body_sha256=live_sha,
+                            message="正文文件已被外部修改，已保留原件与草稿",
+                        )
+                    new_body = str(patch.pop(body_field) or "")
+                    new_sha = _sha256_text(new_body)
+                    doc_updates = {rel: new_body}
+                else:
+                    new_body = live_body
+                    new_sha = current.get("body_sha256", live_sha)
+
+                merged_meta = dict(current["fields"])
+                merged_meta.update(patch)
+                _validate_record_fields(schema, {**merged_meta, body_field: new_body}, partial=False)
+
+                new_rev = cur_rev + 1
+                dataset_rev = int(rec_doc.get("dataset_revision") or 0) + 1
+                updated_record = {
+                    **current,
+                    "revision": new_rev,
+                    "updated_at": _iso_now(now_ts),
+                    "body_file": rel,
+                    "body_sha256": new_sha,
+                    "fields": merged_meta,
+                }
+                response_record = json.loads(json.dumps(updated_record))
+                response_record["fields"][body_field] = new_body
+            else:
+                merged_fields = dict(current["fields"])
+                merged_fields.update(patch)
+                _validate_record_fields(schema, merged_fields, partial=False)
+
+                new_rev = cur_rev + 1
+                dataset_rev = int(rec_doc.get("dataset_revision") or 0) + 1
+                updated_record = {
+                    **current,
+                    "revision": new_rev,
+                    "updated_at": _iso_now(now_ts),
+                    "fields": merged_fields,
+                }
+                response_record = updated_record
+
             records[idx] = updated_record
             new_rec_doc = {
                 "schema_version": 1,
@@ -778,7 +1066,7 @@ class DatasetStore:
                 "revision": new_rev,
                 "dataset_revision": dataset_rev,
                 "request_id": req_id,
-                "data": updated_record,
+                "data": response_record,
             }
             receipts_doc["receipts"][f"{principal_id}:{req_id}"] = {
                 "request_hash": req_hash,
@@ -791,6 +1079,7 @@ class DatasetStore:
                     "records.json": json.dumps(new_rec_doc, ensure_ascii=False, indent=2) + "\n",
                     "receipts.json": json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n",
                 },
+                doc_updates=doc_updates,
                 fault_hook=fault_hook,
             )
             return response
@@ -819,6 +1108,8 @@ class DatasetStore:
 
         with self._locked(ds_dir, exclusive=True):
             schema = _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
+            if schema["storage_kind"] == "append_log":
+                raise DatasetError("append_only", 422, resource=resource, message="append_log 仅支持追加，禁止删除历史记录")
             if "delete" not in schema["allowed_operations"]:
                 raise DatasetError("invalid_operation", 422, resource=resource, operation="delete")
             rec_doc = _read_json_file(ds_dir / "records.json", resource)
@@ -844,7 +1135,14 @@ class DatasetStore:
                     current_record=current,
                 )
 
+            self._ensure_not_referenced(resource, record_id)
+
             deleted = records.pop(idx)
+            doc_updates: Optional[Dict[str, Optional[str]]] = None
+            if schema["storage_kind"] == "documents":
+                rel = deleted.get("body_file") or f"docs/{record_id}.md"
+                doc_updates = {rel: None}
+
             dataset_rev = int(rec_doc.get("dataset_revision") or 0) + 1
             new_rec_doc = {
                 "schema_version": 1,
@@ -873,6 +1171,7 @@ class DatasetStore:
                     "records.json": json.dumps(new_rec_doc, ensure_ascii=False, indent=2) + "\n",
                     "receipts.json": json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n",
                 },
+                doc_updates=doc_updates,
                 fault_hook=fault_hook,
             )
             return response

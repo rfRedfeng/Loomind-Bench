@@ -117,3 +117,4 @@
 .calendar-plan { color: rgb(var(--c-accent)); }
 .calendar-agenda > li { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 8px; padding-block: 8px; }
 .calendar-agenda > li + li { border-top: 1px solid rgb(var(--c-line)); }
+.dataset-doc-editor { field-sizing: content; min-height: 180px; max-height: 60dvh; font-family: var(--font-mono); line-height: 1.6; }

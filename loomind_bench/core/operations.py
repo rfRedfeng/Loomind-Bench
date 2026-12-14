@@ -108,6 +108,7 @@ class OperationService:
                     request.get("data"),
                     principal_id=principal.principal_id,
                     request_id=request.get("request_id"),
+                    principal=principal,
                 )
             elif operation == "update":
                 result = store.update(

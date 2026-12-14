@@ -139,7 +139,17 @@ def cmd_export_oss(args: argparse.Namespace) -> int:
         if src.exists():
             shutil.copy2(src, out_dir / fname)
     shutil.copy2(readme, out_dir / "README.md")
-    for name in ("i18n-design.md", "i18n.md", "architecture-2026-12-09/README.md", "page-system.md", "page-system-current.md", "semantic-discovery.md"):
+    for name in (
+        "i18n-design.md",
+        "i18n.md",
+        "architecture-2026-12-09/README.md",
+        "page-system.md",
+        "page-system-current.md",
+        "semantic-discovery.md",
+        "p0-r1-spec.md",
+        "p0-r1-plan.md",
+        "requirements-page-system.md",
+    ):
         src = src_root / "docs" / name
         if src.is_file():
             target = out_dir / "docs" / name

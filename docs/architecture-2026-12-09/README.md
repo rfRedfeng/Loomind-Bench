@@ -588,7 +588,7 @@ Skill 负责提出合适建议，MCP 和 HTTP 共同依赖服务端授权、输�
 
 ### G3. 回归基线与待验证问题
 
-同一工作树上轮用现有 Python 3.14 隔离环境执行完整 pytest，108 通过、10 失败，集中在 test_loomind.py 的页面启动、并发认领、进展释放、想法决策、鉴权上报、SSE 导出、stdio 工具、自定义页隔离、MCP 健康信息、页面安全头。36 项页面与事务专项通过，组件清单检查通过。本轮（2026-12-14）完成架构核验、R0 加固并移除旧版 HTML 模板后，在离线 Python 3.14 `uv` 隔离环境中执行非遗留测试集（含 SPA/API CSP、Collector 用量页及关联审阅会话/CSRF 回归测试，排除遗留 `test_loomind.py`，未装可选 `sqlite-vec`）：**96 通过、7 跳过**；前端 `npm run build`（含 `check-component-manifest.mjs`、`tsc -b`、`vite build`）、`npm run check:theme` 及 `markdown.ts` URL/行内代码校验均通过。Ubuntu 系统默认 Python 3.12 所带 `babel 2.10.3` 缺少 `format_compact_decimal`，直接运行 `pytest` 会在 collection 阶段报 `ImportError`，复核需使用 Python 3.11+ 与 `babel>=2.12` 的隔离环境。上述结果仍不能证明插件化、浏览器交互、真实宿主和外部工程已验收。
+同一工作树上轮用现有 Python 3.14 隔离环境执行完整 pytest，108 通过、10 失败，集中在 test_loomind.py 的页面启动、并发认领、进展释放、想法决策、鉴权上报、SSE 导出、stdio 工具、自定义页隔离、MCP 健康信息、页面安全头。36 项页面与事务专项通过，组件清单检查通过。本轮（2026-12-14）完成架构核验、R0 加固、移除旧版 HTML 模板并按 [P0 分步计划](../p0-r1-plan.md) 完成 P0 R1（File-First 数据集事务、Builder 预览/发布/局部修改、待办/项目/总览三场景与 `cli.py` 开源导出白名单补齐）：在离线 Python 3.14 `uv` 隔离环境中执行非遗留测试集（含数据集崩溃恢复、Builder 原子性、D2 四反例、三场景黑盒验收与开源导出链接校验，排除遗留 `test_loomind.py`，未装可选 `sqlite-vec`）：**121 通过、7 跳过**；单独执行遗留 `tests/test_loomind.py` 为 **3 通过、10 失败**（既有 HTML 模板退役与 MCP 工具数变更导致的历史兼容差异）；前端 `npm run check:theme` 与 `npm run build`（含 `check-component-manifest.mjs`、`tsc -b`、`vite build`）均通过。Ubuntu 系统默认 Python 3.12 所带 `babel 2.10.3` 缺少 `format_compact_decimal`，直接运行 `pytest` 会在 collection 阶段报 `ImportError`，复核需使用 Python 3.11+ 与 `babel>=2.12` 的隔离环境。真实浏览器端 INP/CLS 与多设备交互尚未在无头 CLI 环境中实测，仍按缺实测不标通过处理。
 
 复核命令需在含开发依赖和可选语义依赖的隔离环境中运行。空安装另建干净环境，不共用已安装模型包。
 

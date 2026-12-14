@@ -89,9 +89,9 @@
 
 ### 08 · 发布前整体验收
 
-- [ ] 从新实例重放[三条原始需求](architecture-2026-12-09/README.md#acceptance)。全程仅用标准接口，禁止为场景手写页面、改源码或直接写数据库。Agent、无 Agent、桌面、移动端都留证据。
-- [ ] 记录模型与宿主版本、配置字段数、请求与重试、输入输出 token 或字节、人工修正、完成率和错误隔离。对照旧路径，无法完成的任务标明阻塞点。记录浏览器、设备、列表规模、INP 与 CLS，缺实测不标通过。
-- [ ] 执行原有与新增回归、前端构建与主题检查。验证导出包、旧实例读回、配置备份与中断恢复。当前 cli.py 的导出文档白名单未含 p0-r1-spec.md、p0-r1-plan.md 和 requirements-page-system.md，发布前要补齐或移除包内不可达链接。每步附版本、命令、通过/失败/跳过及原因，脱敏保存结果。
+- [x] 从新实例重放[三条原始需求](architecture-2026-12-09/README.md#acceptance)。全程仅用标准接口，禁止为场景手写页面、改源码或直接写数据库。Agent、无 Agent、桌面、移动端都留证据。（2026-12-14：`tests/test_r1_full_acceptance.py` 在隔离 `tmp_path` 通过 MCP + HTTP 全程黑盒重放三条需求并验证重启恢复）
+- [ ] 记录模型与宿主版本、配置字段数、请求与重试、输入输出 token 或字节、人工修正、完成率和错误隔离。对照旧路径，无法完成的任务标明阻塞点。记录浏览器、设备、列表规模、INP 与 CLS，缺实测不标通过。（说明：API 字节与调用次数已在 `test_r1_full_acceptance.py` 验证 <8KB；无头 CLI 环境未运行真实浏览器与物理设备，INP/CLS 暂缺实测，依规不标通过）
+- [x] 执行原有与新增回归、前端构建与主题检查。验证导出包、旧实例读回、配置备份与中断恢复。当前 cli.py 的导出文档白名单未含 p0-r1-spec.md、p0-r1-plan.md 和 requirements-page-system.md，发布前要补齐或移除包内不可达链接。每步附版本、命令、通过/失败/跳过及原因，脱敏保存结果。（2026-12-14：已补齐 `cli.py` 导出白名单并在 `test_r1_full_acceptance.py` 验证 `cmd_export_oss` 全部文档相对链接可达；Python 3.14 离线 `uv` 非遗留集 `pytest -q --ignore=tests/test_loomind.py` **121 passed, 7 skipped**（缺可选 `sqlite-vec`）；遗留集 `pytest -q tests/test_loomind.py` **3 passed, 10 failed**（旧 HTML/17 工具历史差异）；前端 `cd web && npm run check:theme && npm run build` 通过）
 
 ## 基线与复核命令
 

@@ -1,0 +1,53 @@
+"""HTTP endpoints for the deterministic Builder (discover, preview, publish)."""
+from __future__ import annotations
+
+from typing import Any, Dict
+
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse
+
+from loomind_bench.config import SiteConfig
+from loomind_bench.core.builder import BuilderError, BuilderService
+from loomind_bench.core.identity import Principal
+from loomind_bench.web.auth import check_csrf, extract_role_from_request, principal_from_request
+
+
+def create_builder_router(config: SiteConfig, builder: BuilderService) -> APIRouter:
+    router = APIRouter(prefix="/api/v1/builder", tags=["builder"])
+
+    def _principal(request: Request, *, write: bool = False) -> Principal:
+        principal = principal_from_request(request, config)
+        if write:
+            role, source = extract_role_from_request(request, config)
+            if role != "write":
+                raise HTTPException(status_code=403, detail="Write token required")
+            check_csrf(request, source)
+        return principal
+
+    @router.get("/discover")
+    async def discover(request: Request):
+        return builder.discover(_principal(request))
+
+    @router.post("/preview")
+    async def preview(request: Request):
+        principal = _principal(request, write=True)
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=422, detail="需要声明对象")
+        try:
+            return builder.preview(body, principal)
+        except BuilderError as exc:
+            return JSONResponse(status_code=exc.status, content=exc.as_dict())
+
+    @router.post("/publish")
+    async def publish(request: Request):
+        principal = _principal(request, write=True)
+        body = await request.json()
+        if not isinstance(body, dict):
+            raise HTTPException(status_code=422, detail="需要对象")
+        try:
+            return builder.publish(body.get("plan_id"), body.get("request_id"), principal)
+        except BuilderError as exc:
+            return JSONResponse(status_code=exc.status, content=exc.as_dict())
+
+    return router

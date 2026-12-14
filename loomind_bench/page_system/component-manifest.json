@@ -1177,6 +1177,56 @@
           "type": "json"
         }
       }
+    },
+    {
+      "id": "TaskList",
+      "dataSchema": {},
+      "inputs": {},
+      "name": "任务列表",
+      "description": "支持新增、改标题、勾选完成、重开、删除与真实统计的任务列表",
+      "defaultSize": [
+        12,
+        6
+      ],
+      "minSize": [
+        4,
+        4
+      ],
+      "maxSize": [
+        12,
+        null
+      ],
+      "heightModes": [
+        "auto",
+        "fixed"
+      ],
+      "defaultHeightMode": "auto",
+      "configFields": {
+        "heading": {
+          "label": "卡片标题"
+        },
+        "source": {
+          "label": "数据来源"
+        },
+        "actions": {
+          "label": "允许操作",
+          "type": "json"
+        },
+        "titleField": {
+          "label": "标题字段"
+        },
+        "completedField": {
+          "label": "完成状态字段"
+        },
+        "frame": {
+          "label": "外框",
+          "options": [
+            "card",
+            "section",
+            "panel"
+          ]
+        }
+      }
     }
   ]
 }

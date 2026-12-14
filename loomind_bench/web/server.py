@@ -24,6 +24,8 @@ from loomind_bench.web.auth import (MCPAuthASGIApp, check_csrf, collector_princi
                                     extract_role_from_request, principal_from_request)
 from loomind_bench.web.data_api import create_data_router
 from loomind_bench.web.context_api import create_context_router
+from loomind_bench.web.builder_api import create_builder_router
+from loomind_bench.core.builder import BuilderService
 from loomind_bench.web.user_session import RENEWAL_WINDOW, issue_user_session, session_expiry, user_token_matches
 from loomind_bench.config import SiteConfig, load_config
 from loomind_bench.core.connections import ConnectionConflict
@@ -88,8 +90,9 @@ def create_app(
         store.event_bus = event_bus
 
     pages = PageStore(store, page_dir)
+    builder = BuilderService(store, pages)
     spa_csp = _spa_csp(BASE_DIR.parent / "webdist")
-    mcp = create_mcp_server(store, cfg)
+    mcp = create_mcp_server(store, cfg, builder=builder)
     mcp_sub_app, mcp_session_manager = build_mcp_http_app(mcp, cfg)
     mcp_info = get_mcp_runtime_info()
 
@@ -108,6 +111,10 @@ def create_app(
         except Exception as exc:  # 恢复失败不能挡住启动
             logging.getLogger(__name__).error("page recovery failed: %s", exc)
         try:
+            builder.recover_unpublished()
+        except Exception as exc:
+            logging.getLogger(__name__).error("builder recovery failed: %s", exc)
+        try:
             with background_updates(store):
                 async with mcp_session_manager.run():
                     yield
@@ -121,6 +128,7 @@ def create_app(
     app.state.mcp_info = mcp_info
     app.include_router(create_data_router(store, cfg, pages))
     app.include_router(create_context_router(store, pages, cfg))
+    app.include_router(create_builder_router(cfg, builder))
 
     # CORS for local dev tools & MCP Inspector (credentials disabled to keep cookie auth strictly same-origin)
     cors_origins = [
@@ -638,7 +646,7 @@ def create_app(
             return page_editor.save_edit(page_dir, page_id, body, read_edit_data)
         except (page_txn.TxnError, ValueError, TypeError) as exc:
             detail = exc.as_dict() if isinstance(exc, page_txn.TxnError) else str(exc)
-            status = {'conflict': 409, 'not_found': 404}.get(getattr(exc, 'reason', ''), 422)
+            status = {'conflict': 409, 'app_managed': 409, 'not_found': 404}.get(getattr(exc, 'reason', ''), 422)
             raise HTTPException(status_code=status, detail=detail)
 
     @app.post('/api/v1/pages/{page_id}/components')
@@ -664,7 +672,8 @@ def create_app(
                 expected_revision=body['revision'],
             )
         except ComponentError as exc:
-            raise HTTPException(status_code=404, detail=exc.as_dict())
+            status = 409 if exc.reason == 'app_managed' else 404
+            raise HTTPException(status_code=status, detail=exc.as_dict())
 
     @app.delete('/api/v1/pages/{page_id}/components/{component_id}')
     async def api_remove_component(request: Request, page_id: str, component_id: str, revision: str = Query(min_length=1)):
@@ -675,7 +684,8 @@ def create_app(
         try:
             return remove_component(page_dir, page_id, component_id, expected_revision=revision)
         except ComponentError as exc:
-            raise HTTPException(status_code=404, detail=exc.as_dict())
+            status = 409 if exc.reason == 'app_managed' else 404
+            raise HTTPException(status_code=status, detail=exc.as_dict())
 
     @app.get('/api/v1/components')
     async def api_components(request: Request):

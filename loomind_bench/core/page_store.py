@@ -154,6 +154,8 @@ class PageStore:
         from loomind_bench.core.page_runtime import has_business_view
         if has_business_view(page_id):
             raise PageError('read_only', '内置页面通过原有业务操作维护数据')
+        if (self.pages_dir / page_id / 'app.json').exists():
+            raise PageError('read_only', '该应用的数据由独立数据集管理，请使用对应资源操作接口')
         if type(revision) is not int or revision < 0:
             raise PageError('revision_required', '写入必须提供读取的 revision，首次创建使用 0')
         schema = rec.get("schema") or {}

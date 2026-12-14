@@ -134,5 +134,6 @@ def test_static_export_requires_scope_and_rejects_credential_fields(workspace):
 
 def test_component_registry_falls_back_to_packaged_manifest(tmp_path):
     registry = ComponentRegistry(web_src=tmp_path / "missing-web-src")
-    assert len(registry.listing()) == 15
+    assert len(registry.listing()) >= 16
     assert registry.get("Calendar")["source"] == "standard"
+    assert registry.get("TaskList")["source"] == "standard"

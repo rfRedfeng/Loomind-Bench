@@ -98,6 +98,11 @@ def _next_id(components: List[Dict[str, Any]], type_name: str) -> str:
     return "%s-%d" % (base, n)
 
 
+def _reject_app_managed(pages_dir: Path, page_id: str) -> None:
+    if isinstance(page_id, str) and ID_RE.fullmatch(page_id) and (Path(pages_dir) / page_id / "app.json").exists():
+        raise ComponentError("app_managed", "该页面由 app.json 管理，请通过 Builder 预览并发布修改")
+
+
 def add_component(
     pages_dir: Path,
     page_id: str,
@@ -121,6 +126,7 @@ def add_component(
     import loomind_bench.core.regions as region_layout
 
     result_holder: Dict[str, Any] = {}
+    _reject_app_managed(pages_dir, page_id)
 
     def mutate(state: Dict[str, Optional[Dict[str, Any]]]):
         page = state.get("page.json")
@@ -258,6 +264,7 @@ def remove_component(pages_dir: Path, page_id: str, component_id: str, expected_
     一个没有位置的组件。两者都会让页面进入不一致状态，所以走同一个事务。
     """
     import loomind_bench.core.regions as region_layout
+    _reject_app_managed(pages_dir, page_id)
 
     holder: Dict[str, Any] = {}
 
@@ -345,6 +352,7 @@ def update_component(
     """
     if not isinstance(expected_revision, str) or not expected_revision:
         raise page_txn.TxnError('revision_required', '修改组件必须提供读取的配置 revision')
+    _reject_app_managed(pages_dir, page_id)
 
     import loomind_bench.core.regions as region_layout
 

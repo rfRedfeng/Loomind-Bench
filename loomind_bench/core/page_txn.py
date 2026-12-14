@@ -31,6 +31,7 @@ from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple
 
 FILES = ("page.json", "binding.json", "layout.json")
+ALL_FILES = ("app.json", *FILES)
 LOCK_NAME = ".lock"
 BACKUP_DIR = ".backup"
 TXN_NAME = ".txn"
@@ -113,7 +114,7 @@ def backup_state(pages_dir: Path, page_id: str) -> Path:
     d = pages_dir / page_id
     bdir = d / BACKUP_DIR
     bdir.mkdir(parents=True, exist_ok=True)
-    for name in FILES:
+    for name in ALL_FILES:
         src = d / name
         dst = bdir / name
         if src.exists():
@@ -131,7 +132,7 @@ def restore_backup(pages_dir: Path, page_id: str) -> List[str]:
     if not (bdir / "OK").exists():
         return []
     restored: List[str] = []
-    for name in FILES:
+    for name in ALL_FILES:
         b = bdir / name
         target = d / name
         if b.exists():
@@ -155,13 +156,15 @@ def commit_state(
     txn = d / TXN_NAME
     marker = {
         "page": page_id,
-        "target": {name: _digest(new_state.get(name)) for name in FILES},
-        "files": [name for name in FILES if new_state.get(name) is not None],
+        "target": {name: _digest(new_state.get(name)) for name in ALL_FILES if name in new_state or name in FILES},
+        "files": [name for name in ALL_FILES if new_state.get(name) is not None],
     }
     _atomic_write(txn, json.dumps(marker, ensure_ascii=False, indent=2))
 
     try:
-        for name in FILES:
+        for name in ALL_FILES:
+            if name not in FILES and name not in new_state:
+                continue
             payload = new_state.get(name)
             if payload is None:
                 (d / name).unlink(missing_ok=True)

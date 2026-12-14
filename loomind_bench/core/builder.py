@@ -1,0 +1,663 @@
+"""Deterministic minimal Builder: discover, side-effect-free preview, and idempotent publish."""
+from __future__ import annotations
+
+import contextlib
+import fcntl
+import hashlib
+import json
+import os
+import re
+import secrets
+import shutil
+import tempfile
+import threading
+import time
+from pathlib import Path
+from typing import Any, Callable, Dict, Iterator, List, Optional
+
+from loomind_bench.core import page_editor, page_txn
+from loomind_bench.core.datasets import (
+    DATASET_ID_RE,
+    RESOURCE_PREFIX,
+    DatasetError,
+    DatasetStore,
+    can_create_dataset,
+    is_dataset_resource,
+)
+from loomind_bench.core.identity import Principal
+from loomind_bench.core.operations import OperationService
+from loomind_bench.core.page_runtime import BUSINESS_VIEW_IDS, SYSTEM_PAGES, definitions
+
+APP_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
+FORBIDDEN_DECLARATION_KEYS = frozenset({
+    "x", "y", "w", "h", "desktop", "mobile", "bindings", "sql", "script", "code", "html",
+})
+RESERVED_ROUTE_PREFIXES = ("/api", "/mcp", "/assets", "/custom-static", "/custom-pages", "/custom-components", "/p")
+RESERVED_ROUTES = frozenset({"/", "/settings", "/connections", "/login", "/healthz", "/now.json", "/llms.txt", "/llms-full.txt"})
+
+FUNCTIONAL_COMPONENTS: Dict[str, Dict[str, Any]] = {
+    "TaskList": {
+        "id": "TaskList",
+        "description": "任务列表：支持新建、改标题、勾选完成、重开、删除与真实统计",
+        "required_roles": {"title": "text", "completed": "boolean"},
+        "allowed_actions": ("create", "update", "delete"),
+    },
+}
+
+
+class BuilderError(Exception):
+    def __init__(self, reason: str, status: int, **details: Any):
+        self.reason = reason
+        self.status = status
+        self.details = details
+        super().__init__(details.get("message") or reason)
+
+    def as_dict(self) -> Dict[str, Any]:
+        return {"ok": False, "reason": self.reason, "status": self.status, **self.details}
+
+
+def _canonical(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _sha256(value: Any) -> str:
+    return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(dir=str(path.parent), prefix=".tmp-", suffix=".json")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(text)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+
+
+def _check_forbidden_keys(node: Any, path: str = "") -> None:
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k in FORBIDDEN_DECLARATION_KEYS:
+                raise BuilderError(
+                    "invalid_declaration",
+                    422,
+                    field=f"{path}.{k}".lstrip("."),
+                    message=f"高层声明不允许包含底层物理或脚本字段 {k!r}",
+                )
+            _check_forbidden_keys(v, f"{path}.{k}".lstrip("."))
+    elif isinstance(node, list):
+        for idx, item in enumerate(node):
+            _check_forbidden_keys(item, f"{path}[{idx}]")
+
+
+class BuilderService:
+    """Stateless compiler + stateful short-lived preview/publish coordinator."""
+
+    def __init__(self, db: Any, page_store: Any, datasets_dir: Optional[Path] = None):
+        self.db = db
+        self.page_store = page_store
+        self.pages_dir = Path(page_store.pages_dir)
+        self.instance_dir = self.pages_dir.parent
+        self.datasets_dir = Path(datasets_dir) if datasets_dir is not None else (self.instance_dir / "datasets")
+        self._plans_lock = threading.Lock()
+        self._plans: Dict[str, Dict[str, Any]] = {}
+
+    def _dataset_store(self) -> DatasetStore:
+        return DatasetStore(self.datasets_dir)
+
+    @contextlib.contextmanager
+    def _builder_lock(self) -> Iterator[None]:
+        self.instance_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = self.instance_dir / ".builder.lock"
+        with lock_path.open("a+", encoding="utf-8") as fh:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            try:
+                yield
+            finally:
+                fcntl.flock(fh, fcntl.LOCK_UN)
+
+    def discover(self, principal: Principal) -> Dict[str, Any]:
+        ds_store = self._dataset_store()
+        datasets = [
+            {
+                "id": d["id"],
+                "dataset_id": d["dataset_id"],
+                "label": d["label"],
+                "storage_kind": d["storage_kind"],
+                "fields": d["fields"],
+                "operations": [
+                    op for op in d["operations"]
+                    if op in ("describe", "read", "aggregate") or principal.allows("write", d["id"])
+                ],
+            }
+            for d in ds_store.list_datasets()
+            if principal.allows("read", d["id"])
+        ]
+        resources = [
+            {
+                "id": r["id"],
+                "description": r.get("description", ""),
+                "availableOperations": r.get("availableOperations", []),
+            }
+            for r in OperationService(self.db, self.page_store).definitions(principal).get("resources", [])
+            if not is_dataset_resource(r["id"])
+        ]
+        return {
+            "ok": True,
+            "can_create": can_create_dataset(principal),
+            "datasets": datasets,
+            "resources": resources,
+            "components": list(FUNCTIONAL_COMPONENTS.values()),
+        }
+
+    def _normalize_fields(self, raw_fields: Any) -> List[Dict[str, Any]]:
+        if isinstance(raw_fields, dict):
+            if not raw_fields:
+                raise BuilderError("validation_failed", 422, field="fields", message="fields 不能为空")
+            items = []
+            for fid, spec in raw_fields.items():
+                if isinstance(spec, str):
+                    entry: Dict[str, Any] = {"id": fid, "type": spec}
+                elif isinstance(spec, dict):
+                    entry = {"id": fid, **spec}
+                else:
+                    raise BuilderError("validation_failed", 422, field=f"fields.{fid}", message="字段定义无效")
+                items.append(entry)
+        elif isinstance(raw_fields, list):
+            items = [dict(f) for f in raw_fields if isinstance(f, dict)]
+            if len(items) != len(raw_fields) or not items:
+                raise BuilderError("validation_failed", 422, field="fields", message="fields 必须是非空数组或对象")
+        else:
+            raise BuilderError("validation_failed", 422, field="fields", message="fields 必须是对象或数组")
+
+        # Apply smart defaults without guessing semantics when ambiguous.
+        has_explicit_title = any(f.get("role") == "title" for f in items)
+        text_fields = [f for f in items if f.get("type") == "text"]
+        for f in items:
+            if f.get("type") == "boolean" and "default" not in f:
+                f["default"] = False
+            if (f.get("role") == "title" or (not has_explicit_title and len(text_fields) == 1 and f is text_fields[0])) and "required" not in f:
+                f["required"] = True
+        return items
+
+    def _resolve_field_role(
+        self,
+        fields: List[Dict[str, Any]],
+        role: str,
+        expected_type: str,
+        explicit_roles: Dict[str, str],
+        view_id: str,
+    ) -> str:
+        by_id = {f["id"]: f for f in fields}
+        if role in explicit_roles:
+            fid = explicit_roles[role]
+            fdef = by_id.get(fid)
+            if fdef is None or fdef["type"] != expected_type:
+                raise BuilderError(
+                    "invalid_field_role",
+                    422,
+                    view=view_id,
+                    role=role,
+                    field=fid,
+                    message=f"视图 {view_id} 指定的 {role} 字段 {fid!r} 不存在或类型不是 {expected_type}",
+                )
+            return fid
+
+        by_role = [f["id"] for f in fields if f.get("role") == role and f.get("type") == expected_type]
+        if len(by_role) == 1:
+            return by_role[0]
+        if len(by_role) > 1:
+            raise BuilderError(
+                "ambiguous_field",
+                422,
+                view=view_id,
+                role=role,
+                candidates=by_role,
+                message=f"视图 {view_id} 的 {role} 角色存在多个候选字段：{by_role}",
+            )
+
+        by_type = [f["id"] for f in fields if f.get("type") == expected_type]
+        if len(by_type) == 1:
+            return by_type[0]
+        if len(by_type) > 1:
+            raise BuilderError(
+                "ambiguous_field",
+                422,
+                view=view_id,
+                role=role,
+                candidates=by_type,
+                message=f"存在多个 {expected_type} 字段，请明确指定 {role} 角色：{by_type}",
+            )
+        raise BuilderError(
+            "missing_required_field",
+            422,
+            view=view_id,
+            role=role,
+            expected_type=expected_type,
+            message=f"数据源缺少 {role}（{expected_type}）字段",
+        )
+
+    def compile_create_spec(self, spec: Dict[str, Any], principal: Principal) -> Dict[str, Any]:
+        if not isinstance(spec, dict):
+            raise BuilderError("validation_failed", 422, message="声明必须是对象")
+        _check_forbidden_keys(spec)
+
+        app_id = spec.get("id")
+        if not isinstance(app_id, str) or not APP_ID_RE.fullmatch(app_id):
+            raise BuilderError("invalid_app_id", 422, field="id", message="应用 ID 必须以小写字母开头，仅含小写字母/数字/_/-，不超过 40 字符")
+
+        system_ids = {p["id"] for p in SYSTEM_PAGES} | set(BUSINESS_VIEW_IDS)
+        if app_id in system_ids:
+            raise BuilderError("reserved_app_id", 422, field="id", message=f"应用 ID {app_id!r} 为系统保留标识")
+
+        existing_pages = definitions(self.pages_dir) if self.pages_dir.exists() else []
+        if any(p["id"] == app_id for p in existing_pages) or (self.pages_dir / app_id).exists():
+            raise BuilderError("app_exists", 409, field="id", app_id=app_id, message=f"应用 {app_id!r} 已存在")
+
+        label = spec.get("label") or spec.get("name")
+        if not isinstance(label, str) or not label.strip():
+            raise BuilderError("validation_failed", 422, field="label", message="应用必须提供非空名称 label")
+        label = label.strip()
+        purpose = str(spec.get("purpose") or label).strip()
+
+        route = spec.get("route") or f"/{app_id}"
+        if (
+            not isinstance(route, str)
+            or not route.startswith("/")
+            or ".." in route
+            or "//" in route
+            or route in RESERVED_ROUTES
+            or any(route == p or route.startswith(p + "/") for p in RESERVED_ROUTE_PREFIXES)
+            or any(p.get("route") == route for p in existing_pages)
+        ):
+            raise BuilderError("invalid_route", 422, field="route", route=route, message=f"路由 {route!r} 无效或已被占用")
+
+        # Parse declared datasets (either shorthand `collection` or `datasets` map).
+        raw_datasets: Dict[str, Dict[str, Any]] = {}
+        if "collection" in spec and spec["collection"] is not None:
+            col = spec["collection"]
+            if not isinstance(col, dict) or not col.get("id"):
+                raise BuilderError("validation_failed", 422, field="collection", message="collection 必须包含 id")
+            cid = str(col["id"])
+            raw_datasets[cid] = dict(col)
+        if "datasets" in spec and spec["datasets"] is not None:
+            if not isinstance(spec["datasets"], dict):
+                raise BuilderError("validation_failed", 422, field="datasets", message="datasets 必须是对象")
+            for cid, cspec in spec["datasets"].items():
+                if not isinstance(cspec, dict):
+                    raise BuilderError("validation_failed", 422, field=f"datasets.{cid}", message="数据集声明必须是对象")
+                raw_datasets[str(cid)] = {"id": str(cid), **cspec}
+
+        ds_store = self._dataset_store()
+        datasets_to_create: List[Dict[str, Any]] = []
+        datasets_reused: List[str] = []
+        resolved_schemas: Dict[str, Dict[str, Any]] = {}
+        app_datasets: Dict[str, Any] = {}
+
+        for cid, cspec in raw_datasets.items():
+            if not DATASET_ID_RE.fullmatch(cid):
+                raise BuilderError("invalid_dataset_id", 422, field=f"datasets.{cid}", message=f"无效数据集 ID: {cid!r}")
+            resource_id = RESOURCE_PREFIX + cid
+            ds_exists = (self.datasets_dir / cid / "schema.json").exists()
+            reuse = bool(cspec.get("reuse", False))
+
+            if ds_exists:
+                if not reuse:
+                    raise BuilderError("dataset_exists", 409, dataset_id=cid, message=f"数据集 {cid!r} 已存在，若需复用请显式设置 reuse=true")
+                if not principal.allows("read", resource_id):
+                    raise BuilderError("forbidden", 403, resource=resource_id, message=f"无权读取数据集 {resource_id}")
+                existing_desc = ds_store.describe(cid)
+                resolved_schemas[resource_id] = existing_desc
+                datasets_reused.append(resource_id)
+                app_datasets[cid] = {"mode": "reused", "resource": resource_id}
+            else:
+                if not can_create_dataset(principal):
+                    raise BuilderError("forbidden", 403, resource=resource_id, message="当前凭据无权创建新数据集")
+                fields = self._normalize_fields(cspec.get("fields"))
+                from loomind_bench.core.datasets import _validate_schema_definition
+                try:
+                    normalized_schema = _validate_schema_definition({
+                        "id": cid,
+                        "label": cspec.get("label") or label,
+                        "version": 1,
+                        "storage_kind": cspec.get("storage_kind", "records"),
+                        "fields": fields,
+                    })
+                except DatasetError as exc:
+                    raise BuilderError(exc.reason, exc.status, **exc.details) from exc
+                resolved_schemas[resource_id] = {
+                    "id": resource_id,
+                    "dataset_id": cid,
+                    "label": normalized_schema["label"],
+                    "storage_kind": normalized_schema["storage_kind"],
+                    "fields": normalized_schema["fields"],
+                    "operations": normalized_schema["allowed_operations"],
+                }
+                datasets_to_create.append(normalized_schema)
+                app_datasets[cid] = {"mode": "managed", "resource": resource_id, "schema": normalized_schema}
+
+        raw_views = spec.get("views")
+        if not isinstance(raw_views, list) or not raw_views:
+            raise BuilderError("validation_failed", 422, field="views", message="views 必须是非空数组")
+
+        seen_view_ids: set[str] = set()
+        compiled_components: List[Dict[str, Any]] = []
+        app_views: List[Dict[str, Any]] = []
+        layout_items: List[Dict[str, Any]] = []
+        permissions_required: set[str] = set()
+
+        for idx, raw_view in enumerate(raw_views):
+            if not isinstance(raw_view, dict):
+                raise BuilderError("validation_failed", 422, field=f"views[{idx}]", message="视图声明必须是对象")
+            vid = raw_view.get("id")
+            if not isinstance(vid, str) or not APP_ID_RE.fullmatch(vid):
+                raise BuilderError("validation_failed", 422, field=f"views[{idx}].id", message=f"无效视图 ID: {vid!r}")
+            if vid in seen_view_ids:
+                raise BuilderError("duplicate_view_id", 422, field=f"views[{idx}].id", message=f"视图 ID 重复: {vid}")
+            seen_view_ids.add(vid)
+
+            vtype = raw_view.get("type")
+            if vtype not in FUNCTIONAL_COMPONENTS:
+                raise BuilderError("unsupported_component", 422, field=f"views[{idx}].type", type=vtype, message=f"不支持的功能组件: {vtype!r}")
+            comp_meta = FUNCTIONAL_COMPONENTS[vtype]
+
+            raw_source = raw_view.get("source")
+            if not isinstance(raw_source, str) or not raw_source:
+                raise BuilderError("validation_failed", 422, field=f"views[{idx}].source", message="视图必须指定 source")
+            source_rid = raw_source if is_dataset_resource(raw_source) else (RESOURCE_PREFIX + raw_source)
+            if source_rid not in resolved_schemas:
+                # Allow binding to an already-existing authorized dataset
+                if is_dataset_resource(source_rid) and (self.datasets_dir / source_rid[len(RESOURCE_PREFIX):] / "schema.json").exists():
+                    if not principal.allows("read", source_rid):
+                        raise BuilderError("forbidden", 403, resource=source_rid)
+                    resolved_schemas[source_rid] = ds_store.describe(source_rid[len(RESOURCE_PREFIX):])
+                    datasets_reused.append(source_rid)
+                else:
+                    raise BuilderError("unknown_source", 422, field=f"views[{idx}].source", source=raw_source, message=f"未知数据源: {raw_source!r}")
+
+            actions = raw_view.get("actions") or ["read"]
+            if not isinstance(actions, list) or any(a not in comp_meta["allowed_actions"] for a in actions):
+                raise BuilderError(
+                    "invalid_action",
+                    422,
+                    field=f"views[{idx}].actions",
+                    actions=actions,
+                    message=f"{vtype} 仅支持操作 {list(comp_meta['allowed_actions'])}",
+                )
+            actions = list(dict.fromkeys(actions))
+            permissions_required.add(f"{source_rid}:read")
+            if any(a in ("create", "update", "delete") for a in actions):
+                if not principal.allows("write", source_rid):
+                    raise BuilderError(
+                        "forbidden",
+                        403,
+                        resource=source_rid,
+                        actions=actions,
+                        message=f"请求了写操作 {actions}，但当前凭据对 {source_rid} 无写权限",
+                    )
+                permissions_required.add(f"{source_rid}:write")
+
+            schema_fields = resolved_schemas[source_rid]["fields"]
+            explicit_roles = raw_view.get("roles") or {}
+            if not isinstance(explicit_roles, dict):
+                raise BuilderError("validation_failed", 422, field=f"views[{idx}].roles")
+            title_field = self._resolve_field_role(schema_fields, "title", "text", explicit_roles, vid)
+            completed_field = self._resolve_field_role(schema_fields, "completed", "boolean", explicit_roles, vid)
+
+            heading = str(raw_view.get("heading") or raw_view.get("label") or label)
+            frame = str(raw_view.get("frame") or "card")
+            props = {
+                "heading": heading,
+                "source": source_rid,
+                "actions": actions,
+                "titleField": title_field,
+                "completedField": completed_field,
+                "frame": frame,
+            }
+            compiled_components.append({"id": vid, "type": vtype, "props": props})
+            app_views.append({
+                "id": vid,
+                "type": vtype,
+                "source": source_rid,
+                "actions": actions,
+                "roles": {"title": title_field, "completed": completed_field},
+                "heading": heading,
+                "frame": frame,
+                "protected": bool(raw_view.get("protected", True)),
+            })
+            layout_items.append({"id": vid, "h": "auto"})
+
+        app_doc = {
+            "formatVersion": 1,
+            "id": app_id,
+            "label": label,
+            "route": route,
+            "purpose": purpose,
+            "datasets": app_datasets,
+            "views": app_views,
+            "user_layout_overrides": {},
+        }
+        page_doc = {
+            "formatVersion": 1,
+            "schemaVersion": 1,
+            "revision": "1",
+            "id": app_id,
+            "label": label,
+            "route": route,
+            "purpose": purpose,
+            "schema": {"type": "object"},
+            "components": compiled_components,
+            "data": {},
+        }
+        binding_doc: Dict[str, Any] = {}
+        region = {"id": "main", "mode": "columns", "columns": [{"width": 12, "items": layout_items}]}
+        layout_doc = {"revision": "1", "desktop": [region], "mobile": [json.loads(_canonical(region))]}
+
+        compiled_files = {
+            "app.json": app_doc,
+            "page.json": page_doc,
+            "binding.json": binding_doc,
+            "layout.json": layout_doc,
+        }
+        return {
+            "app_id": app_id,
+            "route": route,
+            "label": label,
+            "datasets_to_create": datasets_to_create,
+            "datasets_reused": sorted(set(datasets_reused)),
+            "permissions_required": sorted(permissions_required),
+            "compiled_files": compiled_files,
+            "compiled_digest": _sha256(compiled_files),
+        }
+
+    def preview(self, spec: Dict[str, Any], principal: Principal, *, ttl_seconds: int = 900) -> Dict[str, Any]:
+        compiled = self.compile_create_spec(spec, principal)
+        plan_id = "plan-" + secrets.token_hex(12)
+        expires_at = time.time() + max(1, int(ttl_seconds))
+        plan = {
+            "plan_id": plan_id,
+            "mode": "create",
+            "principal_id": principal.principal_id,
+            "workspace_root": str(self.instance_dir.resolve()),
+            "app_id": compiled["app_id"],
+            "expires_at": expires_at,
+            "compiled": compiled,
+        }
+        with self._plans_lock:
+            now = time.time()
+            expired = [pid for pid, p in self._plans.items() if p["expires_at"] <= now]
+            for pid in expired:
+                del self._plans[pid]
+            self._plans[plan_id] = plan
+
+        return {
+            "ok": True,
+            "plan_id": plan_id,
+            "expires_at": expires_at,
+            "app_id": compiled["app_id"],
+            "route": compiled["route"],
+            "label": compiled["label"],
+            "summary": f"新建应用 {compiled['label']}（{compiled['route']}），创建 {len(compiled['datasets_to_create'])} 个数据集",
+            "datasets_to_create": [d["id"] for d in compiled["datasets_to_create"]],
+            "datasets_reused": compiled["datasets_reused"],
+            "permissions_required": compiled["permissions_required"],
+            "compiled_digest": compiled["compiled_digest"],
+            "warnings": [],
+        }
+
+    def _read_receipts_locked(self) -> Dict[str, Any]:
+        path = self.instance_dir / ".builder_receipts.json"
+        if not path.exists():
+            return {"schema_version": 1, "receipts": {}}
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and isinstance(raw.get("receipts"), dict):
+                return raw
+        except (OSError, json.JSONDecodeError):
+            pass
+        return {"schema_version": 1, "receipts": {}}
+
+    def recover_unpublished(self) -> Optional[Dict[str, Any]]:
+        txn_path = self.instance_dir / ".builder_publish.txn"
+        if not txn_path.exists():
+            return None
+        with self._builder_lock():
+            if not txn_path.exists():
+                return None
+            try:
+                marker = json.loads(txn_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                marker = {}
+            app_id = marker.get("app_id")
+            if isinstance(app_id, str) and APP_ID_RE.fullmatch(app_id):
+                page_txn.recover(self.pages_dir, app_id)
+                app_dir = self.pages_dir / app_id
+                if app_dir.exists() and not (app_dir / "app.json").is_file():
+                    shutil.rmtree(app_dir, ignore_errors=True)
+            for ds_id in marker.get("created_datasets") or []:
+                if not isinstance(ds_id, str) or not DATASET_ID_RE.fullmatch(ds_id):
+                    continue
+                ds_dir = self.datasets_dir / ds_id
+                rec_path = ds_dir / "records.json"
+                if ds_dir.is_dir() and rec_path.is_file():
+                    try:
+                        rec_doc = json.loads(rec_path.read_text(encoding="utf-8"))
+                        if int(rec_doc.get("dataset_revision") or 0) == 0 and not rec_doc.get("records"):
+                            shutil.rmtree(ds_dir, ignore_errors=True)
+                    except (OSError, json.JSONDecodeError):
+                        pass
+            txn_path.unlink(missing_ok=True)
+            return {"recovered": True, "app_id": app_id}
+
+    def publish(
+        self,
+        plan_id: Optional[str],
+        request_id: Optional[str],
+        principal: Principal,
+        *,
+        fault_hook: Optional[Callable[[str], None]] = None,
+    ) -> Dict[str, Any]:
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
+            raise BuilderError("validation_failed", 422, field="request_id", message="发布必须提供 request_id")
+        if not isinstance(plan_id, str) or not plan_id.strip():
+            raise BuilderError("validation_failed", 422, field="plan_id", message="发布必须提供 plan_id")
+        if not can_create_dataset(principal):
+            raise BuilderError("forbidden", 403, message="当前凭据无权发布应用")
+        req_id = request_id.strip()
+        pid = plan_id.strip()
+
+        with self._builder_lock():
+            self.recover_unpublished()
+            receipts_doc = self._read_receipts_locked()
+            rkey = f"{principal.principal_id}:{req_id}"
+            prior = receipts_doc["receipts"].get(rkey)
+            if prior is not None:
+                if prior.get("plan_id") != pid:
+                    raise BuilderError("idempotency_conflict", 409, request_id=req_id)
+                return dict(prior["response"])
+
+            with self._plans_lock:
+                plan = self._plans.get(pid)
+            if plan is None:
+                raise BuilderError("plan_not_found", 404, plan_id=pid, message="预览计划不存在或已失效")
+            if plan["principal_id"] != principal.principal_id or plan["workspace_root"] != str(self.instance_dir.resolve()):
+                raise BuilderError("plan_mismatch", 403, plan_id=pid, message="预览计划与当前主体或工作空间不匹配")
+            if time.time() > float(plan["expires_at"]):
+                with self._plans_lock:
+                    self._plans.pop(pid, None)
+                raise BuilderError("plan_expired", 410, plan_id=pid, message="预览计划已过期，请重新预览")
+
+            compiled = plan["compiled"]
+            app_id = compiled["app_id"]
+            if (self.pages_dir / app_id).exists():
+                raise BuilderError("app_exists", 409, app_id=app_id, message=f"应用 {app_id!r} 已存在")
+
+            ds_store = self._dataset_store()
+            created_ds_ids: List[str] = []
+            txn_path = self.instance_dir / ".builder_publish.txn"
+            _atomic_write(txn_path, json.dumps({
+                "app_id": app_id,
+                "created_datasets": [d["id"] for d in compiled["datasets_to_create"]],
+            }, ensure_ascii=False))
+
+            try:
+                for ds_schema in compiled["datasets_to_create"]:
+                    ds_store.create_dataset(ds_schema)
+                    created_ds_ids.append(ds_schema["id"])
+                if fault_hook:
+                    fault_hook("after_datasets")
+
+                with page_txn.page_lock(self.pages_dir, app_id):
+                    page_txn.commit_state(self.pages_dir, app_id, compiled["compiled_files"])
+                if fault_hook:
+                    fault_hook("after_page_commit")
+            except Exception as exc:
+                page_txn.recover(self.pages_dir, app_id)
+                app_dir = self.pages_dir / app_id
+                if app_dir.exists() and not (app_dir / "app.json").is_file():
+                    shutil.rmtree(app_dir, ignore_errors=True)
+                for ds_id in created_ds_ids:
+                    ds_dir = self.datasets_dir / ds_id
+                    if ds_dir.is_dir():
+                        shutil.rmtree(ds_dir, ignore_errors=True)
+                txn_path.unlink(missing_ok=True)
+                if isinstance(exc, BuilderError):
+                    raise
+                if isinstance(exc, DatasetError):
+                    raise BuilderError(exc.reason, exc.status, **exc.details) from exc
+                raise BuilderError("publish_failed", 500, message=f"发布失败并已回滚：{exc}") from exc
+
+            # Readback verification
+            self.page_store.get_def(app_id)
+            config_rev = page_editor.revision(self.pages_dir, app_id)
+
+            response = {
+                "ok": True,
+                "app_id": app_id,
+                "route": compiled["route"],
+                "label": compiled["label"],
+                "config_revision": config_rev,
+                "datasets": [RESOURCE_PREFIX + d["id"] for d in compiled["datasets_to_create"]] + compiled["datasets_reused"],
+                "summary": f"已发布应用 {compiled['label']}（{compiled['route']}）",
+                "request_id": req_id,
+            }
+            receipts_doc["receipts"][rkey] = {
+                "plan_id": pid,
+                "response": response,
+            }
+            _atomic_write(
+                self.instance_dir / ".builder_receipts.json",
+                json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n",
+            )
+            txn_path.unlink(missing_ok=True)
+
+            if getattr(self.db, "event_bus", None) is not None:
+                self.db._publish("pages_changed", {"app_id": app_id, "route": compiled["route"]})
+            return response

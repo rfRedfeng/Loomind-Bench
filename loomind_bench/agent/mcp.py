@@ -106,7 +106,7 @@ def get_mcp_runtime_info() -> Dict[str, Any]:
     }
 
 
-def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
+def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) -> Any:
     """Build an MCPServer (v2) or FastMCP (v1 fallback) bound to LoomindDB and SiteConfig."""
     instructions = (
         "Use existing records for one-off requests. Recommend a panel for recurring work. "
@@ -479,6 +479,38 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig) -> Any:
             import asyncio
             return await asyncio.to_thread(service.execute, resource_id, request, principal, source="mcp")
         return service.execute(resource_id, request, principal, source="mcp")
+
+    _builder_holder: Dict[str, Any] = {"instance": builder}
+
+    def _builder():
+        if _builder_holder["instance"] is None:
+            from loomind_bench.core.builder import BuilderService
+            _builder_holder["instance"] = BuilderService(db, _page_store())
+        return _builder_holder["instance"]
+
+    @mcp.tool()
+    def loomind_app(
+        action: str,
+        spec: Optional[Dict[str, Any]] = None,
+        plan_id: Optional[str] = None,
+        request_id: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Discover capabilities, preview an app spec without side effects, or publish a previewed plan."""
+        from loomind_bench.core.builder import BuilderError
+        principal = _current_principal(config)
+        svc = _builder()
+        try:
+            if action == "discover":
+                return svc.discover(principal)
+            if action == "preview":
+                if not isinstance(spec, dict):
+                    return {"ok": False, "reason": "validation_failed", "status": 422, "message": "preview 需要 spec 对象"}
+                return svc.preview(spec, principal)
+            if action == "publish":
+                return svc.publish(plan_id, request_id, principal)
+            return {"ok": False, "reason": "invalid_action", "status": 422, "message": f"未知 action: {action!r}"}
+        except BuilderError as exc:
+            return exc.as_dict()
 
     @mcp.tool()
     def loomind_claim(

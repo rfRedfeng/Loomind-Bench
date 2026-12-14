@@ -154,6 +154,8 @@ def save_edit(pages_dir, page_id, body, read_data):
     pages_dir = Path(pages_dir)
     if not ID_RE.fullmatch(page_id):
         raise page_txn.TxnError('not_found', '无效页面 ID')
+    if (pages_dir / page_id / 'app.json').exists():
+        raise page_txn.TxnError('app_managed', '该页面由 app.json 管理，请通过 Builder 预览并发布修改')
     components, bindings, layout = body.get('components'), body.get('bindings'), body.get('layout')
     if not isinstance(components, list):
         raise ValueError('components 必须是数组')

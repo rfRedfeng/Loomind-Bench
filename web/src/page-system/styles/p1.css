@@ -1,0 +1,176 @@
+.p1-table-shell,
+.p1-kanban-shell,
+.p1-chart-shell {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.p1-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.p1-search-input {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.p1-filter-select {
+  width: auto;
+  min-width: 110px;
+}
+
+.p1-compact-input {
+  padding: 4px 8px;
+  font-size: 13px;
+}
+
+.p1-btn-sm {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.p1-inline-create {
+  border: 1px solid rgb(var(--c-line));
+  border-radius: 10px;
+  padding: 10px;
+  background: rgb(var(--c-panel2) / .45);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.p1-create-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 8px;
+}
+
+.p1-field-label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: rgb(var(--c-dim));
+}
+
+.p1-form-actions,
+.p1-row-actions,
+.p1-tag-list,
+.p1-pagination {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.p1-pagination {
+  justify-content: space-between;
+}
+
+.p1-table-scroll {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid rgb(var(--c-line));
+  border-radius: 10px;
+}
+
+.p1-data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.p1-data-table th,
+.p1-data-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid rgb(var(--c-line));
+  text-align: left;
+  vertical-align: middle;
+}
+
+.p1-data-table th {
+  color: rgb(var(--c-dim));
+  font-weight: 600;
+  background: rgb(var(--c-panel2) / .6);
+  white-space: nowrap;
+}
+
+.p1-col-actions {
+  white-space: nowrap;
+}
+
+.p1-kanban-columns {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+
+.p1-kanban-col {
+  flex: 1 0 220px;
+  min-width: 220px;
+  border: 1px solid rgb(var(--c-line));
+  border-radius: 10px;
+  padding: 10px;
+  background: rgb(var(--c-panel2) / .4);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.p1-kanban-col-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 13px;
+}
+
+.p1-kanban-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.p1-kanban-card {
+  border: 1px solid rgb(var(--c-line));
+  border-radius: 8px;
+  padding: 8px 10px;
+  background: rgb(var(--c-panel));
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.p1-kanban-card-title {
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.p1-kanban-meta,
+.p1-kanban-card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+}
+
+.p1-kanban-card-foot select {
+  flex: 1 1 100px;
+  min-width: 0;
+}
+
+.task-meta-pills {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: 6px;
+}

@@ -16,10 +16,13 @@ export type DatasetDefinition = {
   fields: Array<{
     id: string;
     type: string;
+    label?: string;
     role?: string;
     required?: boolean;
     default?: unknown;
     maxLength?: number;
+    options?: string[];
+    archived?: boolean;
   }>;
   operations: string[];
   availableOperations: string[];
@@ -38,18 +41,30 @@ export type DatasetReadResult = {
   };
 };
 
+export type GroupBucket = {
+  key: string;
+  label: string;
+  value: number;
+  count: number;
+};
+
 export type DatasetAggregateResult = {
   ok: boolean;
   resource: string;
   dataset_revision: number;
   data: {
-    op: 'count' | 'ratio';
+    op: 'count' | 'ratio' | 'sum' | 'avg' | 'group_by';
     count?: number;
     field?: string;
     matched?: number;
+    value?: number | null;
     total: number;
     ratio?: number | null;
     percent?: number | null;
+    group_by?: string;
+    metric_op?: 'count' | 'sum' | 'avg';
+    metric_field?: string;
+    buckets?: GroupBucket[];
     defined: boolean;
     label: string;
   };
@@ -147,7 +162,13 @@ export async function readDatasetRecord(
 
 export async function queryDataset(
   resourceId: string,
-  params: { filter?: Record<string, unknown>; q?: string; offset?: number; limit?: number },
+  params: {
+    filter?: Record<string, unknown>;
+    sort?: Array<{ field: string; dir: 'asc' | 'desc' }>;
+    q?: string;
+    offset?: number;
+    limit?: number;
+  },
 ): Promise<DatasetReadResult> {
   const response = await fetch(`/api/v1/data/${encodeURIComponent(resourceId)}/operations`, {
     method: 'POST',
@@ -164,7 +185,14 @@ export async function queryDataset(
 
 export async function aggregateDataset(
   resourceId: string,
-  payload: { op: 'count' | 'ratio'; field?: string; label?: string },
+  payload: {
+    op: 'count' | 'ratio' | 'sum' | 'avg' | 'group_by';
+    field?: string;
+    label?: string;
+    group_by?: string;
+    metric_op?: 'count' | 'sum' | 'avg';
+    metric_field?: string;
+  },
 ): Promise<DatasetAggregateResult> {
   const response = await fetch(`/api/v1/data/${encodeURIComponent(resourceId)}/operations`, {
     method: 'POST',
@@ -181,13 +209,15 @@ export async function aggregateDataset(
 
 export type ViewRefResult = {
   ok: boolean;
+  view_type?: 'Metric' | 'ChartCard';
   app_id: string;
   view_id: string;
   app_label: string;
   app_route: string;
   source: string;
   dataset_revision: number;
-  metric: DatasetAggregateResult['data'];
+  metric?: DatasetAggregateResult['data'];
+  chart?: DatasetAggregateResult['data'];
 };
 
 export async function readViewRef(appId: string, viewId: string): Promise<ViewRefResult> {

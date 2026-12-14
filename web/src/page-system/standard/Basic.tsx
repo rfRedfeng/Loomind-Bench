@@ -9,7 +9,7 @@ import { aggregateDataset, type DatasetAggregateResult } from '../actions';
 
 function DatasetMetric({ config }: ComponentProps) {
   const source = String(config.source || '');
-  const op = config.op === 'ratio' ? 'ratio' : 'count';
+  const op = (config.op === 'ratio' || config.op === 'sum' || config.op === 'avg') ? config.op : 'count';
   const field = typeof config.field === 'string' && config.field ? config.field : undefined;
   const label = String(config.label || config.heading || '');
   const [result, setResult] = useState<DatasetAggregateResult['data'] | null>(null);
@@ -47,12 +47,14 @@ function DatasetMetric({ config }: ComponentProps) {
     ? '—'
     : result.op === 'ratio'
       ? `${result.percent ?? 0}%`
-      : `${formatValue(result.count ?? 0, config.format)}${String(config.unit || '')}`;
+      : (result.op === 'sum' || result.op === 'avg')
+        ? `${formatValue(result.value ?? 0, config.format)}${String(config.unit || '')}`
+        : `${formatValue(result.count ?? 0, config.format)}${String(config.unit || '')}`;
   const hint = result.op === 'count'
     ? `口径：${result.label || '记录总数'}（共 ${result.total} 条）`
-    : result.defined
-      ? `口径：${result.label}（${result.matched ?? 0}/${result.total}）`
-      : '口径未定义';
+    : result.op === 'ratio'
+      ? (result.defined ? `口径：${result.label}（${result.matched ?? 0}/${result.total}）` : '口径未定义')
+      : (result.defined ? `口径：${result.label}（样本 ${result.count ?? 0}/${result.total}）` : '暂无数值样本');
   return <Stat label={String(config.heading || result.label || label)} value={value} hint={hint} tone={config.tone as 'default' | 'warn'} />;
 }
 

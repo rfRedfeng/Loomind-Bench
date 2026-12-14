@@ -201,7 +201,21 @@ function TaskRow({
           </form>
         ) : (
           <>
-            <span className="task-title">{title}</span>
+            <span className="task-title">
+              {title}
+              <span className="task-meta-pills">
+                {Object.entries(record.fields).map(([k, v]) => {
+                  if (k === titleField || k === completedField || v == null || v === '') return null;
+                  if (Array.isArray(v)) {
+                    return v.map((tag) => <span key={`${k}:${tag}`} className="chip">{String(tag)}</span>);
+                  }
+                  if (typeof v === 'string') {
+                    return <span key={k} className="chip">{v}</span>;
+                  }
+                  return null;
+                })}
+              </span>
+            </span>
             {(canUpdate || canDelete) && (
               <div className="task-row-actions">
                 {canUpdate && (

@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import Bars from '../../components/BarChart';
 import Stat from '../../components/Stat';
+import { Empty } from '../../components/States';
 import type { ComponentProps } from '../types';
 import { readViewRef, type ViewRefResult } from '../actions';
 import { formatValue } from './format';
@@ -46,17 +48,43 @@ export default function ViewRef({ config }: ComponentProps) {
     return <Stat label={heading || targetApp || '视图引用'} value="…" hint="加载实时引用中" />;
   }
 
+  if (data.view_type === 'ChartCard' && data.chart) {
+    const buckets = (data.chart.buckets || []).map((b) => ({ label: b.label, value: Number(b.value || 0) }));
+    return (
+      <div className="space-y-2">
+        <div className="text-xs text-dim">
+          来自 {data.app_label} · {data.chart.label}（共 {data.chart.total} 条）
+        </div>
+        {buckets.length ? (
+          <Bars data={buckets} height={140} format={(n) => formatValue(n, config.format)} />
+        ) : (
+          <Empty>暂无分组数据。</Empty>
+        )}
+        {data.app_route && (
+          <Link to={data.app_route} className="inline-block text-xs text-accent hover:underline">
+            查看 {data.app_label}
+          </Link>
+        )}
+      </div>
+    );
+  }
+
   const m = data.metric;
+  if (!m) {
+    return <Stat label={heading || targetApp || '视图引用'} value="—" hint="引用数据为空" tone="warn" />;
+  }
   const value = !m.defined
     ? '—'
     : m.op === 'ratio'
       ? `${m.percent ?? 0}%`
-      : formatValue(m.count ?? 0, config.format);
+      : (m.op === 'sum' || m.op === 'avg')
+        ? formatValue(m.value ?? 0, config.format)
+        : formatValue(m.count ?? 0, config.format);
   const hint = m.op === 'count'
     ? `来自 ${data.app_label} · ${m.label}（共 ${m.total} 条）`
-    : m.defined
-      ? `来自 ${data.app_label} · ${m.label}（${m.matched ?? 0}/${m.total}）`
-      : `来自 ${data.app_label} · 口径未定义`;
+    : m.op === 'ratio'
+      ? (m.defined ? `来自 ${data.app_label} · ${m.label}（${m.matched ?? 0}/${m.total}）` : `来自 ${data.app_label} · 口径未定义`)
+      : (m.defined ? `来自 ${data.app_label} · ${m.label}（样本 ${m.count ?? 0}/${m.total}）` : `来自 ${data.app_label} · 暂无数值样本`);
 
   return (
     <div className="space-y-1">

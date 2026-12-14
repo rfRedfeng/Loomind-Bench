@@ -28,10 +28,10 @@
 
 ## 里程碑 3 · 前端通用组件三件套与体验升级
 
-- [ ] 实现 `RecordTable.tsx`（多字段渲染/编辑、搜索、枚举筛选、排序、分页、CAS 冲突保留草稿、窄屏无横向溢出）。
-- [ ] 实现 `KanbanBoard.tsx`（按 `enum` 分栏、列统计、快速新建、无障碍状态下拉切换与拖拽、窄屏适配）。
-- [ ] 实现 `ChartCard.tsx`（基于 `group_by` 实时柱图，无权/失效立即清空）及 `ViewRef.tsx` 对 `ChartCard` 的渲染支持。
-- [ ] 升级 `Metric`（支持 `sum`/`avg`）与 `TaskList`（展示可选 `enum`/`date`/`tags` 徽标），并通过 `npm run check:theme && npm run build`。
+- [x] 实现 `RecordTable.tsx`（多字段渲染/编辑、搜索、枚举筛选、排序、分页、CAS 冲突保留草稿、窄屏无横向溢出）。
+- [x] 实现 `KanbanBoard.tsx`（按 `enum` 分栏、列统计、快速新建、无障碍状态下拉切换与拖拽、窄屏适配）。
+- [x] 实现 `ChartCard.tsx`（基于 `group_by` 实时柱图，无权/失效立即清空）及 `ViewRef.tsx` 对 `ChartCard` 的渲染支持。
+- [x] 升级 `Metric`（支持 `sum`/`avg`）与 `TaskList`（展示可选 `enum`/`date`/`tags` 徽标），并通过 `npm run check:theme && npm run build`。（2026-12-14：已通过）
 
 ## 里程碑 4 · 端到端验收、无头浏览器与全量回归
 

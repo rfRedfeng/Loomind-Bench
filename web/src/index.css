@@ -1,6 +1,7 @@
 @import "./themes/warm.css";
 @import "./themes/dark.css";
 @import "./themes/cool.css";
+@import "./page-system/styles/p1.css";
 
 @tailwind base;
 @tailwind components;

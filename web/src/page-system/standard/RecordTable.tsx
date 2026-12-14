@@ -1,0 +1,417 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { ComponentProps } from '../types';
+import {
+  ActionError,
+  describeDataset,
+  executeDatasetAction,
+  newRequestId,
+  queryDataset,
+  type DatasetDefinition,
+  type DatasetRecord,
+} from '../actions';
+import { Empty } from '../../components/States';
+
+type FieldDef = DatasetDefinition['fields'][number];
+
+function parseFieldValue(field: FieldDef, raw: string | boolean): unknown {
+  if (field.type === 'boolean') return Boolean(raw);
+  const str = String(raw);
+  if (field.type === 'number') {
+    if (!str.trim()) return null;
+    const n = Number(str);
+    return Number.isFinite(n) ? n : str;
+  }
+  if (field.type === 'tags') {
+    return str.split(/[,，]/).map((s) => s.trim()).filter(Boolean);
+  }
+  if (field.type === 'date' || field.type === 'datetime') {
+    return str.trim() ? str.trim() : null;
+  }
+  return str;
+}
+
+function formatCellValue(field: FieldDef, val: unknown): string {
+  if (val == null || val === '') return '—';
+  if (field.type === 'boolean') return val ? '是' : '否';
+  if (Array.isArray(val)) return val.length ? val.join(', ') : '—';
+  return String(val);
+}
+
+export default function RecordTable({ config }: ComponentProps) {
+  const source = String(config.source || '');
+  const actions = Array.isArray(config.actions) ? config.actions.map(String) : [];
+  const configuredCols = Array.isArray(config.columns) ? config.columns.map(String) : null;
+
+  const [def, setDef] = useState<DatasetDefinition | null>(null);
+  const [records, setRecords] = useState<DatasetRecord[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  const [q, setQ] = useState('');
+  const [filters, setFilters] = useState<Record<string, string>>({});
+  const [sortField, setSortField] = useState('created_at');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [offset, setOffset] = useState(0);
+  const limit = 20;
+
+  const [creating, setCreating] = useState(false);
+  const [createForm, setCreateForm] = useState<Record<string, string | boolean>>({});
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editRev, setEditRev] = useState<number>(0);
+  const [editForm, setEditForm] = useState<Record<string, string | boolean>>({});
+  const [busy, setBusy] = useState(false);
+
+  const seqRef = useRef(0);
+
+  const load = useCallback(async () => {
+    if (!source) return;
+    const seq = ++seqRef.current;
+    try {
+      const d = def ?? (await describeDataset(source));
+      const filterObj: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(filters)) {
+        if (v) filterObj[k] = v;
+      }
+      const res = await queryDataset(source, {
+        q: q.trim() || undefined,
+        filter: Object.keys(filterObj).length ? filterObj : undefined,
+        sort: [{ field: sortField, dir: sortDir }],
+        offset,
+        limit,
+      });
+      if (seq !== seqRef.current) return;
+      setDef(d);
+      setRecords(res.data.records);
+      setTotal(res.data.total);
+      setError('');
+    } catch (err) {
+      if (seq !== seqRef.current) return;
+      if (err instanceof ActionError && (err.status === 401 || err.status === 403 || err.status === 404)) {
+        setRecords([]);
+        setTotal(0);
+      }
+      setError((err as Error)?.message || '加载数据表失败');
+    } finally {
+      if (seq === seqRef.current) setLoading(false);
+    }
+  }, [source, def, q, filters, sortField, sortDir, offset]);
+
+  useEffect(() => {
+    void load();
+    const onLive = () => { void load(); };
+    window.addEventListener('loomind:live-update', onLive);
+    return () => window.removeEventListener('loomind:live-update', onLive);
+  }, [load]);
+
+  const fields = useMemo(() => {
+    if (!def) return [];
+    const active = def.fields.filter((f) => !f.archived && f.type !== 'markdown');
+    if (configuredCols) {
+      return configuredCols
+        .map((cid) => def.fields.find((f) => f.id === cid))
+        .filter((f): f is FieldDef => Boolean(f));
+    }
+    return active;
+  }, [def, configuredCols]);
+
+  const enumFields = useMemo(() => fields.filter((f) => f.type === 'enum'), [fields]);
+
+  const canCreate = actions.includes('create') && Boolean(def?.availableOperations.includes('create'));
+  const canUpdate = actions.includes('update') && Boolean(def?.availableOperations.includes('update'));
+  const canDelete = actions.includes('delete') && Boolean(def?.availableOperations.includes('delete'));
+
+  const submitCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canCreate || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const data: Record<string, unknown> = {};
+      for (const f of fields) {
+        const raw = createForm[f.id];
+        if (f.type === 'boolean') {
+          data[f.id] = Boolean(raw ?? f.default ?? false);
+        } else if (raw !== undefined && String(raw).trim() !== '') {
+          data[f.id] = parseFieldValue(f, raw);
+        } else if (f.default !== undefined) {
+          data[f.id] = f.default;
+        }
+      }
+      await executeDatasetAction(source, { operation: 'create', request_id: newRequestId(), data });
+      setCreateForm({});
+      setCreating(false);
+      await load();
+    } catch (err) {
+      setError((err as Error)?.message || '创建记录失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const startEdit = (rec: DatasetRecord) => {
+    const initial: Record<string, string | boolean> = {};
+    for (const f of fields) {
+      const val = rec.fields[f.id];
+      if (f.type === 'boolean') initial[f.id] = Boolean(val);
+      else if (Array.isArray(val)) initial[f.id] = val.join(', ');
+      else initial[f.id] = val == null ? '' : String(val);
+    }
+    setEditingId(rec.id);
+    setEditRev(rec.revision);
+    setEditForm(initial);
+    setError('');
+  };
+
+  const saveEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!canUpdate || !editingId || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      const data: Record<string, unknown> = {};
+      for (const f of fields) {
+        if (f.id in editForm) data[f.id] = parseFieldValue(f, editForm[f.id]);
+      }
+      await executeDatasetAction(source, {
+        operation: 'update',
+        id: editingId,
+        expected_revision: editRev,
+        request_id: newRequestId(),
+        data,
+      });
+      setEditingId(null);
+      await load();
+    } catch (err) {
+      if (err instanceof ActionError && err.status === 409) {
+        setError('记录已被其他会话修改，当前草稿已保留，请核对后重试。');
+        await load();
+      } else {
+        setError((err as Error)?.message || '更新失败');
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const removeRecord = async (rec: DatasetRecord) => {
+    if (!canDelete || busy) return;
+    setBusy(true);
+    setError('');
+    try {
+      await executeDatasetAction(source, {
+        operation: 'delete',
+        id: rec.id,
+        expected_revision: rec.revision,
+        request_id: newRequestId(),
+      });
+      await load();
+    } catch (err) {
+      setError((err as Error)?.message || '删除失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const renderInput = (
+    field: FieldDef,
+    value: string | boolean | undefined,
+    onChange: (next: string | boolean) => void,
+    ariaLabel: string,
+  ) => {
+    if (field.type === 'boolean') {
+      return (
+        <input
+          type="checkbox"
+          aria-label={ariaLabel}
+          checked={Boolean(value)}
+          onChange={(e) => onChange(e.target.checked)}
+        />
+      );
+    }
+    if (field.type === 'enum') {
+      const opts = field.options || [];
+      return (
+        <select
+          className="input p1-compact-input"
+          aria-label={ariaLabel}
+          value={String(value ?? field.default ?? opts[0] ?? '')}
+          onChange={(e) => onChange(e.target.value)}
+        >
+          {opts.map((opt) => (
+            <option key={opt} value={opt}>{opt}</option>
+          ))}
+        </select>
+      );
+    }
+    return (
+      <input
+        type={field.type === 'number' ? 'number' : field.type === 'date' ? 'date' : 'text'}
+        step={field.type === 'number' ? 'any' : undefined}
+        className="input p1-compact-input"
+        aria-label={ariaLabel}
+        placeholder={field.type === 'tags' ? '逗号分隔标签' : (field.label || field.id)}
+        value={String(value ?? '')}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    );
+  };
+
+  if (loading && !def) {
+    return <p className="text-sm text-dim">正在加载数据表…</p>;
+  }
+
+  return (
+    <div className="p1-table-shell">
+      <div className="p1-toolbar">
+        <input
+          type="search"
+          className="input p1-search-input"
+          aria-label="搜索表格记录"
+          placeholder="搜索关键词…"
+          value={q}
+          onChange={(e) => { setQ(e.target.value); setOffset(0); }}
+        />
+        {enumFields.map((ef) => (
+          <select
+            key={ef.id}
+            className="input p1-filter-select"
+            aria-label={`按${ef.label || ef.id}筛选`}
+            value={filters[ef.id] || ''}
+            onChange={(e) => {
+              setFilters((prev) => ({ ...prev, [ef.id]: e.target.value }));
+              setOffset(0);
+            }}
+          >
+            <option value="">全部{ef.label || ef.id}</option>
+            {(ef.options || []).map((opt) => (
+              <option key={opt} value={opt}>{opt}</option>
+            ))}
+          </select>
+        ))}
+        <select
+          className="input p1-filter-select"
+          aria-label="排序字段"
+          value={`${sortField}:${sortDir}`}
+          onChange={(e) => {
+            const [f, d] = e.target.value.split(':');
+            setSortField(f || 'created_at');
+            setSortDir(d === 'asc' ? 'asc' : 'desc');
+            setOffset(0);
+          }}
+        >
+          <option value="created_at:desc">最新创建</option>
+          <option value="created_at:asc">最早创建</option>
+          {fields.map((f) => (
+            <option key={`${f.id}:asc`} value={`${f.id}:asc`}>{f.label || f.id} ↑</option>
+          ))}
+          {fields.map((f) => (
+            <option key={`${f.id}:desc`} value={`${f.id}:desc`}>{f.label || f.id} ↓</option>
+          ))}
+        </select>
+        {canCreate && (
+          <button type="button" className="btn-primary" onClick={() => setCreating((v) => !v)}>
+            {creating ? '收起' : '新增记录'}
+          </button>
+        )}
+      </div>
+
+      {error && <p role="alert" className="text-xs text-bad">{error}</p>}
+
+      {creating && canCreate && (
+        <form className="p1-inline-create" onSubmit={(e) => void submitCreate(e)}>
+          <div className="p1-create-fields">
+            {fields.map((f) => (
+              <label key={f.id} className="p1-field-label">
+                <span>{f.label || f.id}</span>
+                {renderInput(
+                  f,
+                  createForm[f.id],
+                  (next) => setCreateForm((prev) => ({ ...prev, [f.id]: next })),
+                  `新增 ${f.label || f.id}`,
+                )}
+              </label>
+            ))}
+          </div>
+          <div className="p1-form-actions">
+            <button type="submit" className="btn-primary" disabled={busy}>提交新增</button>
+            <button type="button" className="btn" onClick={() => setCreating(false)}>取消</button>
+          </div>
+        </form>
+      )}
+
+      {!records.length ? (
+        <Empty>暂无匹配记录。</Empty>
+      ) : (
+        <div className="p1-table-scroll">
+          <table className="p1-data-table">
+            <thead>
+              <tr>
+                {fields.map((f) => (
+                  <th key={f.id}>{f.label || f.id}</th>
+                ))}
+                {(canUpdate || canDelete) && <th className="p1-col-actions">操作</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {records.map((rec) => {
+                const isEdit = editingId === rec.id;
+                return (
+                  <tr key={rec.id}>
+                    {fields.map((f) => (
+                      <td key={f.id}>
+                        {isEdit ? (
+                          renderInput(
+                            f,
+                            editForm[f.id],
+                            (next) => setEditForm((prev) => ({ ...prev, [f.id]: next })),
+                            `编辑 ${f.label || f.id}`,
+                          )
+                        ) : f.type === 'enum' && rec.fields[f.id] ? (
+                          <span className="chip">{String(rec.fields[f.id])}</span>
+                        ) : f.type === 'tags' && Array.isArray(rec.fields[f.id]) ? (
+                          <span className="p1-tag-list">
+                            {(rec.fields[f.id] as string[]).map((tag) => (
+                              <span key={tag} className="chip">{tag}</span>
+                            ))}
+                          </span>
+                        ) : (
+                          formatCellValue(f, rec.fields[f.id])
+                        )}
+                      </td>
+                    ))}
+                    {(canUpdate || canDelete) && (
+                      <td className="p1-col-actions">
+                        {isEdit ? (
+                          <span className="p1-row-actions">
+                            <button type="button" className="btn-primary p1-btn-sm" disabled={busy} onClick={(e) => void saveEdit(e)}>保存</button>
+                            <button type="button" className="btn p1-btn-sm" onClick={() => setEditingId(null)}>取消</button>
+                          </span>
+                        ) : (
+                          <span className="p1-row-actions">
+                            {canUpdate && <button type="button" className="btn p1-btn-sm" onClick={() => startEdit(rec)}>编辑</button>}
+                            {canDelete && <button type="button" className="btn p1-btn-sm text-bad" disabled={busy} onClick={() => void removeRecord(rec)}>删除</button>}
+                          </span>
+                        )}
+                      </td>
+                    )}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {total > limit && (
+        <div className="p1-pagination">
+          <span className="text-xs text-dim">共 {total} 条</span>
+          <div className="p1-row-actions">
+            <button type="button" className="btn p1-btn-sm" disabled={offset === 0} onClick={() => setOffset((o) => Math.max(0, o - limit))}>上一页</button>
+            <button type="button" className="btn p1-btn-sm" disabled={offset + records.length >= total} onClick={() => setOffset((o) => o + limit)}>下一页</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

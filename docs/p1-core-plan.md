@@ -35,6 +35,6 @@
 
 ## 里程碑 4 · 端到端验收、无头浏览器与全量回归
 
-- [ ] 新增 `tests/test_p1_e2e_acceptance.py` 黑盒闭环验收。
-- [ ] 新增 `examples/p1/verify_browser.py` 并运行 `examples/r1/verify_browser.py` 与 `examples/p1/verify_browser.py`（1280px 桌面 + 390px 手机真实 Chromium 交互）。
-- [ ] 执行 `npm run check:theme && npm run build` 与完整非遗留 `pytest` 回归集并更新本计划状态。
+- [x] 新增 `tests/test_p1_e2e_acceptance.py` 黑盒闭环验收。（2026-12-14：已通过）
+- [x] 新增 `examples/p1/verify_browser.py` 并运行 `examples/r1/verify_browser.py` 与 `examples/p1/verify_browser.py`（1280px 桌面 + 390px 手机真实 Chromium 交互）。（2026-12-14：两套无头 Chromium 1280px/390px 均通过）
+- [x] 执行 `npm run check:theme && npm run build` 与完整非遗留 `pytest` 回归集并更新本计划状态。（2026-12-14：`npm run check:theme && npm run build` 通过；`/tmp/loomind-r2-runtime/bin/python -m pytest -q --ignore=tests/test_loomind.py` **138 passed**）

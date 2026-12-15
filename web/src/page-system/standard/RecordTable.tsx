@@ -60,6 +60,8 @@ export default function RecordTable({ config }: ComponentProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editRev, setEditRev] = useState<number>(0);
   const [editForm, setEditForm] = useState<Record<string, string | boolean>>({});
+  const [original, setOriginal] = useState<Record<string, string | boolean>>({});
+  const [conflict, setConflict] = useState<DatasetRecord | null>(null);
   const [busy, setBusy] = useState(false);
 
   const seqRef = useRef(0);
@@ -68,7 +70,7 @@ export default function RecordTable({ config }: ComponentProps) {
     if (!source) return;
     const seq = ++seqRef.current;
     try {
-      const d = def ?? (await describeDataset(source));
+      const d = await describeDataset(source);
       const filterObj: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(filters)) {
         if (v) filterObj[k] = v;
@@ -88,6 +90,11 @@ export default function RecordTable({ config }: ComponentProps) {
     } catch (err) {
       if (seq !== seqRef.current) return;
       if (err instanceof ActionError && (err.status === 401 || err.status === 403 || err.status === 404)) {
+        setDef(null);
+        setConflict(null);
+        setEditingId(null);
+        setEditForm({});
+        setOriginal({});
         setRecords([]);
         setTotal(0);
       }
@@ -95,7 +102,7 @@ export default function RecordTable({ config }: ComponentProps) {
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
-  }, [source, def, q, filters, sortField, sortDir, offset]);
+  }, [source, q, filters, sortField, sortDir, offset]);
 
   useEffect(() => {
     void load();
@@ -109,7 +116,7 @@ export default function RecordTable({ config }: ComponentProps) {
     const active = def.fields.filter((f) => !f.archived && f.type !== 'markdown');
     if (configuredCols) {
       return configuredCols
-        .map((cid) => def.fields.find((f) => f.id === cid))
+        .map((cid) => active.find((f) => f.id === cid))
         .filter((f): f is FieldDef => Boolean(f));
     }
     return active;
@@ -157,13 +164,15 @@ export default function RecordTable({ config }: ComponentProps) {
       else if (Array.isArray(val)) initial[f.id] = val.join(', ');
       else initial[f.id] = val == null ? '' : String(val);
     }
+    setOriginal(initial);
+    setConflict(null);
     setEditingId(rec.id);
     setEditRev(rec.revision);
     setEditForm(initial);
     setError('');
   };
 
-  const saveEdit = async (e: React.FormEvent) => {
+  const saveEdit = async (e: React.FormEvent, revision = editRev) => {
     e.preventDefault();
     if (!canUpdate || !editingId || busy) return;
     setBusy(true);
@@ -171,21 +180,30 @@ export default function RecordTable({ config }: ComponentProps) {
     try {
       const data: Record<string, unknown> = {};
       for (const f of fields) {
-        if (f.id in editForm) data[f.id] = parseFieldValue(f, editForm[f.id]);
+        if (editForm[f.id] !== original[f.id]) data[f.id] = parseFieldValue(f, editForm[f.id]);
+      }
+      if (!Object.keys(data).length) {
+        if (conflict) {
+          setRecords((prev) => prev.map((r) => (r.id === conflict.id ? conflict : r)));
+          void load();
+        }
+        setEditingId(null);
+        setConflict(null);
+        return;
       }
       await executeDatasetAction(source, {
         operation: 'update',
         id: editingId,
-        expected_revision: editRev,
+        expected_revision: revision,
         request_id: newRequestId(),
         data,
       });
       setEditingId(null);
+      setConflict(null);
       await load();
     } catch (err) {
-      if (err instanceof ActionError && err.status === 409) {
-        setError('记录已被其他会话修改，当前草稿已保留，请核对后重试。');
-        await load();
+      if (err instanceof ActionError && err.status === 409 && err.currentRecord) {
+        setConflict(err.currentRecord);
       } else {
         setError((err as Error)?.message || '更新失败');
       }
@@ -238,6 +256,7 @@ export default function RecordTable({ config }: ComponentProps) {
           value={String(value ?? field.default ?? opts[0] ?? '')}
           onChange={(e) => onChange(e.target.value)}
         >
+          {value === '' && <option value="" disabled>未设置</option>}
           {opts.map((opt) => (
             <option key={opt} value={opt}>{opt}</option>
           ))}
@@ -318,6 +337,40 @@ export default function RecordTable({ config }: ComponentProps) {
 
       {error && <p role="alert" className="text-xs text-bad">{error}</p>}
 
+      {conflict && editingId === conflict.id && canUpdate && (
+        <section role="alert" className="p1-inline-create">
+          <strong>记录已更新，草稿已保留。请核对后选择如何处理。</strong>
+          {fields.filter((f) => {
+            const localChanged = original[f.id] !== editForm[f.id];
+            const remoteChanged = formatCellValue(f, conflict.fields[f.id]) !== formatCellValue(f, parseFieldValue(f, original[f.id]));
+            return localChanged || remoteChanged;
+          }).map((f) => {
+            const localChanged = original[f.id] !== editForm[f.id];
+            return (
+              <p key={f.id} className="break-words">
+                {f.label || f.id} · 最新值：{formatCellValue(f, conflict.fields[f.id])}
+                {localChanged
+                  ? ` · 草稿：${formatCellValue(f, parseFieldValue(f, editForm[f.id]))}`
+                  : ` · 他人已修改（原值：${formatCellValue(f, parseFieldValue(f, original[f.id]))}）`}
+              </p>
+            );
+          })}
+          <button
+            type="button"
+            className="btn"
+            disabled={busy}
+            onClick={() => {
+              setRecords((prev) => prev.map((r) => (r.id === conflict.id ? conflict : r)));
+              startEdit(conflict);
+            }}
+          >
+            载入最新值
+          </button>
+          <button type="button" className="btn-primary" disabled={busy}
+            onClick={(e) => void saveEdit(e, conflict.revision)}>仅覆盖我修改的字段</button>
+        </section>
+      )}
+
       {creating && canCreate && (
         <form className="p1-inline-create" onSubmit={(e) => void submitCreate(e)}>
           <div className="p1-create-fields">
@@ -384,12 +437,25 @@ export default function RecordTable({ config }: ComponentProps) {
                       <td className="p1-col-actions">
                         {isEdit ? (
                           <span className="p1-row-actions">
-                            <button type="button" className="btn-primary p1-btn-sm" disabled={busy} onClick={(e) => void saveEdit(e)}>保存</button>
-                            <button type="button" className="btn p1-btn-sm" onClick={() => setEditingId(null)}>取消</button>
+                            <button type="button" className="btn-primary p1-btn-sm" disabled={busy || Boolean(conflict)} onClick={(e) => void saveEdit(e)}>保存</button>
+                            <button
+                              type="button"
+                              className="btn p1-btn-sm"
+                              disabled={busy}
+                              onClick={() => {
+                                if (conflict) {
+                                  setRecords((prev) => prev.map((r) => (r.id === conflict.id ? conflict : r)));
+                                }
+                                setEditingId(null);
+                                setConflict(null);
+                              }}
+                            >
+                              取消
+                            </button>
                           </span>
                         ) : (
                           <span className="p1-row-actions">
-                            {canUpdate && <button type="button" className="btn p1-btn-sm" onClick={() => startEdit(rec)}>编辑</button>}
+                            {canUpdate && <button type="button" className="btn p1-btn-sm" disabled={busy || !!editingId} onClick={() => startEdit(rec)}>编辑</button>}
                             {canDelete && <button type="button" className="btn p1-btn-sm text-bad" disabled={busy} onClick={() => void removeRecord(rec)}>删除</button>}
                           </span>
                         )}

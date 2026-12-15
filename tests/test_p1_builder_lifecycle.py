@@ -171,7 +171,14 @@ def test_p1_builder_components_evolve_pin_rollback_and_delete(tmp_path: Path):
                 app_after_rb = json.loads((tmp_path / "pages/work_items/app.json").read_text())
                 assert [v["id"] for v in app_after_rb["views"]] == ["table", "total_hours"]
 
-                # 5. Delete app cascades overview ViewRef removal and preserves dataset records by default
+                assert rb_prev["cascade_unpinned"] == ["ref_work_items_by_status"]
+                assert rb_pub["affected_pages"] == ["work_items", "overview"]
+                overview = json.loads((tmp_path / "pages/overview/page.json").read_text())
+                assert not any(c["id"] == "ref_work_items_by_status" for c in overview["components"])
+                schema = json.loads((tmp_path / "datasets/work_items/schema.json").read_text())
+                assert app_after_rb["datasets"]["work_items"]["schema"] == schema
+
+                # 5. Delete the rolled-back app, preserving its data.
                 del_prev = _unwrap_mcp(await mcp.call_tool("loomind_app", {
                     "action": "preview",
                     "mode": "delete",
@@ -179,7 +186,7 @@ def test_p1_builder_components_evolve_pin_rollback_and_delete(tmp_path: Path):
                     "expected_revision": rev3,
                 }))
                 assert del_prev["ok"] is True
-                assert del_prev["cascade_unpinned"] == ["ref_work_items_by_status"]
+                assert del_prev["cascade_unpinned"] == []
                 assert del_prev["datasets_preserved"] == ["dataset.work_items"]
 
                 del_pub = _unwrap_mcp(await mcp.call_tool("loomind_app", {

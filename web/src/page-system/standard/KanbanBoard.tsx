@@ -5,7 +5,7 @@ import {
   describeDataset,
   executeDatasetAction,
   newRequestId,
-  queryDataset,
+  readCollection,
   type DatasetDefinition,
   type DatasetRecord,
 } from '../actions';
@@ -29,11 +29,10 @@ export default function KanbanBoard({ config }: ComponentProps) {
     if (!source) return;
     const seq = ++seqRef.current;
     try {
-      const d = def ?? (await describeDataset(source));
-      const res = await queryDataset(source, { limit: 200 });
+      const [d, rows] = await Promise.all([describeDataset(source), readCollection(source)]);
       if (seq !== seqRef.current) return;
       setDef(d);
-      setRecords(res.data.records);
+      setRecords(rows);
       setError('');
     } catch (err) {
       if (seq !== seqRef.current) return;
@@ -42,7 +41,7 @@ export default function KanbanBoard({ config }: ComponentProps) {
       }
       setError((err as Error)?.message || '加载看板失败');
     }
-  }, [source, def]);
+  }, [source]);
 
   useEffect(() => {
     void load();
@@ -126,31 +125,39 @@ export default function KanbanBoard({ config }: ComponentProps) {
     return <p className="text-sm text-dim">正在加载看板…</p>;
   }
 
+  // Defaults apply to new records only. Keep pre-evolution records visible.
+  const grouped = new Map<string, DatasetRecord[]>(options.map((key) => [key, []]));
+  for (const record of records) {
+    const value = record.fields[groupField];
+    const key = typeof value === 'string' && grouped.has(value) ? value : '';
+    if (!grouped.has(key)) grouped.set(key, []);
+    grouped.get(key)!.push(record);
+  }
+
   return (
     <div className="p1-kanban-shell">
       {error && <p role="alert" className="text-xs text-bad">{error}</p>}
       <div className="p1-kanban-columns">
-        {options.map((stage) => {
-          const cards = records.filter((r) => r.fields[groupField] === stage);
+        {Array.from(grouped, ([stage, cards]) => {
           return (
             <div
               key={stage}
               className="p1-kanban-col"
-              data-kanban-col={stage}
-              onDragOver={(e) => { if (canUpdate) e.preventDefault(); }}
+              data-kanban-col={stage || "未设置"}
+              onDragOver={(e) => { if (stage && canUpdate) e.preventDefault(); }}
               onDrop={(e) => {
                 e.preventDefault();
-                if (!draggingId) return;
+                if (!stage || !draggingId) return;
                 const rec = records.find((r) => r.id === draggingId);
                 if (rec) void moveRecord(rec, stage);
               }}
             >
               <div className="p1-kanban-col-head">
-                <strong>{stage}</strong>
+                <strong>{stage || '未设置'}</strong>
                 <span className="chip">{cards.length}</span>
               </div>
 
-              {canCreate && (
+              {stage && canCreate && (
                 <form className="p1-kanban-add" onSubmit={(e) => void quickCreate(e, stage)}>
                   <input
                     type="text"
@@ -198,6 +205,7 @@ export default function KanbanBoard({ config }: ComponentProps) {
                               value={stage}
                               onChange={(e) => void moveRecord(rec, e.target.value)}
                             >
+                              {!stage && <option value="" disabled>未设置</option>}
                               {options.map((opt) => (
                                 <option key={opt} value={opt}>{opt}</option>
                               ))}

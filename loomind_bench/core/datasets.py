@@ -242,6 +242,13 @@ def _validate_schema_definition(raw: Dict[str, Any]) -> Dict[str, Any]:
             normalized["default"] = _validate_field_value(normalized, item["default"])
         fields.append(normalized)
 
+    protected = {f["id"] for f in fields if f.get("role") == "parent_ref"}
+    if storage_kind == "documents":
+        protected.update(f["id"] for f in fields if f.get("role") == "body" or f["type"] == "markdown")
+    for field in fields:
+        if field["id"] in protected and field.get("archived"):
+            raise DatasetError("protected_field", 422, field=field["id"], message="正文及父引用字段不可归档")
+
     allowed_ops = raw.get("allowed_operations", ["describe", "read", "aggregate", "create", "update", "delete"])
     if not isinstance(allowed_ops, list) or any(op not in ALL_OPERATIONS for op in allowed_ops):
         raise DatasetError("validation_failed", 422, message="allowed_operations 包含未知操作")
@@ -849,7 +856,7 @@ class DatasetStore:
                         raise DatasetError("protected_field", 422, field=fid, message="documents 正文字段不可归档")
                     if cur.get("type") == "ref" and cur.get("role") == "parent_ref":
                         raise DatasetError("protected_field", 422, field=fid, message="父引用字段不可归档")
-                    cur["archived"] = bool(ch.get("archived", True))
+                    cur["archived"] = ch.get("archived", True)
                     fields[idx] = cur
                 else:
                     raise DatasetError("unsupported_schema_op", 422, op=op, message=f"不支持的 schema 演进操作: {op!r}")

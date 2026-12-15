@@ -1195,6 +1195,7 @@ class BuilderService:
         ]
 
         next_app = {**app_doc, "views": app_views}
+        self._sync_schemas(next_app, resolved_schemas)
         page_doc = {
             "formatVersion": 1,
             "schemaVersion": 1,
@@ -1267,6 +1268,39 @@ class BuilderService:
             out["expected_overview_revision"] = overview_patch["expected_revision"]
         return out
 
+    def _prune_overview(self, app_id: str, principal: Principal, keep: set[str]):
+        ov_rev = page_editor.revision(self.pages_dir, "overview")
+        ov_p, ov_b, ov_l = self._load_page_state("overview")
+        matched_refs = [
+            c["id"] for c in (ov_p.get("components") or [])
+            if isinstance(c, dict) and c.get("type") == "ViewRef" and (c.get("props") or {}).get("targetApp") == app_id
+            and c["props"].get("targetView") not in keep
+        ]
+        overview_patch: Optional[Dict[str, Any]] = None
+        if matched_refs:
+            if not principal.allows("write", "page:overview"):
+                raise BuilderError("forbidden", 403, resource="page:overview")
+            matched_set = set(matched_refs)
+            ov_p["components"] = [c for c in ov_p["components"] if c.get("id") not in matched_set]
+            for cid in matched_refs:
+                ov_b.pop(cid, None)
+                ov_l["desktop"] = regions.remove_from_regions(ov_l["desktop"], cid)
+                ov_l["mobile"] = regions.remove_from_regions(ov_l["mobile"], cid)
+            overview_patch = {
+                "expected_revision": ov_rev,
+                "compiled_files": {"page.json": ov_p, "binding.json": ov_b, "layout.json": ov_l},
+            }
+
+        return overview_patch, matched_refs
+
+    @staticmethod
+    def _sync_schemas(app, resolved):
+        # The dataset owns the current contract, even on a page rollback.
+        for cid, meta in app.get("datasets", {}).items():
+            desc = resolved.get(meta.get("resource", RESOURCE_PREFIX + cid))
+            if desc and meta.get("mode") == "managed":
+                meta["schema"].update(version=desc["version"], fields=desc["fields"])
+
     def preview_rollback(
         self,
         app_id: Optional[str],
@@ -1282,7 +1316,7 @@ class BuilderService:
         app_path = app_dir / "app.json"
         if not app_path.is_file():
             raise BuilderError("app_not_found", 404, app_id=app_id, message=f"应用 {app_id!r} 不存在")
-        if "write" not in principal.permissions:
+        if not principal.allows("write", "page:" + app_id):
             raise BuilderError("forbidden", 403, app_id=app_id)
         current_rev = page_editor.revision(self.pages_dir, app_id)
         if not isinstance(expected_revision, str) or expected_revision != current_rev:
@@ -1317,6 +1351,12 @@ class BuilderService:
             prev_app.get("views") or [], resolved_schemas, principal, prev_app.get("label") or app_id
         )
         next_app = {**prev_app, "views": app_views}
+        self._sync_schemas(next_app, resolved_schemas)
+        keep = {v["id"] for v in app_views if v["type"] in ("Metric", "ChartCard")}
+        overview_patch, unpinned = self._prune_overview(app_id, principal, keep)
+        permissions_required.add(f"page:{app_id}:write")
+        if overview_patch:
+            permissions_required.add("page:overview:write")
         page_doc = {
             "formatVersion": 1,
             "schemaVersion": 1,
@@ -1342,7 +1382,7 @@ class BuilderService:
             "dataset_evolutions": [],
             "permissions_required": sorted(permissions_required),
             "compiled_files": compiled_files,
-            "compiled_digest": _sha256(compiled_files),
+            "compiled_digest": _sha256({"app": compiled_files, "overview": overview_patch}),
         }
 
         plan_id = "plan-" + secrets.token_hex(12)
@@ -1356,7 +1396,7 @@ class BuilderService:
                 "workspace_root": str(self.instance_dir.resolve()),
                 "app_id": app_id,
                 "expected_revision": expected_revision,
-                "overview_patch": None,
+                "overview_patch": overview_patch,
                 "expires_at": expires_at,
                 "compiled": compiled,
             }
@@ -1368,7 +1408,8 @@ class BuilderService:
             "app_id": app_id,
             "expected_revision": expected_revision,
             "target_revision": snap_path.stem,
-            "affected_pages": [app_id],
+            "affected_pages": [app_id, "overview"] if overview_patch else [app_id],
+            "cascade_unpinned": unpinned,
             "permissions_required": compiled["permissions_required"],
             "compiled_digest": compiled["compiled_digest"],
             "warnings": [],
@@ -1383,12 +1424,14 @@ class BuilderService:
         delete_datasets: bool = False,
         ttl_seconds: int = 900,
     ) -> Dict[str, Any]:
+        if type(delete_datasets) is not bool:
+            raise BuilderError("validation_failed", 422, field="delete_datasets")
         if not isinstance(app_id, str) or not APP_ID_RE.fullmatch(app_id):
             raise BuilderError("invalid_app_id", 422, field="app_id")
         app_path = self.pages_dir / app_id / "app.json"
         if not app_path.is_file():
             raise BuilderError("app_not_found", 404, app_id=app_id, message=f"应用 {app_id!r} 不存在")
-        if "write" not in principal.permissions:
+        if not principal.allows("write", "page:" + app_id):
             raise BuilderError("forbidden", 403, app_id=app_id)
         current_rev = page_editor.revision(self.pages_dir, app_id)
         if not isinstance(expected_revision, str) or expected_revision != current_rev:
@@ -1399,31 +1442,17 @@ class BuilderService:
         for cid, meta in (app_doc.get("datasets") or {}).items():
             if isinstance(meta, dict) and meta.get("mode") == "managed" and (self.datasets_dir / cid / "schema.json").exists():
                 managed_ds.append(cid)
+        required = [f"page:{app_id}:write"]
         if delete_datasets:
+            self._check_shared(app_id, managed_ds)
             for cid in managed_ds:
+                required.append(RESOURCE_PREFIX + cid + ":write")
                 if not principal.allows("write", RESOURCE_PREFIX + cid):
                     raise BuilderError("forbidden", 403, resource=RESOURCE_PREFIX + cid)
 
-        ov_rev = page_editor.revision(self.pages_dir, "overview")
-        ov_p, ov_b, ov_l = self._load_page_state("overview")
-        matched_refs = [
-            c["id"] for c in (ov_p.get("components") or [])
-            if isinstance(c, dict) and c.get("type") == "ViewRef" and (c.get("props") or {}).get("targetApp") == app_id
-        ]
-        overview_patch: Optional[Dict[str, Any]] = None
-        if matched_refs:
-            if not principal.allows("write", "page:overview"):
-                raise BuilderError("forbidden", 403, resource="page:overview")
-            matched_set = set(matched_refs)
-            ov_p["components"] = [c for c in ov_p["components"] if c.get("id") not in matched_set]
-            for cid in matched_refs:
-                ov_b.pop(cid, None)
-                ov_l["desktop"] = regions.remove_from_regions(ov_l["desktop"], cid)
-                ov_l["mobile"] = regions.remove_from_regions(ov_l["mobile"], cid)
-            overview_patch = {
-                "expected_revision": ov_rev,
-                "compiled_files": {"page.json": ov_p, "binding.json": ov_b, "layout.json": ov_l},
-            }
+        overview_patch, matched_refs = self._prune_overview(app_id, principal, set())
+        if overview_patch:
+            required.append("page:overview:write")
 
         plan_id = "plan-" + secrets.token_hex(12)
         expires_at = time.time() + max(1, int(ttl_seconds))
@@ -1435,15 +1464,15 @@ class BuilderService:
             "datasets_reused": [],
             "source_contracts": {},
             "dataset_evolutions": [],
-            "permissions_required": [],
+            "permissions_required": required,
             "compiled_files": {},
-            "compiled_digest": _sha256({"delete": app_id, "refs": matched_refs, "delete_datasets": bool(delete_datasets)}),
+            "compiled_digest": _sha256({"delete": app_id, "refs": matched_refs, "delete_datasets": delete_datasets}),
         }
         with self._plans_lock:
             self._plans[plan_id] = {
                 "plan_id": plan_id,
                 "mode": "delete",
-                "delete_datasets": bool(delete_datasets),
+                "delete_datasets": delete_datasets,
                 "datasets_target": managed_ds if delete_datasets else [],
                 "datasets_preserved": [] if delete_datasets else managed_ds,
                 "principal_id": principal.principal_id,
@@ -1467,8 +1496,44 @@ class BuilderService:
             "datasets_preserved": [] if delete_datasets else [RESOURCE_PREFIX + c for c in managed_ds],
             "datasets_to_delete": [RESOURCE_PREFIX + c for c in managed_ds] if delete_datasets else [],
             "compiled_digest": compiled["compiled_digest"],
-            "warnings": [],
+            "warnings": ["永久删除所列数据集，发布时须单独确认"] if delete_datasets else [],
         }
+
+    def _check_shared(self, app_id, targets):
+        resources = {RESOURCE_PREFIX + cid for cid in targets}
+        for path in self.pages_dir.glob("*/app.json"):
+            if path.parent.name == app_id or path.parent.name.startswith("."):
+                continue
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            used = {meta.get("resource") for meta in doc.get("datasets", {}).values()}
+            for view in doc.get("views", []):
+                used.add(view.get("source"))
+                used.add((view.get("child_view") or {}).get("source"))
+            if resources & used:
+                raise BuilderError("dataset_in_use", 409, message="其他应用仍引用待删除的数据集")
+
+    def _delete_paths(self, marker):
+        # Stage beside each source so every rename stays on one filesystem.
+        pid = marker["plan_id"]
+        if not re.fullmatch(r"plan-[0-9a-f]{24}", pid):
+            raise BuilderError("invalid_journal", 500)
+        items = [(self.pages_dir, marker["app_id"])]
+        for cid in marker["staged_datasets"]:
+            if not DATASET_ID_RE.fullmatch(cid):
+                raise BuilderError("invalid_journal", 500)
+            items.append((self.datasets_dir, cid))
+        return [(root / name, root / f".delete-{pid}-{name}") for root, name in items]
+
+    def _finish_delete(self, marker, *, committed):
+        for target, staged in reversed(self._delete_paths(marker)):
+            if not staged.exists():
+                continue
+            if committed:
+                shutil.rmtree(staged)
+            elif target.exists():
+                raise BuilderError("recovery_conflict", 409, message="恢复目标已存在，保留暂存数据")
+            else:
+                staged.rename(target)
 
     def _read_receipts_locked(self) -> Dict[str, Any]:
         path = self.instance_dir / ".builder_receipts.json"
@@ -1499,6 +1564,8 @@ class BuilderService:
         prior = self._read_receipts_locked()["receipts"].get(marker.get("key"))
         # The atomic receipt replacement is the commit point.
         if prior and prior["plan_id"] == marker["plan_id"]:
+            if "staged_datasets" in marker:
+                self._finish_delete(marker, committed=True)
             txn.unlink()
             return {"recovered": True, "committed": True, "app_id": app_id}
 
@@ -1517,6 +1584,8 @@ class BuilderService:
                     page_txn.restore_backup(self.pages_dir, page)
                     (self.pages_dir / page / page_txn.TXN_NAME).unlink(missing_ok=True)
         elif marker.get("mode") == "delete":
+            if "staged_datasets" in marker:
+                self._finish_delete(marker, committed=False)
             for page in marker.get("pages") or []:
                 if page == "overview":
                     with page_txn.page_lock(self.pages_dir, "overview"):
@@ -1563,6 +1632,7 @@ class BuilderService:
         principal: Principal,
         *,
         fault_hook: Optional[Callable[[str], None]] = None,
+        confirm_delete_datasets: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
         if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 128:
             raise BuilderError("validation_failed", 422, field="request_id", message="发布必须提供 request_id")
@@ -1641,15 +1711,27 @@ class BuilderService:
                             rev = page_editor.revision(self.pages_dir, page)
                             if rev != expected["expected_revision"]:
                                 raise BuilderError("revision_conflict", 409, page_id=page, current_revision=rev)
+                        targets = plan["datasets_target"]
+                        if targets:
+                            if confirm_delete_datasets != [RESOURCE_PREFIX + cid for cid in targets]:
+                                raise BuilderError("confirmation_required", 409, field="confirm_delete_datasets")
+                            self._check_shared(app_id, targets)
+                            store = self._dataset_store()
+                            for cid in sorted(targets):
+                                stack.enter_context(store._locked(store._existing_dir(cid), exclusive=True))
+                        marker["staged_datasets"] = targets
+                        moves = self._delete_paths(marker)
+                        if any(dest.exists() or src.is_symlink() for src, dest in moves):
+                            raise BuilderError("recovery_conflict", 409)
                         if overview:
                             page_txn.backup_state(self.pages_dir, "overview")
-                            _atomic_write(txn, json.dumps(marker))
+                        _atomic_write(txn, json.dumps(marker))
+                        if overview:
                             page_txn.commit_state(self.pages_dir, "overview", overview["compiled_files"])
-                        shutil.rmtree(self.pages_dir / app_id, ignore_errors=True)
-                        if plan.get("delete_datasets"):
-                            for ds_id in plan.get("datasets_target") or []:
-                                if DATASET_ID_RE.fullmatch(ds_id):
-                                    shutil.rmtree(self.datasets_dir / ds_id, ignore_errors=True)
+                        for src, dest in moves:
+                            src.rename(dest)
+                            if fault_hook:
+                                fault_hook("after_delete_stage")
                         if overview:
                             self.page_store.get_def("overview")
                         response = {
@@ -1665,7 +1747,10 @@ class BuilderService:
                         receipts_doc["receipts"][rkey] = {"plan_id": pid, "response": response}
                         _atomic_write(self.instance_dir / ".builder_receipts.json",
                                       json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n")
-                        txn.unlink(missing_ok=True)
+                        if fault_hook:
+                            fault_hook("after_receipt")
+                        self._finish_delete(marker, committed=True)
+                        txn.unlink()
                         if getattr(self.db, "event_bus", None) is not None:
                             self.db._publish("pages_changed", {"app_id": app_id, "affected_pages": pages, "deleted": True})
                         return response

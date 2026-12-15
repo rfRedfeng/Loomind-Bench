@@ -66,7 +66,7 @@ def create_builder_router(config: SiteConfig, builder: BuilderService) -> APIRou
                     body.get("app_id"),
                     body.get("expected_revision"),
                     principal,
-                    delete_datasets=bool(body.get("delete_datasets", False)),
+                    delete_datasets=body.get("delete_datasets", False),
                 )
             return builder.preview(body, principal)
         except BuilderError as exc:
@@ -79,7 +79,8 @@ def create_builder_router(config: SiteConfig, builder: BuilderService) -> APIRou
         if not isinstance(body, dict):
             raise HTTPException(status_code=422, detail="需要对象")
         try:
-            return builder.publish(body.get("plan_id"), body.get("request_id"), principal)
+            return builder.publish(body.get("plan_id"), body.get("request_id"), principal,
+                                   confirm_delete_datasets=body.get("confirm_delete_datasets"))
         except BuilderError as exc:
             return JSONResponse(status_code=exc.status, content=exc.as_dict())
 

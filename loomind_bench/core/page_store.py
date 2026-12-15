@@ -87,7 +87,7 @@ class PageStore:
             return []
         return sorted(
             p for p in self.pages_dir.iterdir()
-            if p.is_dir() and (p / "page.json").exists()
+            if not p.name.startswith(".") and p.is_dir() and (p / "page.json").exists()
         )
 
     def defs(self) -> List[Dict[str, Any]]:

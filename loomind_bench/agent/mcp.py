@@ -10,6 +10,7 @@ from contextvars import ContextVar
 from typing import Any, Dict, List, Optional, Tuple
 
 import mcp.types as mcp_types
+from pydantic import StrictBool
 from mcp.server.transport_security import TransportSecuritySettings
 
 from loomind_bench import __version__
@@ -499,9 +500,14 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
         expected_revision: Optional[str] = None,
         operations: Optional[List[Dict[str, Any]]] = None,
         target_revision: Optional[str] = None,
-        delete_datasets: bool = False,
+        delete_datasets: StrictBool = False,
+        confirm_delete_datasets: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        """Discover capabilities, preview an app create/patch/rollback/delete without side effects, or publish a previewed plan."""
+        """Discover capabilities, preview an app create/patch/rollback/delete without side effects, or publish a previewed plan.
+
+        Deletion preserves data by default. For permanent deletion ask the user to confirm
+        the exact datasets_to_delete, then pass that list as confirm_delete_datasets on publish.
+        """
         from loomind_bench.core.builder import BuilderError
         principal = _current_principal(config)
         svc = _builder()
@@ -519,7 +525,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
                     return {"ok": False, "reason": "validation_failed", "status": 422, "message": "preview 需要 spec 对象"}
                 return svc.preview(spec, principal)
             if action == "publish":
-                return svc.publish(plan_id, request_id, principal)
+                return svc.publish(plan_id, request_id, principal, confirm_delete_datasets=confirm_delete_datasets)
             return {"ok": False, "reason": "invalid_action", "status": 422, "message": f"未知 action: {action!r}"}
         except BuilderError as exc:
             return exc.as_dict()

@@ -27,7 +27,7 @@ import re
 import tempfile
 import time
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Union
 
 from loomind_bench.core.identity import Principal
 
@@ -36,7 +36,7 @@ DATASET_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 RECORD_ID_RE = re.compile(r"^(?:rec|ent)-[0-9]{4,}$")
 FIELD_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 
-READ_OPERATIONS = frozenset({"describe", "read", "aggregate"})
+READ_OPERATIONS = frozenset({"describe", "read", "aggregate", "relations"})
 WRITE_OPERATIONS = frozenset({"create", "update", "delete"})
 ALL_OPERATIONS = READ_OPERATIONS | WRITE_OPERATIONS
 
@@ -99,6 +99,197 @@ def _iso_now(ts: Optional[float] = None) -> str:
 
 def _canonical_json(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _utf8_bytes(value: Any) -> int:
+    return len(json.dumps(value, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+
+
+def _extract_markdown_headings(text: str) -> List[Dict[str, Any]]:
+    headings: List[Dict[str, Any]] = []
+    if not text:
+        return headings
+    offset = 0
+    in_fence = False
+    for line in text.splitlines(keepends=True):
+        stripped = line.lstrip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+        elif not in_fence:
+            m = re.match(r"^(#{1,6})\s+(.+?)\s*#*\s*$", line.rstrip("\r\n"))
+            if m:
+                headings.append({
+                    "index": len(headings),
+                    "level": len(m.group(1)),
+                    "title": m.group(2).strip(),
+                    "start_offset": offset,
+                    "end_offset": offset + len(line),
+                })
+        offset += len(line)
+    return headings
+
+
+def _extract_markdown_section(text: str, section: Union[str, int]) -> Optional[Dict[str, Any]]:
+    headings = _extract_markdown_headings(text)
+    if not headings:
+        return None
+    target: Optional[Dict[str, Any]] = None
+    if isinstance(section, int) or (isinstance(section, str) and section.strip().isdigit()):
+        idx = int(section)
+        if 0 <= idx < len(headings):
+            target = headings[idx]
+    else:
+        needle = str(section).strip().casefold()
+        if needle:
+            target = next((h for h in headings if h["title"].casefold() == needle), None)
+            if target is None:
+                target = next((h for h in headings if needle in h["title"].casefold()), None)
+    if target is None:
+        return None
+    start = target["start_offset"]
+    end = len(text)
+    for h in headings[target["index"] + 1:]:
+        if h["level"] <= target["level"]:
+            end = h["start_offset"]
+            break
+    return {
+        "index": target["index"],
+        "level": target["level"],
+        "heading": target["title"],
+        "content": text[start:end].rstrip(),
+        "start_offset": start,
+        "end_offset": end,
+    }
+
+
+def _build_bounded_snippet(
+    text: str,
+    query: Optional[str],
+    max_chars: int,
+    headings: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    if not text:
+        return {"text": "", "matched": False, "offset": 0, "length": 0, "heading": None, "truncated": False}
+    hlist = headings if headings is not None else []
+    q = (query or "").strip()
+    if q:
+        pos = text.casefold().find(q.casefold())
+        if pos >= 0:
+            half = max(0, (max_chars - len(q)) // 2)
+            start = max(0, pos - half)
+            end = min(len(text), start + max_chars)
+            if end - start < max_chars and start > 0:
+                start = max(0, end - max_chars)
+            chunk = text[start:end]
+            active_heading = None
+            for h in hlist:
+                if h["start_offset"] <= pos:
+                    active_heading = h["title"]
+                else:
+                    break
+            return {
+                "text": chunk,
+                "matched": True,
+                "offset": start,
+                "length": len(chunk),
+                "heading": active_heading,
+                "truncated": len(text) > len(chunk),
+            }
+    chunk = text[:max_chars]
+    return {
+        "text": chunk,
+        "matched": False,
+        "offset": 0,
+        "length": len(chunk),
+        "heading": hlist[0]["title"] if hlist else None,
+        "truncated": len(text) > len(chunk),
+    }
+
+
+def _title_field_id(schema: Dict[str, Any]) -> Optional[str]:
+    fields = [f for f in schema.get("fields", []) if not f.get("archived")]
+    by_role = [f["id"] for f in fields if f.get("role") == "title"]
+    if len(by_role) == 1:
+        return by_role[0]
+    by_type = [f["id"] for f in fields if f.get("type") == "text"]
+    if len(by_type) == 1:
+        return by_type[0]
+    return None
+
+
+def _compact_dataset_record(
+    resource: str,
+    schema: Dict[str, Any],
+    record: Dict[str, Any],
+    *,
+    body_text: Optional[str] = None,
+    query: Optional[str] = None,
+    snippet_chars: int = 180,
+    selected_fields: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    raw_fields = dict(record.get("fields") or {})
+    title_fid = _title_field_id(schema)
+    title = raw_fields.get(title_fid) if title_fid else None
+
+    body_fid: Optional[str] = None
+    if schema.get("storage_kind") == "documents":
+        body_fid = _body_field_id(schema)
+    else:
+        md = [f["id"] for f in schema.get("fields", []) if f.get("type") == "markdown" or f.get("role") == "body"]
+        if len(md) == 1:
+            body_fid = md[0]
+
+    if body_text is None and body_fid and isinstance(raw_fields.get(body_fid), str):
+        body_text = raw_fields[body_fid]
+
+    allow_set = set(selected_fields) if selected_fields is not None else None
+    compact_fields: Dict[str, Any] = {}
+    for k, v in raw_fields.items():
+        if k == body_fid:
+            continue
+        if allow_set is not None and k not in allow_set:
+            continue
+        if isinstance(v, str) and len(v) > snippet_chars:
+            compact_fields[k] = v[:snippet_chars]
+        else:
+            compact_fields[k] = v
+
+    headings: List[Dict[str, Any]] = []
+    body_length = 0
+    if body_text is not None:
+        headings = _extract_markdown_headings(body_text)
+        snip = _build_bounded_snippet(body_text, query, snippet_chars, headings)
+        body_length = len(body_text)
+    else:
+        fallback_parts = [str(v) for k, v in raw_fields.items() if isinstance(v, str) and v.strip()]
+        joined = " | ".join(fallback_parts)
+        snip = _build_bounded_snippet(joined, query, snippet_chars, [])
+        body_length = len(joined)
+
+    source: Dict[str, Any] = {
+        "resource": resource,
+        "id": record["id"],
+        "revision": int(record.get("revision") or 1),
+    }
+    if record.get("body_file"):
+        source["body_file"] = record["body_file"]
+
+    return {
+        "id": record["id"],
+        "title": title,
+        "revision": int(record.get("revision") or 1),
+        "created_at": record.get("created_at"),
+        "updated_at": record.get("updated_at"),
+        "source": source,
+        "fields": compact_fields,
+        "snippet": snip["text"],
+        "snippet_match": snip["matched"],
+        "snippet_offset": snip["offset"],
+        "snippet_heading": snip["heading"],
+        "headings": [{"index": h["index"], "level": h["level"], "title": h["title"]} for h in headings[:20]],
+        "body_length": body_length,
+        "truncated": bool(snip["truncated"] or body_length > snippet_chars),
+    }
 
 
 def _sha256_text(text: str) -> str:
@@ -873,6 +1064,13 @@ class DatasetStore:
             self._commit_files_locked(ds_dir, {"schema.json": schema_text})
             return {"ok": True, "resource": resource, "schema_version": next_schema["version"], "schema": next_schema}
 
+    def _read_doc_body_text(self, ds_dir: Path, record: Dict[str, Any]) -> str:
+        rel = record.get("body_file") or f"docs/{record['id']}.md"
+        doc_path = ds_dir / rel
+        if doc_path.is_symlink() or (ds_dir / "docs").is_symlink():
+            raise DatasetError("path_escape", 403, path=str(doc_path))
+        return doc_path.read_text(encoding="utf-8") if doc_path.is_file() else ""
+
     def read(
         self,
         dataset_id: str,
@@ -883,11 +1081,32 @@ class DatasetStore:
         q: Optional[str] = None,
         offset: int = 0,
         limit: Optional[int] = None,
+        view: str = "full",
+        snippet_chars: int = 180,
+        max_bytes: Optional[int] = None,
+        section: Optional[Union[str, int]] = None,
+        fields: Optional[List[str]] = None,
+        after_id: Optional[str] = None,
+        expected_dataset_revision: Optional[int] = None,
     ) -> Dict[str, Any]:
+        if view not in ("full", "compact"):
+            raise DatasetError("validation_failed", 422, field="view", message="view 必须为 full 或 compact")
+        if type(snippet_chars) is not int or not (40 <= snippet_chars <= 1000):
+            raise DatasetError("validation_failed", 422, field="snippet_chars", message="snippet_chars 必须在 40..1000 之间")
+        if max_bytes is not None and (type(max_bytes) is not int or not (512 <= max_bytes <= 65536)):
+            raise DatasetError("validation_failed", 422, field="max_bytes", message="max_bytes 必须在 512..65536 之间")
+        if section is not None and record_id is None:
+            raise DatasetError("validation_failed", 422, field="section", message="section 仅支持按 id 单条读回")
+
         ds_dir = self._existing_dir(dataset_id)
         resource = RESOURCE_PREFIX + dataset_id
         with self._locked(ds_dir, exclusive=False):
             schema = _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
+            known_fids = {f["id"] for f in schema["fields"]}
+            if fields is not None:
+                if not isinstance(fields, list) or any(not isinstance(f, str) or f not in known_fids for f in fields):
+                    raise DatasetError("validation_failed", 422, field="fields", message="fields 包含未定义字段")
+
             rec_doc = _read_json_file(ds_dir / "records.json", resource)
             if schema["storage_kind"] == "append_log":
                 records = self._load_entries(ds_dir, resource)
@@ -896,46 +1115,434 @@ class DatasetStore:
                 if not isinstance(records, list):
                     raise DatasetError("resource_corrupt", 500, resource=resource, message="records 必须是数组")
             dataset_revision = int(rec_doc.get("dataset_revision") or 0)
+            rev_meta: Dict[str, Any] = {}
+            if expected_dataset_revision is not None:
+                rev_meta["revision_changed"] = int(expected_dataset_revision) != dataset_revision
 
             if record_id is not None:
                 record = next((r for r in records if r.get("id") == record_id), None)
                 if record is None:
                     raise DatasetError("record_not_found", 404, resource=resource, id=record_id)
+                if section is not None:
+                    if schema["storage_kind"] == "documents":
+                        body_text = self._read_doc_body_text(ds_dir, record)
+                    else:
+                        md = [f["id"] for f in schema["fields"] if f.get("type") == "markdown" or f.get("role") == "body"]
+                        body_text = str((record.get("fields") or {}).get(md[0]) or "") if md else ""
+                    sec = _extract_markdown_section(body_text, section)
+                    if sec is None:
+                        raise DatasetError("section_not_found", 404, resource=resource, id=record_id, section=section)
+                    return {
+                        "ok": True,
+                        "resource": resource,
+                        "id": record_id,
+                        "revision": int(record["revision"]),
+                        "dataset_revision": dataset_revision,
+                        **rev_meta,
+                        "data": {
+                            "id": record_id,
+                            "revision": int(record["revision"]),
+                            "source": {
+                                "resource": resource,
+                                "id": record_id,
+                                "revision": int(record["revision"]),
+                                **({"body_file": record["body_file"]} if record.get("body_file") else {}),
+                            },
+                            "section_index": sec["index"],
+                            "section_level": sec["level"],
+                            "section_heading": sec["heading"],
+                            "section_content": sec["content"],
+                        },
+                    }
+                if view == "compact":
+                    body_text = self._read_doc_body_text(ds_dir, record) if schema["storage_kind"] == "documents" else None
+                    compact = _compact_dataset_record(
+                        resource,
+                        schema,
+                        record,
+                        body_text=body_text,
+                        query=q,
+                        snippet_chars=snippet_chars,
+                        selected_fields=fields,
+                    )
+                    return {
+                        "ok": True,
+                        "resource": resource,
+                        "id": record_id,
+                        "revision": int(record["revision"]),
+                        "dataset_revision": dataset_revision,
+                        "view": "compact",
+                        **rev_meta,
+                        "data": compact,
+                    }
                 if schema["storage_kind"] == "documents":
                     record = self._hydrate_doc_record(ds_dir, record, _body_field_id(schema), include_body=True)
+                if fields is not None:
+                    record = json.loads(json.dumps(record))
+                    record["fields"] = {k: v for k, v in (record.get("fields") or {}).items() if k in fields}
                 return {
                     "ok": True,
                     "resource": resource,
                     "id": record_id,
                     "revision": int(record["revision"]),
                     "dataset_revision": dataset_revision,
+                    **rev_meta,
                     "data": record,
                 }
 
-            if schema["storage_kind"] == "documents" and q and q.strip():
+            doc_bodies: Dict[str, str] = {}
+            if schema["storage_kind"] == "documents" and (q and q.strip() or view == "compact"):
                 body_field = _body_field_id(schema)
-                hydrated = [self._hydrate_doc_record(ds_dir, r, body_field, include_body=True) for r in records]
-                filtered = self._filter_records(hydrated, filter_map, q)
+                if view == "compact":
+                    # Read markdown bodies strictly for matching & bounded snippet generation; never return full bodies.
+                    candidates: List[Dict[str, Any]] = []
+                    for r in records:
+                        btxt = self._read_doc_body_text(ds_dir, r)
+                        doc_bodies[r["id"]] = btxt
+                        if q and q.strip():
+                            needle = q.strip().casefold()
+                            in_meta = any(
+                                (isinstance(val, str) and needle in val.casefold())
+                                or (isinstance(val, list) and any(isinstance(t, str) and needle in t.casefold() for t in val))
+                                for val in (r.get("fields") or {}).values()
+                            )
+                            if not in_meta and needle not in btxt.casefold():
+                                continue
+                        candidates.append(r)
+                    filtered = self._filter_records(candidates, filter_map, None)
+                else:
+                    hydrated = [self._hydrate_doc_record(ds_dir, r, body_field, include_body=True) for r in records]
+                    filtered = self._filter_records(hydrated, filter_map, q)
             else:
                 filtered = self._filter_records(records, filter_map, q)
             filtered = self._sort_records(filtered, sort)
 
         total = len(filtered)
-        eff_offset = max(0, int(offset or 0))
+        if after_id is not None:
+            idx = next((i for i, r in enumerate(filtered) if r.get("id") == after_id), None)
+            if idx is not None:
+                start_idx = idx + 1
+            elif not sort or (len(sort) == 1 and sort[0].get("field") == "id" and str(sort[0].get("dir", "asc")).lower() == "asc"):
+                start_idx = next((i for i, r in enumerate(filtered) if str(r.get("id") or "") > after_id), total)
+            else:
+                start_idx = max(0, int(offset or 0))
+        else:
+            start_idx = max(0, int(offset or 0))
+
         eff_limit = max(1, min(500, int(limit))) if limit is not None else total or 50
-        page = filtered[eff_offset: eff_offset + eff_limit]
+        window = filtered[start_idx: start_idx + eff_limit]
+
+        if view == "compact":
+            projected = [
+                _compact_dataset_record(
+                    resource,
+                    schema,
+                    r,
+                    body_text=doc_bodies.get(r["id"]),
+                    query=q,
+                    snippet_chars=snippet_chars,
+                    selected_fields=fields,
+                )
+                for r in window
+            ]
+        elif fields is not None:
+            projected = []
+            for r in window:
+                rc = json.loads(json.dumps(r))
+                rc["fields"] = {k: v for k, v in (rc.get("fields") or {}).items() if k in fields}
+                projected.append(rc)
+        else:
+            projected = window
+
+        eff_max_bytes = max_bytes if max_bytes is not None else (8192 if view == "compact" else None)
+        byte_truncated = False
+        if eff_max_bytes is not None:
+            budgeted: List[Dict[str, Any]] = []
+            used_bytes = 0
+            for item in projected:
+                ib = _utf8_bytes(item)
+                if budgeted and used_bytes + ib > eff_max_bytes:
+                    byte_truncated = True
+                    break
+                if not budgeted and ib > eff_max_bytes:
+                    byte_truncated = True
+                    break
+                budgeted.append(item)
+                used_bytes += ib
+            page = budgeted
+        else:
+            page = projected
+
+        has_more = (start_idx + len(page)) < total
+        truncated = byte_truncated or has_more
+        data_out: Dict[str, Any] = {
+            "records": page,
+            "total": total,
+            "offset": start_idx,
+            "limit": eff_limit,
+            "has_more": has_more,
+            "truncated": truncated,
+        }
+        if view == "compact" or truncated:
+            data_out["continuation"] = (
+                {
+                    "offset": start_idx + len(page),
+                    "after_id": page[-1]["id"] if page else after_id,
+                    "limit": eff_limit,
+                    "dataset_revision": dataset_revision,
+                }
+                if truncated
+                else None
+            )
         return {
             "ok": True,
             "resource": resource,
             "dataset_revision": dataset_revision,
-            "data": {
-                "records": page,
-                "total": total,
-                "offset": eff_offset,
-                "limit": eff_limit,
-                "has_more": eff_offset + len(page) < total,
-            },
+            **({"view": view} if view != "full" else {}),
+            **rev_meta,
+            "data": data_out,
         }
+
+    def relations(
+        self,
+        dataset_id: str,
+        record_id: str,
+        principal: Principal,
+        *,
+        direction: str = "both",
+        depth: int = 1,
+        target_resources: Optional[List[str]] = None,
+        limit_per_relation: int = 5,
+        offset: int = 0,
+        after_id: Optional[str] = None,
+        sort: Optional[List[Dict[str, str]]] = None,
+        max_bytes: int = 8192,
+        snippet_chars: int = 180,
+        include_aggregates: bool = True,
+        expected_dataset_revision: Optional[int] = None,
+    ) -> Dict[str, Any]:
+        """Read-only one-hop forward and reverse relations with per-endpoint auth."""
+        source_resource = RESOURCE_PREFIX + dataset_id
+        if "write_only" in principal.permissions or not principal.allows("read", source_resource):
+            raise DatasetError("forbidden", 403, resource=source_resource)
+        if direction not in ("forward", "reverse", "both"):
+            raise DatasetError("validation_failed", 422, field="direction", message="direction 必须为 forward, reverse 或 both")
+        if type(depth) is not int or depth != 1:
+            raise DatasetError("validation_failed", 422, field="depth", message="首轮关系查询仅支持 depth=1")
+        if type(limit_per_relation) is not int or not (1 <= limit_per_relation <= 50):
+            raise DatasetError("validation_failed", 422, field="limit_per_relation", message="limit_per_relation 必须在 1..50 之间")
+        if type(offset) is not int or offset < 0:
+            raise DatasetError("validation_failed", 422, field="offset", message="offset 不能为负数")
+        if type(max_bytes) is not int or not (512 <= max_bytes <= 32768):
+            raise DatasetError("validation_failed", 422, field="max_bytes", message="max_bytes 必须在 512..32768 之间")
+        if type(snippet_chars) is not int or not (40 <= snippet_chars <= 1000):
+            raise DatasetError("validation_failed", 422, field="snippet_chars", message="snippet_chars 必须在 40..1000 之间")
+
+        ds_dir = self._existing_dir(dataset_id)
+        with self._locked(ds_dir, exclusive=False):
+            source_schema = _validate_schema_definition(_read_json_file(ds_dir / "schema.json", source_resource))
+            rec_doc = _read_json_file(ds_dir / "records.json", source_resource)
+            if source_schema["storage_kind"] == "append_log":
+                source_records = self._load_entries(ds_dir, source_resource)
+            else:
+                source_records = rec_doc.get("records")
+                if not isinstance(source_records, list):
+                    raise DatasetError("resource_corrupt", 500, resource=source_resource, message="records 必须是数组")
+            source_ds_rev = int(rec_doc.get("dataset_revision") or 0)
+            source_record = next((r for r in source_records if r.get("id") == record_id), None)
+            if source_record is None:
+                raise DatasetError("record_not_found", 404, resource=source_resource, id=record_id)
+            source_body = self._read_doc_body_text(ds_dir, source_record) if source_schema["storage_kind"] == "documents" else None
+
+        source_compact = _compact_dataset_record(
+            source_resource,
+            source_schema,
+            source_record,
+            body_text=source_body,
+            snippet_chars=snippet_chars,
+        )
+
+        target_filter = set(target_resources) if target_resources else None
+        remaining_bytes = max_bytes
+        forward_items: List[Dict[str, Any]] = []
+        reverse_items: List[Dict[str, Any]] = []
+        global_truncated = False
+
+        if direction in ("forward", "both"):
+            for fdef in source_schema["fields"]:
+                if fdef.get("archived") or fdef.get("type") != "ref" or not fdef.get("ref_target"):
+                    continue
+                target_res = str(fdef["ref_target"])
+                if target_filter is not None and target_res not in target_filter:
+                    continue
+                if not principal.allows("read", target_res):
+                    continue
+                ref_val = (source_record.get("fields") or {}).get(fdef["id"])
+                if not ref_val:
+                    continue
+                try:
+                    target_id = parse_dataset_id(target_res)
+                    target_dir = self._existing_dir(target_id)
+                except DatasetError:
+                    continue
+                with self._locked(target_dir, exclusive=False):
+                    t_schema = _validate_schema_definition(_read_json_file(target_dir / "schema.json", target_res))
+                    t_doc = _read_json_file(target_dir / "records.json", target_res)
+                    t_rows = self._load_entries(target_dir, target_res) if t_schema["storage_kind"] == "append_log" else (t_doc.get("records") or [])
+                    t_ds_rev = int(t_doc.get("dataset_revision") or 0)
+                    t_rec = next((r for r in t_rows if r.get("id") == str(ref_val)), None)
+                    t_body = self._read_doc_body_text(target_dir, t_rec) if (t_rec and t_schema["storage_kind"] == "documents") else None
+
+                if t_rec is None:
+                    entry = {
+                        "field": fdef["id"],
+                        "role": fdef.get("role"),
+                        "target_resource": target_res,
+                        "target_id": str(ref_val),
+                        "target_dataset_revision": t_ds_rev,
+                        "status": "missing",
+                    }
+                else:
+                    entry = {
+                        "field": fdef["id"],
+                        "role": fdef.get("role"),
+                        "target_resource": target_res,
+                        "target_id": str(ref_val),
+                        "target_dataset_revision": t_ds_rev,
+                        "status": "ok",
+                        "record": _compact_dataset_record(
+                            target_res,
+                            t_schema,
+                            t_rec,
+                            body_text=t_body,
+                            snippet_chars=snippet_chars,
+                        ),
+                    }
+                eb = _utf8_bytes(entry)
+                if remaining_bytes - eb < 0 and forward_items:
+                    global_truncated = True
+                    break
+                remaining_bytes = max(0, remaining_bytes - eb)
+                forward_items.append(entry)
+
+        if direction in ("reverse", "both") and self.datasets_dir.exists() and not self.datasets_dir.is_symlink():
+            rev_sort = sort or [{"field": "created_at", "dir": "desc"}, {"field": "id", "dir": "desc"}]
+            for entry_dir in sorted(self.datasets_dir.iterdir()):
+                if entry_dir.name.startswith(".") or not entry_dir.is_dir() or entry_dir.is_symlink():
+                    continue
+                if not (entry_dir / "schema.json").is_file() or not DATASET_ID_RE.fullmatch(entry_dir.name):
+                    continue
+                child_res = RESOURCE_PREFIX + entry_dir.name
+                if target_filter is not None and child_res not in target_filter:
+                    continue
+                # Enforce endpoint read authorization before reading any child data.
+                if not principal.allows("read", child_res):
+                    continue
+                try:
+                    with self._locked(entry_dir, exclusive=False):
+                        c_schema = _validate_schema_definition(_read_json_file(entry_dir / "schema.json", child_res))
+                        ref_fields = [
+                            f for f in c_schema["fields"]
+                            if not f.get("archived") and f.get("type") == "ref" and f.get("ref_target") == source_resource
+                        ]
+                        if not ref_fields:
+                            continue
+                        c_doc = _read_json_file(entry_dir / "records.json", child_res)
+                        c_rows = self._load_entries(entry_dir, child_res) if c_schema["storage_kind"] == "append_log" else (c_doc.get("records") or [])
+                        c_ds_rev = int(c_doc.get("dataset_revision") or 0)
+                        c_bodies: Dict[str, str] = {}
+                        matched_rows = [
+                            r for r in c_rows
+                            if any((r.get("fields") or {}).get(rf["id"]) == record_id for rf in ref_fields)
+                        ]
+                        sorted_rows = self._sort_records(matched_rows, rev_sort)
+                        total_count = len(sorted_rows)
+
+                        if after_id is not None:
+                            idx = next((i for i, r in enumerate(sorted_rows) if r.get("id") == after_id), None)
+                            start_idx = (idx + 1) if idx is not None else offset
+                        else:
+                            start_idx = offset
+                        window = sorted_rows[start_idx: start_idx + limit_per_relation]
+                        if c_schema["storage_kind"] == "documents":
+                            for r in window:
+                                c_bodies[r["id"]] = self._read_doc_body_text(entry_dir, r)
+                except DatasetError:
+                    continue
+
+                agg_summary: Optional[Dict[str, Any]] = None
+                if include_aggregates:
+                    agg_summary = {"total": total_count}
+                    completed_fields = [
+                        f["id"] for f in c_schema["fields"]
+                        if not f.get("archived") and f.get("role") == "completed" and f.get("type") == "boolean"
+                    ]
+                    if len(completed_fields) == 1:
+                        cf = completed_fields[0]
+                        done_cnt = sum(1 for r in matched_rows if (r.get("fields") or {}).get(cf) is True)
+                        agg_summary["completed_count"] = done_cnt
+                        agg_summary["incomplete_count"] = total_count - done_cnt
+
+                items_out: List[Dict[str, Any]] = []
+                rel_byte_truncated = False
+                for r in window:
+                    comp = _compact_dataset_record(
+                        child_res,
+                        c_schema,
+                        r,
+                        body_text=c_bodies.get(r["id"]),
+                        snippet_chars=snippet_chars,
+                    )
+                    cb = _utf8_bytes(comp)
+                    if items_out and remaining_bytes - cb < 0:
+                        rel_byte_truncated = True
+                        global_truncated = True
+                        break
+                    remaining_bytes = max(0, remaining_bytes - cb)
+                    items_out.append(comp)
+
+                has_more = (start_idx + len(items_out)) < total_count
+                rel_truncated = rel_byte_truncated or has_more
+                rel_entry: Dict[str, Any] = {
+                    "resource": child_res,
+                    "label": c_schema["label"],
+                    "dataset_revision": c_ds_rev,
+                    "via_fields": [rf["id"] for rf in ref_fields],
+                    "total_count": total_count,
+                    "returned_count": len(items_out),
+                    "has_more": has_more,
+                    "truncated": rel_truncated,
+                    "continuation": (
+                        {
+                            "offset": start_idx + len(items_out),
+                            "after_id": items_out[-1]["id"] if items_out else after_id,
+                            "limit": limit_per_relation,
+                            "dataset_revision": c_ds_rev,
+                        }
+                        if rel_truncated
+                        else None
+                    ),
+                    "records": items_out,
+                }
+                if agg_summary is not None:
+                    rel_entry["aggregates"] = agg_summary
+                reverse_items.append(rel_entry)
+
+        out: Dict[str, Any] = {
+            "ok": True,
+            "resource": source_resource,
+            "id": record_id,
+            "dataset_revision": source_ds_rev,
+            "depth": depth,
+            "direction": direction,
+            "truncated": global_truncated,
+            "source": source_compact,
+            "forward": forward_items,
+            "reverse": reverse_items,
+        }
+        if expected_dataset_revision is not None:
+            out["revision_changed"] = int(expected_dataset_revision) != source_ds_rev
+        return out
 
     def aggregate(
         self,

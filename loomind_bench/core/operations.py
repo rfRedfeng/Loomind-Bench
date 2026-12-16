@@ -91,9 +91,13 @@ class OperationService:
                 if not isinstance(opts.get("filter", {}), dict) or not isinstance(opts.get("q", ""), str):
                     return _error("validation_failed", 422, message="filter 应为对象，q 应为文本")
                 if type(opts.get("offset", 0)) is not int or opts.get("offset", 0) < 0 or (
-                    "limit" in opts and (type(opts["limit"]) is not int or not 1 <= opts["limit"] <= 500)
+                    "limit" in opts and opts["limit"] is not None and (type(opts["limit"]) is not int or not 1 <= opts["limit"] <= 500)
                 ):
                     return _error("validation_failed", 422, message="分页参数无效")
+                if "expected_dataset_revision" in opts and opts["expected_dataset_revision"] is not None and type(opts["expected_dataset_revision"]) is not int:
+                    return _error("validation_failed", 422, field="expected_dataset_revision", message="expected_dataset_revision 必须是整数")
+                if "after_id" in opts and opts["after_id"] is not None and not isinstance(opts["after_id"], str):
+                    return _error("validation_failed", 422, field="after_id", message="after_id 必须是字符串")
                 return store.read(
                     dataset_id,
                     record_id=request.get("id"),
@@ -102,6 +106,43 @@ class OperationService:
                     q=opts.get("q") if isinstance(opts.get("q"), str) else None,
                     offset=int(opts.get("offset") or 0),
                     limit=opts.get("limit"),
+                    view=str(opts.get("view") or "full"),
+                    snippet_chars=opts.get("snippet_chars", 180),
+                    max_bytes=opts.get("max_bytes"),
+                    section=opts.get("section"),
+                    fields=opts.get("fields"),
+                    after_id=opts.get("after_id"),
+                    expected_dataset_revision=opts.get("expected_dataset_revision"),
+                )
+            if operation == "relations":
+                rec_id = request.get("id")
+                if not isinstance(rec_id, str) or not rec_id.strip():
+                    return _error("validation_failed", 422, field="id", message="relations 必须提供目标记录 id")
+                params = request.get("data")
+                if params is not None and not isinstance(params, dict):
+                    return _error("validation_failed", 422, message="relations data 必须是对象")
+                opts = params or {}
+                if "target_resources" in opts and opts["target_resources"] is not None and not isinstance(opts["target_resources"], list):
+                    return _error("validation_failed", 422, field="target_resources", message="target_resources 必须是数组")
+                if "include_aggregates" in opts and type(opts["include_aggregates"]) is not bool:
+                    return _error("validation_failed", 422, field="include_aggregates", message="include_aggregates 必须是布尔值")
+                if "expected_dataset_revision" in opts and opts["expected_dataset_revision"] is not None and type(opts["expected_dataset_revision"]) is not int:
+                    return _error("validation_failed", 422, field="expected_dataset_revision", message="expected_dataset_revision 必须是整数")
+                return store.relations(
+                    dataset_id,
+                    rec_id.strip(),
+                    principal,
+                    direction=str(opts.get("direction") or "both"),
+                    depth=opts.get("depth", 1),
+                    target_resources=opts.get("target_resources"),
+                    limit_per_relation=opts.get("limit_per_relation", 5),
+                    offset=opts.get("offset", 0),
+                    after_id=opts.get("after_id"),
+                    sort=opts.get("sort") if isinstance(opts.get("sort"), list) else None,
+                    max_bytes=opts.get("max_bytes", 8192),
+                    snippet_chars=opts.get("snippet_chars", 180),
+                    include_aggregates=opts.get("include_aggregates", True),
+                    expected_dataset_revision=opts.get("expected_dataset_revision"),
                 )
             if operation == "aggregate":
                 params = request.get("data")

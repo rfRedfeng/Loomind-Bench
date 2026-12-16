@@ -243,6 +243,17 @@ class DatasetCapabilityAdapter:
                 "resource_id": resource_id,
                 "operation": "read",
             },
+            "compact_read": {
+                "tool": "loomind_data",
+                "resource_id": resource_id,
+                "operation": "read",
+                "data": {"view": "compact"},
+            },
+            "relations": {
+                "tool": "loomind_data",
+                "resource_id": resource_id,
+                "operation": "relations",
+            },
             "aggregate": {
                 "tool": "loomind_data",
                 "resource_id": resource_id,

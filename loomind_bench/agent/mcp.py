@@ -465,8 +465,11 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
         Call with resource_id="*" and operation="list" to list permitted raw resources, or prefer
         loomind_app(action="discover", view="catalog") to inspect self-describing capabilities and
         read_entrypoint contracts. Use operation="describe" for schema, "read" to fetch records or
-        projections (usage returns data.projections.today_tokens / total_tokens / today_cost), and
-        resource-specific write operations for changes. Writes return revision and idempotent receipt.
+        projections (for datasets, pass data={"view": "compact", "q": ...} for bounded snippets or
+        id=... with data={"section": ...} for on-demand section readback; usage returns
+        data.projections.today_tokens / total_tokens / today_cost), "relations" with id=... to
+        expand authorized one-hop forward/reverse relations, and resource-specific write operations
+        for changes. Writes return revision and idempotent receipt.
         """
         request = {
             "operation": operation, "collection": collection, "id": id,

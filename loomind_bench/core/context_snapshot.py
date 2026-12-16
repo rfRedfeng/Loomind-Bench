@@ -4,6 +4,7 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+from loomind_bench.core.datasets import is_dataset_resource
 from loomind_bench.core.identity import Principal
 from loomind_bench.core.operations import OperationService
 from loomind_bench.core.resources import list_resources
@@ -130,6 +131,37 @@ def build_context(db, page_store, principal: Principal, *, mode: str = "summary"
     readable = {item["id"] for item in service.definitions(principal)["resources"]}
     if resource_id and resource_id not in readable:
         raise ContextAccessError("forbidden_resource", 403)
+
+    if resource_id and is_dataset_resource(resource_id):
+        req_data: dict[str, Any] = {"offset": offset, "limit": limit}
+        if mode == "summary":
+            req_data["view"] = "compact"
+        result = service.execute(resource_id, {"operation": "read", "data": req_data}, principal, source="context")
+        if result.get("ok"):
+            ds_payload = _safe(result.get("data"))
+            ds_entry: dict[str, Any] = {
+                "dataset_revision": result.get("dataset_revision"),
+                "data": ds_payload,
+            }
+        else:
+            ds_entry = {"unavailable": {"reason": result.get("reason", "read_failed"), "retry": f"GET /api/v1/data/{resource_id}"}}
+        return {
+            "schema_version": "1.0",
+            "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "mode": mode,
+            "authorization": {
+                "scope": "Only resources granted to the authenticated principal are included.",
+                "resource_ids": [resource_id],
+                "pages_included": False,
+            },
+            "resources": {resource_id: ds_entry},
+            "omissions": {
+                "unauthorized": "Resources outside the principal's grants are omitted.",
+                "sensitive_fields": "Credentials and deployment paths are excluded.",
+                "pagination": "Array resources are paged; use resource=<id> and offset=next_offset to continue.",
+                "schedule_details": "Full mode retains schedule notes, time zones and sources.",
+            },
+        }
 
     context_resources: list[str] = []
     for spec in list_resources():

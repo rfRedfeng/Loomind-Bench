@@ -112,10 +112,72 @@ class DataClient:
     def describe(self, resource_id: str) -> dict[str, Any]:
         return self._client._request("GET", f"/api/v1/data/{quote(resource_id, safe='')}/definition")
 
-    def read(self, resource_id: str, *, collection: str | None = None,
-             id: str | None = None, slug: str | None = None) -> dict[str, Any]:
-        return self._client._request("GET", f"/api/v1/data/{quote(resource_id, safe='')}",
-                                     query={"collection": collection, "id": id, "slug": slug})
+    def read(
+        self,
+        resource_id: str,
+        *,
+        collection: str | None = None,
+        id: str | None = None,
+        slug: str | None = None,
+        q: str | None = None,
+        offset: int | None = None,
+        limit: int | None = None,
+        view: str | None = None,
+        snippet_chars: int | None = None,
+        max_bytes: int | None = None,
+        section: str | int | None = None,
+        after_id: str | None = None,
+        fields: list[str] | tuple[str, ...] | None = None,
+    ) -> dict[str, Any]:
+        return self._client._request(
+            "GET",
+            f"/api/v1/data/{quote(resource_id, safe='')}",
+            query={
+                "collection": collection,
+                "id": id,
+                "slug": slug,
+                "q": q,
+                "offset": offset,
+                "limit": limit,
+                "view": view,
+                "snippet_chars": snippet_chars,
+                "max_bytes": max_bytes,
+                "section": str(section) if section is not None else None,
+                "after_id": after_id,
+                "fields": ",".join(fields) if fields else None,
+            },
+        )
+
+    def relations(
+        self,
+        resource_id: str,
+        id: str,
+        *,
+        direction: str = "both",
+        depth: int = 1,
+        target_resources: list[str] | tuple[str, ...] | None = None,
+        limit_per_relation: int = 5,
+        offset: int = 0,
+        after_id: str | None = None,
+        max_bytes: int = 8192,
+        snippet_chars: int = 180,
+        include_aggregates: bool = True,
+    ) -> dict[str, Any]:
+        return self._client._request(
+            "GET",
+            f"/api/v1/data/{quote(resource_id, safe='')}/records/{quote(id, safe='')}/relations",
+            query={
+                "direction": direction,
+                "depth": depth,
+                "target_resources": ",".join(target_resources) if target_resources else None,
+                "limit_per_relation": limit_per_relation,
+                "offset": offset,
+                "after_id": after_id,
+                "max_bytes": max_bytes,
+                "snippet_chars": snippet_chars,
+                "include_aggregates": str(include_aggregates).lower(),
+            },
+        )
 
     def create(self, resource_id: str, *, collection: str | None = None, data: dict[str, Any],
                request_id: str | None = None) -> dict[str, Any]:

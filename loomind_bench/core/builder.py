@@ -75,6 +75,39 @@ FUNCTIONAL_COMPONENTS: Dict[str, Dict[str, Any]] = {
     },
 }
 
+USAGE_PROJECTION_META: Dict[str, Dict[str, str]] = {
+    "today_tokens": {
+        "label": "今日 Token 用量",
+        "unit": "tokens",
+        "time_window": "today",
+    },
+    "total_tokens": {
+        "label": "累计 Token 用量",
+        "unit": "tokens",
+        "time_window": "cumulative",
+    },
+    "today_cost": {
+        "label": "今日费用",
+        "unit": "USD",
+        "time_window": "today",
+    },
+}
+
+
+def _parse_projection_source(raw_source: str, raw_projection: Any = None) -> Optional[tuple[str, str]]:
+    src = str(raw_source or "").strip()
+    if src.startswith("usage:projection:"):
+        proj_key = src.split(":", 2)[2]
+        if proj_key not in USAGE_PROJECTION_META:
+            raise BuilderError("invalid_projection", 422, source=raw_source, projection=proj_key, message=f"未知用量投影: {proj_key!r}")
+        return ("usage", proj_key)
+    if src == "usage":
+        proj_key = str(raw_projection or "").strip()
+        if not proj_key or proj_key not in USAGE_PROJECTION_META:
+            raise BuilderError("invalid_projection", 422, source=raw_source, projection=raw_projection, message=f"usage 来源必须指定合法 projection: {list(USAGE_PROJECTION_META)}")
+        return ("usage", proj_key)
+    return None
+
 
 class BuilderError(Exception):
     def __init__(self, reason: str, status: int, **details: Any):
@@ -142,6 +175,18 @@ class BuilderService:
 
     def _dataset_store(self) -> DatasetStore:
         return DatasetStore(self.datasets_dir)
+
+    def _usage_projection_contract(self, proj_key: str) -> Dict[str, Any]:
+        meta = USAGE_PROJECTION_META[proj_key]
+        cfg = getattr(self.db, "config", None)
+        module_enabled = bool(cfg.module_enabled("usage")) if cfg is not None and hasattr(cfg, "module_enabled") else True
+        return {
+            "capability_id": f"usage:projection:{proj_key}",
+            "api_version": "1",
+            "unit": meta["unit"],
+            "time_window": meta["time_window"],
+            "module_enabled": module_enabled,
+        }
 
     @contextlib.contextmanager
     def _builder_lock(self) -> Iterator[None]:
@@ -373,6 +418,58 @@ class BuilderService:
             raw_source = raw_view.get("source")
             if not isinstance(raw_source, str) or not raw_source:
                 raise BuilderError("validation_failed", 422, field=f"views[{idx}].source", message="视图必须指定 source")
+
+            proj_ref = _parse_projection_source(raw_source, raw_view.get("projection"))
+            if proj_ref is not None:
+                if vtype != "Metric":
+                    raise BuilderError("incompatible_component", 422, field=f"views[{idx}].type", type=vtype, source=raw_source, message="只读投影来源目前仅支持 Metric 组件")
+                _src_name, proj_key = proj_ref
+                if not principal.allows("read", "usage"):
+                    raise BuilderError("forbidden", 403, resource="usage", message="无权读取 usage 只读投影")
+                actions = raw_view.get("actions") if raw_view.get("actions") is not None else ["read"]
+                if not isinstance(actions, list) or any(a != "read" for a in actions):
+                    raise BuilderError("invalid_action", 422, field=f"views[{idx}].actions", actions=actions, message="只读投影仅支持 ['read'] 操作")
+                actions = list(dict.fromkeys(actions)) or ["read"]
+                permissions_required.add("usage:read")
+                datasets_reused.append(f"usage:projection:{proj_key}")
+                meta = USAGE_PROJECTION_META[proj_key]
+                heading = str(raw_view.get("heading") or raw_view.get("label") or meta["label"])
+                frame = str(raw_view.get("frame") or "card")
+                cap_id = f"usage:projection:{proj_key}"
+                props = {
+                    "heading": heading,
+                    "label": meta["label"],
+                    "source": "usage",
+                    "projection": proj_key,
+                    "capabilityId": cap_id,
+                    "unit": meta["unit"],
+                    "timeWindow": meta["time_window"],
+                    "frame": frame,
+                }
+                compiled_components.append({"id": vid, "type": "Metric", "props": props})
+                app_views.append({
+                    "id": vid,
+                    "type": "Metric",
+                    "heading": heading,
+                    "source": "usage",
+                    "source_kind": "projection",
+                    "capability_id": cap_id,
+                    "api_version": "1",
+                    "projection": proj_key,
+                    "actions": actions,
+                    "roles": {},
+                    "protected": False,
+                    "metric": {
+                        "op": "projection",
+                        "projection": proj_key,
+                        "label": meta["label"],
+                        "unit": meta["unit"],
+                        "time_window": meta["time_window"],
+                    },
+                })
+                layout_items.append({"id": vid, "h": 2})
+                continue
+
             source_rid = raw_source if is_dataset_resource(raw_source) else (RESOURCE_PREFIX + raw_source)
             if source_rid not in resolved_schemas:
                 if is_dataset_resource(source_rid) and (self.datasets_dir / source_rid[len(RESOURCE_PREFIX):] / "schema.json").exists():
@@ -416,6 +513,17 @@ class BuilderService:
             if vtype == "TaskList":
                 title_field = self._resolve_field_role(schema_fields, "title", "text", explicit_roles, vid)
                 completed_field = self._resolve_field_role(schema_fields, "completed", "boolean", explicit_roles, vid)
+                default_filter = raw_view.get("default_filter")
+                if default_filter is not None:
+                    if not isinstance(default_filter, dict) or not default_filter:
+                        raise BuilderError("validation_failed", 422, field=f"views[{idx}].default_filter", message="default_filter 必须是非空对象")
+                    active_fields = {f["id"]: f for f in schema_fields if not f.get("archived")}
+                    for fk, fv in default_filter.items():
+                        fdef = active_fields.get(fk)
+                        if fdef is None:
+                            raise BuilderError("unknown_field", 422, field=f"views[{idx}].default_filter.{fk}", message=f"筛选字段 {fk!r} 不存在或已归档")
+                        if fdef["type"] == "boolean" and type(fv) is not bool and not (isinstance(fv, dict) and set(fv) == {"eq"} and type(fv["eq"]) is bool):
+                            raise BuilderError("validation_failed", 422, field=f"views[{idx}].default_filter.{fk}", message=f"布尔字段 {fk!r} 筛选值必须为布尔值")
                 props: Dict[str, Any] = {
                     "heading": heading,
                     "source": source_rid,
@@ -424,8 +532,10 @@ class BuilderService:
                     "completedField": completed_field,
                     "frame": frame,
                 }
+                if default_filter is not None:
+                    props["defaultFilter"] = default_filter
                 roles_meta: Dict[str, Any] = {"title": title_field, "completed": completed_field}
-                view_extra: Dict[str, Any] = {}
+                view_extra: Dict[str, Any] = {"default_filter": default_filter} if default_filter is not None else {}
             elif vtype == "MasterDetail":
                 title_field = self._resolve_field_role(schema_fields, "title", "text", explicit_roles, vid)
                 md_fields = [f["id"] for f in schema_fields if f["type"] == "markdown"]
@@ -804,17 +914,86 @@ class BuilderService:
             "binding.json": binding_doc,
             "layout.json": layout_doc,
         }
+        source_contracts: Dict[str, str] = {
+            rid: _sha256(desc) for rid, desc in resolved_schemas.items() if rid in datasets_reused
+        }
+        warnings: List[str] = []
+        for item in datasets_reused:
+            if item.startswith("usage:projection:"):
+                proj_key = item.split(":", 2)[2]
+                contract = self._usage_projection_contract(proj_key)
+                source_contracts[item] = _sha256(contract)
+                if not contract["module_enabled"]:
+                    warnings.append(f"用量来源当前已停用，页面发布后 {item} 将显示为不可用")
+
+        overview_patch: Optional[Dict[str, Any]] = None
+        overview_diff: List[str] = []
+        pin_specs = spec.get("pin_to_overview")
+        if pin_specs is not None:
+            if not isinstance(pin_specs, list):
+                raise BuilderError("validation_failed", 422, field="pin_to_overview", message="pin_to_overview 必须是数组")
+            if pin_specs:
+                if not principal.allows("write", "page:overview"):
+                    raise BuilderError("forbidden", 403, resource="page:overview", message="无权修改总览页面")
+                ov_rev = page_editor.revision(self.pages_dir, "overview")
+                ov_p, ov_b, ov_l = self._load_page_state("overview")
+                existing_comps = list(ov_p.get("components") or [])
+                views_by_id = {v["id"]: v for v in app_views}
+                for p_idx, p_item in enumerate(pin_specs):
+                    target = p_item.get("target") if isinstance(p_item, dict) else p_item
+                    t_view = views_by_id.get(target)
+                    if t_view is None:
+                        raise BuilderError("unknown_target", 404, field=f"pin_to_overview[{p_idx}]", target=target, message=f"目标视图 {target!r} 不存在")
+                    if t_view.get("type") not in ("Metric", "ChartCard"):
+                        raise BuilderError("unsupported_pin_target", 422, target=target, message="目前仅支持将 Metric 或 ChartCard 视图固定到总览")
+                    if any(
+                        isinstance(c, dict) and c.get("type") == "ViewRef"
+                        and (c.get("props") or {}).get("targetApp") == app_id
+                        and (c.get("props") or {}).get("targetView") == target
+                        for c in existing_comps
+                    ):
+                        raise BuilderError("already_pinned", 409, target=target, message=f"视图 {app_id}.{target} 已固定到总览")
+                    default_ref = f"ref_{app_id}_{target}".replace("-", "_")[:40]
+                    ref_id = str((p_item.get("ref_id") if isinstance(p_item, dict) else None) or default_ref)
+                    if not APP_ID_RE.fullmatch(ref_id):
+                        raise BuilderError("validation_failed", 422, field="ref_id", message=f"无效引用 ID: {ref_id!r}")
+                    if any(isinstance(c, dict) and c.get("id") == ref_id for c in existing_comps):
+                        raise BuilderError("already_pinned", 409, ref_id=ref_id, message=f"总览组件 ID {ref_id!r} 已存在")
+                    ref_heading = str((p_item.get("heading") if isinstance(p_item, dict) else None) or t_view.get("heading") or label)
+                    existing_comps.append({
+                        "id": ref_id,
+                        "type": "ViewRef",
+                        "props": {
+                            "heading": ref_heading,
+                            "targetApp": app_id,
+                            "targetView": target,
+                            "frame": "card",
+                        },
+                    })
+                    pin_size = [6, 4] if t_view.get("type") == "ChartCard" else [4, 2]
+                    ov_l["desktop"] = regions.add_to_first_region(ov_l["desktop"], ref_id, size=pin_size)
+                    ov_l["mobile"] = regions.add_to_first_region(ov_l["mobile"], ref_id, size=pin_size)
+                    overview_diff.append(f"pin_to_overview:{target}->{ref_id}")
+                ov_p["components"] = existing_comps
+                overview_patch = {
+                    "expected_revision": ov_rev,
+                    "compiled_files": {"page.json": ov_p, "binding.json": ov_b, "layout.json": ov_l},
+                }
+
+        digest_input = {"app": compiled_files, **({"overview": overview_patch["compiled_files"]} if overview_patch else {})}
         return {
             "app_id": app_id,
             "route": route,
             "label": label,
             "datasets_to_create": datasets_to_create,
             "datasets_reused": sorted(set(datasets_reused)),
-            "source_contracts": {rid: _sha256(desc) for rid, desc in resolved_schemas.items()
-                                 if rid in datasets_reused},
+            "source_contracts": source_contracts,
             "permissions_required": sorted(permissions_required),
             "compiled_files": compiled_files,
-            "compiled_digest": _sha256(compiled_files),
+            "compiled_digest": _sha256(digest_input),
+            "overview_patch": overview_patch,
+            "overview_diff": overview_diff,
+            "warnings": warnings,
         }
 
     def preview(self, spec: Dict[str, Any], principal: Principal, *, ttl_seconds: int = 900) -> Dict[str, Any]:
@@ -829,6 +1008,7 @@ class BuilderService:
             "app_id": compiled["app_id"],
             "expires_at": expires_at,
             "compiled": compiled,
+            **({"overview_patch": compiled["overview_patch"]} if compiled.get("overview_patch") else {}),
         }
         with self._plans_lock:
             now = time.time()
@@ -851,8 +1031,9 @@ class BuilderService:
             "datasets_to_create": [d["id"] for d in compiled["datasets_to_create"]],
             "datasets_reused": compiled["datasets_reused"],
             "permissions_required": compiled["permissions_required"],
+            "overview_diff": compiled.get("overview_diff") or [],
             "compiled_digest": compiled["compiled_digest"],
-            "warnings": [],
+            "warnings": compiled.get("warnings") or [],
         }
 
     def _load_page_state(self, page_id: str) -> tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
@@ -876,7 +1057,7 @@ class BuilderService:
             "mobile": norm_layout.get("mobile") or [],
         }
 
-    def resolve_view_ref(self, app_id: str, view_id: str, principal: Principal) -> Dict[str, Any]:
+    def resolve_view_ref(self, app_id: str, view_id: str, principal: Principal, *, now_ts: Optional[float] = None) -> Dict[str, Any]:
         if not isinstance(app_id, str) or not APP_ID_RE.fullmatch(app_id):
             raise BuilderError("invalid_app_id", 422, field="app_id")
         if not isinstance(view_id, str) or not APP_ID_RE.fullmatch(view_id):
@@ -894,6 +1075,48 @@ class BuilderService:
             raise BuilderError("source_unavailable", 404, app_id=app_id, view_id=view_id, message=f"源视图 {app_id}.{view_id} 不存在或已移除")
 
         source_rid = str(target_view.get("source") or "")
+        if source_rid == "usage" and target_view.get("projection") in USAGE_PROJECTION_META:
+            proj_key = str(target_view["projection"])
+            if not principal.allows("read", "usage"):
+                raise BuilderError("forbidden", 403, resource="usage", app_id=app_id, view_id=view_id, message="无权读取 usage 只读投影")
+            from loomind_bench.core.business_ops.observability import usage_snapshot
+
+            snap = usage_snapshot(self.db, now_ts=now_ts)
+            proj = dict((snap.get("projections") or {}).get(proj_key) or {})
+            meta = USAGE_PROJECTION_META[proj_key]
+            return {
+                "ok": True,
+                "view_type": "Metric",
+                "source_kind": "projection",
+                "capability_id": f"usage:projection:{proj_key}",
+                "projection": proj_key,
+                "app_id": app_id,
+                "view_id": view_id,
+                "app_label": app_doc.get("label") or app_id,
+                "app_route": app_doc.get("route") or f"/{app_id}",
+                "source": "usage",
+                "dataset_revision": 0,
+                "metric": {
+                    "op": "projection",
+                    "projection": proj_key,
+                    "label": str(target_view.get("heading") or meta["label"]),
+                    "defined": bool(proj.get("data_available")),
+                    "data_available": bool(proj.get("data_available")),
+                    "value": proj.get("value"),
+                    "value_is_zero": bool(proj.get("value_is_zero")),
+                    "unit": proj.get("unit") or meta["unit"],
+                    "time_window": proj.get("time_window") or meta["time_window"],
+                    "date": proj.get("date"),
+                    "timezone": proj.get("timezone"),
+                    "scope": proj.get("scope") or "workspace",
+                    "updated_at": proj.get("updated_at"),
+                    "status": proj.get("status") or "data_unavailable",
+                    "reason": proj.get("reason") or "empty",
+                    "retained_snapshot": bool(proj.get("retained_snapshot")),
+                    "total": 1 if proj.get("data_available") else 0,
+                },
+            }
+
         if not is_dataset_resource(source_rid):
             raise BuilderError("source_unavailable", 404, app_id=app_id, view_id=view_id, message="引用来源不是有效数据集")
         if not principal.allows("read", source_rid):
@@ -1116,11 +1339,17 @@ class BuilderService:
                     if t_view.get("type") not in ("Metric", "ChartCard"):
                         raise BuilderError("unsupported_pin_target", 422, target=target, message="目前仅支持将 Metric 或 ChartCard 视图固定到总览")
                     raw_src = str(t_view.get("source") or "")
-                    src_rid = raw_src if is_dataset_resource(raw_src) else (RESOURCE_PREFIX + raw_src)
-                    if not (self.datasets_dir / src_rid[len(RESOURCE_PREFIX):] / "schema.json").exists():
-                        raise BuilderError("unknown_source", 422, source=raw_src, message=f"未知数据源: {raw_src!r}")
-                    if not principal.allows("read", src_rid):
-                        raise BuilderError("forbidden", 403, resource=src_rid, message=f"无权读取数据集 {src_rid}")
+                    if raw_src == "usage" and t_view.get("projection") in USAGE_PROJECTION_META:
+                        proj_key = str(t_view["projection"])
+                        if not principal.allows("read", "usage"):
+                            raise BuilderError("forbidden", 403, resource="usage", message="无权读取 usage 只读投影")
+                        source_contracts[f"usage:projection:{proj_key}"] = _sha256(self._usage_projection_contract(proj_key))
+                    else:
+                        src_rid = raw_src if is_dataset_resource(raw_src) else (RESOURCE_PREFIX + raw_src)
+                        if not (self.datasets_dir / src_rid[len(RESOURCE_PREFIX):] / "schema.json").exists():
+                            raise BuilderError("unknown_source", 422, source=raw_src, message=f"未知数据源: {raw_src!r}")
+                        if not principal.allows("read", src_rid):
+                            raise BuilderError("forbidden", 403, resource=src_rid, message=f"无权读取数据集 {src_rid}")
                     ov_p, _, ov_l = _ensure_overview_loaded()
                     existing_comps = ov_p.get("components") or []
                     if any(
@@ -1261,15 +1490,21 @@ class BuilderService:
             "layout.json": layout_doc,
         }
         digest_input = {"app": compiled_files, **({"overview": overview_patch["compiled_files"]} if overview_patch else {})}
+        compiled_contracts = dict(source_contracts)
+        for rid, desc in resolved_schemas.items():
+            if "dataset_id" in desc and rid not in compiled_contracts:
+                compiled_contracts[rid] = _sha256(desc)
+        for v in views:
+            if v.get("source") == "usage" and v.get("projection") in USAGE_PROJECTION_META:
+                pk = str(v["projection"])
+                compiled_contracts[f"usage:projection:{pk}"] = _sha256(self._usage_projection_contract(pk))
         compiled = {
             "app_id": app_id,
             "route": app_doc["route"],
             "label": app_doc["label"],
             "datasets_to_create": [],
             "datasets_reused": [],
-            "source_contracts": source_contracts or {
-                rid: _sha256(desc) for rid, desc in resolved_schemas.items() if "dataset_id" in desc
-            },
+            "source_contracts": compiled_contracts,
             "dataset_evolutions": dataset_evolutions,
             "permissions_required": sorted(permissions_required),
             "compiled_files": compiled_files,
@@ -1651,6 +1886,11 @@ class BuilderService:
             directory = self.pages_dir / app_id
             if directory.exists() and directory.lstat().st_ino == marker["page_inode"]:
                 shutil.rmtree(directory)
+            if "overview" in (marker.get("pages") or []):
+                with page_txn.page_lock(self.pages_dir, "overview"):
+                    if (self.pages_dir / "overview" / page_txn.BACKUP_DIR / "OK").exists():
+                        page_txn.restore_backup(self.pages_dir, "overview")
+                        (self.pages_dir / "overview" / page_txn.TXN_NAME).unlink(missing_ok=True)
         else:
             # Original create journals did not record ownership or a commit point.
             # Keep existing datasets even if they are empty.
@@ -1718,7 +1958,7 @@ class BuilderService:
             if overview and not principal.allows("write", "page:overview"):
                 raise BuilderError("forbidden", 403, resource="page:overview")
             if not patch and not is_delete:
-                if not can_create_dataset(principal):
+                if compiled["datasets_to_create"] and not can_create_dataset(principal):
                     raise BuilderError("forbidden", 403)
                 if (self.pages_dir / app_id).exists():
                     raise BuilderError("app_exists", 409, app_id=app_id)
@@ -1727,6 +1967,13 @@ class BuilderService:
                 if not principal.allows(perm, resource):
                     raise BuilderError("forbidden", 403, resource=resource)
             for rid, digest in compiled["source_contracts"].items():
+                if rid.startswith("usage:projection:"):
+                    proj_key = rid.split(":", 2)[2]
+                    if not principal.allows("read", "usage"):
+                        raise BuilderError("forbidden", 403, resource="usage")
+                    if _sha256(self._usage_projection_contract(proj_key)) != digest:
+                        raise BuilderError("revision_conflict", 409, resource=rid, message="用量能力契约已变化，请重新预览")
+                    continue
                 if not principal.allows("read", rid):
                     raise BuilderError("forbidden", 403, resource=rid)
                 try:
@@ -1829,6 +2076,12 @@ class BuilderService:
                         staged_store = DatasetStore(stage / "datasets")
                         self._dataset_store()._ensure_root()
                         self.pages_dir.mkdir(parents=True, exist_ok=True)
+                        if overview:
+                            stack.enter_context(page_txn.page_lock(self.pages_dir, "overview"))
+                            ov_rev = page_editor.revision(self.pages_dir, "overview")
+                            if ov_rev != overview["expected_revision"]:
+                                raise BuilderError("revision_conflict", 409, page_id="overview", current_revision=ov_rev)
+                            page_txn.backup_state(self.pages_dir, "overview")
                         owned = {}
                         for schema in compiled["datasets_to_create"]:
                             ds_id = schema["id"]
@@ -1848,6 +2101,10 @@ class BuilderService:
                         staged_page.rename(self.pages_dir / app_id)
                         if fault_hook:
                             fault_hook("after_page_commit")
+                        if overview:
+                            page_txn.commit_state(self.pages_dir, "overview", overview["compiled_files"])
+                            if fault_hook:
+                                fault_hook("after_overview_commit")
 
                     for page in pages:
                         self.page_store.get_def(page)
@@ -1867,6 +2124,9 @@ class BuilderService:
                     else:
                         response["view_ids"] = [v["id"] for v in compiled["compiled_files"]["app.json"]["views"]]
                         response["datasets"] = [RESOURCE_PREFIX + key for key in owned] + compiled["datasets_reused"]
+                        if overview:
+                            response["affected_pages"] = pages
+                            response["overview_revision"] = page_editor.revision(self.pages_dir, "overview")
                     receipts_doc["receipts"][rkey] = {"plan_id": pid, "response": response}
                     _atomic_write(self.instance_dir / ".builder_receipts.json",
                                   json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n")

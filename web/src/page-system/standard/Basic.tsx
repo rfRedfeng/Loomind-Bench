@@ -5,7 +5,67 @@ import Bars from '../../components/BarChart';
 import { formatValue } from './format';
 import { Empty } from '../../components/States';
 import { mdToHtml } from '../../lib/markdown';
-import { aggregateDataset, type DatasetAggregateResult } from '../actions';
+import { aggregateDataset, readUsageSnapshot, type DatasetAggregateResult, type UsageProjectionEntry } from '../actions';
+
+function UsageProjectionMetric({ config }: ComponentProps) {
+  const projKey = String(config.projection || '');
+  const heading = String(config.heading || config.label || projKey);
+  const [entry, setEntry] = useState<UsageProjectionEntry | null>(null);
+  const [error, setError] = useState<string>('');
+  const seqRef = useRef(0);
+
+  const load = useCallback(async () => {
+    const seq = ++seqRef.current;
+    try {
+      const res = await readUsageSnapshot();
+      if (seq !== seqRef.current) return;
+      const proj = res.data?.projections?.[projKey] ?? null;
+      if (!proj) {
+        setEntry(null);
+        setError('未找到对应投影口径');
+      } else {
+        setEntry(proj);
+        setError('');
+      }
+    } catch (err) {
+      if (seq !== seqRef.current) return;
+      setEntry(null);
+      setError((err as Error)?.message || '用量来源暂不可用');
+    }
+  }, [projKey]);
+
+  useEffect(() => {
+    void load();
+    const onLive = () => { void load(); };
+    window.addEventListener('loomind:live-update', onLive);
+    return () => window.removeEventListener('loomind:live-update', onLive);
+  }, [load]);
+
+  if (error) {
+    return <Stat label={heading} value="—" hint={error} tone="warn" />;
+  }
+  if (!entry) {
+    return <Stat label={heading} value="…" hint="加载用量投影中" />;
+  }
+  if (entry.status !== 'ready' || !entry.data_available || entry.value === null) {
+    const reasonText =
+      entry.status === 'capability_unavailable'
+        ? (entry.reason === 'disabled' ? '用量模块已停用' : '用量采集器未安装')
+        : (entry.reason === 'collection_failed'
+            ? '采集失败（数据不可用）'
+            : entry.reason === 'no_data_for_window'
+              ? `今日（${entry.date || ''} · ${entry.timezone}）暂无样本`
+              : '暂无用量数据');
+    return <Stat label={heading} value="—" hint={`来源：usage · ${reasonText}`} tone="warn" />;
+  }
+  const formatted =
+    entry.unit === 'USD'
+      ? `$${Number(entry.value).toFixed(2)}`
+      : `${formatValue(entry.value, config.format)} ${entry.unit}`;
+  const windowLabel = entry.time_window === 'today' ? `今日 ${entry.date || ''}` : '累计';
+  const hint = `来源：usage · ${windowLabel} · ${entry.timezone}${entry.updated_at ? ` · 更新于 ${entry.updated_at}` : ''}`;
+  return <Stat label={heading} value={formatted} hint={hint} />;
+}
 
 function DatasetMetric({ config }: ComponentProps) {
   const source = String(config.source || '');
@@ -60,6 +120,9 @@ function DatasetMetric({ config }: ComponentProps) {
 
 const Metric = (props: ComponentProps) => {
   const { data, config } = props;
+  if (config.source === 'usage' && typeof config.projection === 'string' && config.projection) {
+    return <UsageProjectionMetric {...props} />;
+  }
   if (typeof config.source === 'string' && config.source.startsWith('dataset.')) {
     return <DatasetMetric {...props} />;
   }

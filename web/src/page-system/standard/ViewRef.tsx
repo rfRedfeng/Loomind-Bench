@@ -73,6 +73,27 @@ export default function ViewRef({ config }: ComponentProps) {
   if (!m) {
     return <Stat label={heading || targetApp || '视图引用'} value="—" hint="引用数据为空" tone="warn" />;
   }
+  if (m.op === 'projection') {
+    const ready = m.status === 'ready' && Boolean(m.data_available ?? m.defined) && m.value !== null && m.value !== undefined;
+    const valueText = ready
+      ? (m.unit === 'USD' ? `$${Number(m.value).toFixed(2)}` : `${formatValue(m.value ?? 0, config.format)} ${m.unit}`)
+      : '—';
+    const windowText = m.time_window === 'today' ? `今日 ${m.date || ''}` : '累计';
+    const statusText = !ready
+      ? (m.status === 'capability_unavailable' ? '来源已停用/未安装' : '采集失败或今日无样本')
+      : `${windowText} · ${m.timezone}`;
+    const hint = `来自 ${data.app_label} · usage · ${statusText}`;
+    return (
+      <div className="space-y-1">
+        <Stat label={heading || m.label} value={valueText} hint={hint} tone={ready ? 'default' : 'warn'} />
+        {data.app_route && (
+          <Link to={data.app_route} className="inline-block text-xs text-accent hover:underline">
+            查看 {data.app_label}
+          </Link>
+        )}
+      </div>
+    );
+  }
   const value = !m.defined
     ? '—'
     : m.op === 'ratio'

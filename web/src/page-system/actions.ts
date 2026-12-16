@@ -207,16 +207,64 @@ export async function aggregateDataset(
   return parseJsonOrThrow<DatasetAggregateResult>(response);
 }
 
+export type UsageProjectionEntry = {
+  status: 'ready' | 'capability_unavailable' | 'data_unavailable';
+  reason: string;
+  data_available: boolean;
+  value: number | null;
+  value_is_zero: boolean;
+  unit: string;
+  time_window: string;
+  scope: string;
+  timezone: string;
+  updated_at: string | null;
+  health: string;
+  retained_snapshot: boolean;
+  date?: string;
+};
+
+export type UsageReadResult = {
+  ok: boolean;
+  resource: string;
+  as_of: string | null;
+  data: {
+    plugin_id: string;
+    health: string;
+    snapshot_at: string | null;
+    error: string;
+    retained_snapshot: boolean;
+    projections?: Record<string, UsageProjectionEntry>;
+  };
+};
+
+export async function readUsageSnapshot(): Promise<UsageReadResult> {
+  const response = await fetch('/api/v1/data/usage', {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { Accept: 'application/json' },
+  });
+  return parseJsonOrThrow<UsageReadResult>(response);
+}
+
 export type ViewRefResult = {
   ok: boolean;
   view_type?: 'Metric' | 'ChartCard';
+  source_kind?: string;
+  capability_id?: string;
+  projection?: string;
   app_id: string;
   view_id: string;
   app_label: string;
   app_route: string;
   source: string;
   dataset_revision: number;
-  metric?: DatasetAggregateResult['data'];
+  metric?: DatasetAggregateResult['data'] | (UsageProjectionEntry & {
+    op: 'projection';
+    projection: string;
+    label: string;
+    defined: boolean;
+    total: number;
+  });
   chart?: DatasetAggregateResult['data'];
 };
 

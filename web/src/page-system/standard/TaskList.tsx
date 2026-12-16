@@ -279,11 +279,16 @@ export default function TaskList({ config }: ComponentProps) {
   const configuredActions = Array.isArray(config.actions)
     ? config.actions.map(String)
     : ['create', 'update'];
+  const defaultFilter =
+    config.defaultFilter && typeof config.defaultFilter === 'object' && !Array.isArray(config.defaultFilter)
+      ? (config.defaultFilter as Record<string, unknown>)
+      : undefined;
 
   const [definition, setDefinition] = useState<DatasetDefinition | null>(null);
   const [records, setRecords] = useState<DatasetRecord[]>([]);
   const [total, setTotal] = useState(0);
   const [ratio, setRatio] = useState<DatasetAggregateResult['data'] | null>(null);
+  const [applyDefaultFilter, setApplyDefaultFilter] = useState(Boolean(defaultFilter));
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -301,9 +306,10 @@ export default function TaskList({ config }: ComponentProps) {
       return;
     }
     try {
+      const activeFilter = applyDefaultFilter ? defaultFilter : undefined;
       const [def, list, agg] = await Promise.all([
         describeDataset(source),
-        readCollection(source),
+        readCollection(source, activeFilter),
         aggregateDataset(source, { op: 'ratio', field: completedField, label: '完成率' }),
       ]);
       if (seq !== loadSeq.current) return;
@@ -323,7 +329,7 @@ export default function TaskList({ config }: ComponentProps) {
     } finally {
       setLoading(false);
     }
-  }, [source, completedField]);
+  }, [source, completedField, applyDefaultFilter, defaultFilter]);
 
   useEffect(() => {
     setLoading(true);
@@ -375,7 +381,9 @@ export default function TaskList({ config }: ComponentProps) {
   return (
     <div className="task-list-shell">
       <div className="task-summary">
-        <span className="task-summary-count tabular-nums">共 {total} 条</span>
+        <span className="task-summary-count tabular-nums">
+          {applyDefaultFilter && defaultFilter ? `当前筛选 ${total} 条` : `共 ${total} 条`}
+        </span>
         {ratio?.defined && ratio.percent !== null && ratio.percent !== undefined ? (
           <div className="task-summary-progress">
             <progress value={ratio.matched ?? 0} max={Math.max(1, ratio.total)} aria-label="任务完成进度" />
@@ -385,6 +393,15 @@ export default function TaskList({ config }: ComponentProps) {
           </div>
         ) : (
           <span className="text-xs text-dim">完成率：—</span>
+        )}
+        {defaultFilter && (
+          <button
+            type="button"
+            className="btn p1-btn-sm"
+            onClick={() => setApplyDefaultFilter((v) => !v)}
+          >
+            {applyDefaultFilter ? '显示全部' : '仅看未完成'}
+          </button>
         )}
         {readOnly && <span className="chip">只读</span>}
       </div>

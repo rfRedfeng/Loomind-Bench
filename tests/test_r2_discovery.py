@@ -113,7 +113,7 @@ def test_a1_capability_descriptors_self_describing_and_no_secret_leakage(tmp_pat
     assert today_tok["declaration"]["entrypoints"]["read"]["projection_path"] == "data.projections.today_tokens"
     assert today_tok["availability"]["status"] == "ready"
     assert today_tok["availability"]["date"] == FROZEN_DATE
-    assert today_tok["declaration"]["recommended_components"][0]["binding_status"] == "pending_r2c"
+    assert today_tok["declaration"]["recommended_components"][0]["binding_status"] == "supported"
     assert today_tok["declaration"]["recommended_components"][0]["interactive"] is False
 
     serialized = json.dumps([task_decl, *(e["declaration"] for e in usage_entries)], ensure_ascii=False)

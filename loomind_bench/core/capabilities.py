@@ -384,7 +384,7 @@ class UsageCapabilityAdapter:
                         "component": "Metric",
                         "displayable": True,
                         "interactive": False,
-                        "binding_status": "pending_r2c",
+                        "binding_status": "supported",
                         "required_actions": ["read"],
                     }
                 ],

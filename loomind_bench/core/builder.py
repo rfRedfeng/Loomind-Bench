@@ -30,6 +30,7 @@ from loomind_bench.core.operations import OperationService
 from loomind_bench.core.page_runtime import BUILTIN_DIR, BUSINESS_VIEW_IDS, SYSTEM_PAGES, definitions
 
 APP_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
+SUPPORTED_CAPABILITY_API_VERSION = "1"
 FORBIDDEN_DECLARATION_KEYS = frozenset({
     "x", "y", "w", "h", "desktop", "mobile", "bindings", "sql", "script", "code", "html",
 })
@@ -231,11 +232,36 @@ class BuilderService:
             doc = json.loads(path.read_text(encoding="utf-8"))
             sources = {d["resource"] for d in doc.get("datasets", {}).values()}
             views = []
+            usage_snap = None
             for view_def in doc["views"]:
-                sources.add(view_def["source"])
+                src = view_def["source"]
+                sources.add(src)
                 if view_def.get("child_view"):
                     sources.add(view_def["child_view"]["source"])
-                views.append({key: view_def[key] for key in ("id", "type", "source")})
+                api_ver = str(view_def.get("api_version") or SUPPORTED_CAPABILITY_API_VERSION)
+                if api_ver != SUPPORTED_CAPABILITY_API_VERSION:
+                    compat = "incompatible_version"
+                elif src == "usage" and view_def.get("projection") in USAGE_PROJECTION_META:
+                    if usage_snap is None:
+                        from loomind_bench.core.business_ops.observability import usage_snapshot
+                        usage_snap = usage_snapshot(self.db, now_ts=now_ts)
+                    proj_status = ((usage_snap.get("projections") or {}).get(view_def["projection"]) or {}).get("status")
+                    compat = "capability_unavailable" if proj_status == "capability_unavailable" else "compatible"
+                elif is_dataset_resource(src):
+                    ds_id = src[len(RESOURCE_PREFIX):]
+                    compat = "compatible" if (self.datasets_dir / ds_id / "schema.json").is_file() else "source_unavailable"
+                else:
+                    compat = "compatible"
+                views.append({
+                    "id": view_def["id"],
+                    "type": view_def["type"],
+                    "source": src,
+                    "instance_id": view_def.get("instance_id") or view_def["id"],
+                    "card_def": view_def.get("card_def"),
+                    "capability_id": view_def.get("capability_id"),
+                    "api_version": api_ver,
+                    "compatibility": compat,
+                })
             if any(not principal.allows("read", rid) for rid in sources):
                 raise BuilderError("forbidden", 403)
             if rev != page_editor.revision(self.pages_dir, app_id):
@@ -436,12 +462,16 @@ class BuilderService:
                 heading = str(raw_view.get("heading") or raw_view.get("label") or meta["label"])
                 frame = str(raw_view.get("frame") or "card")
                 cap_id = f"usage:projection:{proj_key}"
+                card_def = f"usage:Metric:{proj_key}"
                 props = {
                     "heading": heading,
                     "label": meta["label"],
                     "source": "usage",
                     "projection": proj_key,
                     "capabilityId": cap_id,
+                    "cardDef": card_def,
+                    "instanceId": vid,
+                    "apiVersion": SUPPORTED_CAPABILITY_API_VERSION,
                     "unit": meta["unit"],
                     "timeWindow": meta["time_window"],
                     "frame": frame,
@@ -449,12 +479,15 @@ class BuilderService:
                 compiled_components.append({"id": vid, "type": "Metric", "props": props})
                 app_views.append({
                     "id": vid,
+                    "instance_id": vid,
+                    "card_def": card_def,
                     "type": "Metric",
                     "heading": heading,
                     "source": "usage",
                     "source_kind": "projection",
                     "capability_id": cap_id,
-                    "api_version": "1",
+                    "api_version": SUPPORTED_CAPABILITY_API_VERSION,
+                    "contract_version": "1.0.0",
                     "projection": proj_key,
                     "actions": actions,
                     "roles": {},
@@ -729,10 +762,22 @@ class BuilderService:
                 roles_meta = {}
                 view_extra = {"metric": {"op": op, "label": m_label, **({"field": m_field} if m_field else {})}}
 
+            ds_id = source_rid[len(RESOURCE_PREFIX):]
+            ds_ver = str(resolved_schemas[source_rid].get("version") or 1)
+            card_def = f"core.datasets:{vtype}"
+            cap_id = f"core.datasets:dataset:{ds_id}"
+            props.setdefault("apiVersion", SUPPORTED_CAPABILITY_API_VERSION)
+            props.setdefault("cardDef", card_def)
+            props.setdefault("instanceId", vid)
             compiled_components.append({"id": vid, "type": vtype, "props": props})
             default_protected = vtype in ("TaskList", "MasterDetail", "RecordTable", "KanbanBoard")
             app_views.append({
                 "id": vid,
+                "instance_id": vid,
+                "card_def": card_def,
+                "capability_id": cap_id,
+                "api_version": SUPPORTED_CAPABILITY_API_VERSION,
+                "contract_version": ds_ver,
                 "type": vtype,
                 "source": source_rid,
                 "actions": actions,
@@ -1075,6 +1120,19 @@ class BuilderService:
             raise BuilderError("source_unavailable", 404, app_id=app_id, view_id=view_id, message=f"源视图 {app_id}.{view_id} 不存在或已移除")
 
         source_rid = str(target_view.get("source") or "")
+        api_ver = str(target_view.get("api_version") or SUPPORTED_CAPABILITY_API_VERSION)
+        if api_ver != SUPPORTED_CAPABILITY_API_VERSION:
+            raise BuilderError(
+                "incompatible_version",
+                409,
+                app_id=app_id,
+                view_id=view_id,
+                capability_id=target_view.get("capability_id") or source_rid,
+                expected_api_version=SUPPORTED_CAPABILITY_API_VERSION,
+                actual_api_version=api_ver,
+                preserved_source=source_rid,
+                message=f"视图 {app_id}.{view_id} 协议版本 {api_ver!r} 不兼容，已保留原引用",
+            )
         if source_rid == "usage" and target_view.get("projection") in USAGE_PROJECTION_META:
             proj_key = str(target_view["projection"])
             if not principal.allows("read", "usage"):
@@ -1089,6 +1147,8 @@ class BuilderService:
                 "view_type": "Metric",
                 "source_kind": "projection",
                 "capability_id": f"usage:projection:{proj_key}",
+                "card_def": target_view.get("card_def") or f"usage:Metric:{proj_key}",
+                "instance_id": target_view.get("instance_id") or view_id,
                 "projection": proj_key,
                 "app_id": app_id,
                 "view_id": view_id,
@@ -1137,10 +1197,22 @@ class BuilderService:
                     label=str(chart_cfg.get("label") or target_view.get("heading") or view_id),
                 )
             except DatasetError as exc:
-                raise BuilderError("source_unavailable" if exc.status == 404 else exc.reason, exc.status, **exc.details) from exc
+                if exc.status == 404:
+                    raise BuilderError(
+                        "source_unavailable",
+                        404,
+                        app_id=app_id,
+                        view_id=view_id,
+                        preserved_source=source_rid,
+                        capability_id=target_view.get("capability_id") or source_rid,
+                        message=f"原数据源 {source_rid} 不可用，已保留原引用",
+                    ) from exc
+                raise BuilderError(exc.reason, exc.status, **exc.details) from exc
             return {
                 "ok": True,
                 "view_type": "ChartCard",
+                "card_def": target_view.get("card_def") or "core.datasets:ChartCard",
+                "instance_id": target_view.get("instance_id") or view_id,
                 "app_id": app_id,
                 "view_id": view_id,
                 "app_label": app_doc.get("label") or app_id,
@@ -1159,11 +1231,23 @@ class BuilderService:
                 label=str(metric_cfg.get("label") or target_view.get("heading") or view_id),
             )
         except DatasetError as exc:
-            raise BuilderError("source_unavailable" if exc.status == 404 else exc.reason, exc.status, **exc.details) from exc
+            if exc.status == 404:
+                raise BuilderError(
+                    "source_unavailable",
+                    404,
+                    app_id=app_id,
+                    view_id=view_id,
+                    preserved_source=source_rid,
+                    capability_id=target_view.get("capability_id") or source_rid,
+                    message=f"原数据源 {source_rid} 不可用，已保留原引用",
+                ) from exc
+            raise BuilderError(exc.reason, exc.status, **exc.details) from exc
 
         return {
             "ok": True,
             "view_type": "Metric",
+            "card_def": target_view.get("card_def") or "core.datasets:Metric",
+            "instance_id": target_view.get("instance_id") or view_id,
             "app_id": app_id,
             "view_id": view_id,
             "app_label": app_doc.get("label") or app_id,
@@ -1206,6 +1290,21 @@ class BuilderService:
 
         app_doc = json.loads(app_path.read_text(encoding="utf-8"))
         views: List[Dict[str, Any]] = json.loads(_canonical(app_doc.get("views") or []))
+        for v in views:
+            api_ver = str(v.get("api_version") or SUPPORTED_CAPABILITY_API_VERSION)
+            if api_ver != SUPPORTED_CAPABILITY_API_VERSION:
+                raise BuilderError(
+                    "incompatible_version",
+                    409,
+                    app_id=app_id,
+                    view_id=v.get("id"),
+                    capability_id=v.get("capability_id") or v.get("source"),
+                    expected_api_version=SUPPORTED_CAPABILITY_API_VERSION,
+                    actual_api_version=api_ver,
+                    preserved_source=v.get("source"),
+                    current_revision=current_rev,
+                    message=f"视图 {app_id}.{v.get('id')} 协议版本 {api_ver!r} 不兼容，请先迁移",
+                )
         diff_summary: List[str] = []
         cascade_unpinned: List[str] = []
 
@@ -1262,7 +1361,7 @@ class BuilderService:
                     t_idx = next((i for i, v in enumerate(views) if v["id"] == target), None)
                     if t_idx is None:
                         raise BuilderError("unknown_target", 404, target=target, message=f"目标视图 {target!r} 不存在")
-                    allowed_update = {"heading", "actions", "roles", "frame", "metric", "chart", "columns", "default_sort", "group_field", "title_field", "meta_fields", "child_view"}
+                    allowed_update = {"heading", "actions", "roles", "frame", "metric", "chart", "columns", "default_sort", "default_filter", "group_field", "title_field", "meta_fields", "child_view"}
                     patch_fields = op_item.get("patch") if isinstance(op_item.get("patch"), dict) else {
                         k: v for k, v in op_item.items() if k not in ("action", "target")
                     }
@@ -1339,8 +1438,9 @@ class BuilderService:
                     if t_view.get("type") not in ("Metric", "ChartCard"):
                         raise BuilderError("unsupported_pin_target", 422, target=target, message="目前仅支持将 Metric 或 ChartCard 视图固定到总览")
                     raw_src = str(t_view.get("source") or "")
-                    if raw_src == "usage" and t_view.get("projection") in USAGE_PROJECTION_META:
-                        proj_key = str(t_view["projection"])
+                    proj_ref = _parse_projection_source(raw_src, t_view.get("projection"))
+                    if proj_ref is not None:
+                        _, proj_key = proj_ref
                         if not principal.allows("read", "usage"):
                             raise BuilderError("forbidden", 403, resource="usage", message="无权读取 usage 只读投影")
                         source_contracts[f"usage:projection:{proj_key}"] = _sha256(self._usage_projection_contract(proj_key))

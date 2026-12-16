@@ -41,6 +41,9 @@ function UsageProjectionMetric({ config }: ComponentProps) {
     return () => window.removeEventListener('loomind:live-update', onLive);
   }, [load]);
 
+  if (config.apiVersion !== undefined && String(config.apiVersion) !== '1') {
+    return <Stat label={heading} value="—" hint="来源协议版本不兼容，已保留原引用，请检查迁移" tone="warn" />;
+  }
   if (error) {
     return <Stat label={heading} value="—" hint={error} tone="warn" />;
   }
@@ -97,6 +100,9 @@ function DatasetMetric({ config }: ComponentProps) {
     return () => window.removeEventListener('loomind:live-update', onLive);
   }, [load]);
 
+  if (config.apiVersion !== undefined && String(config.apiVersion) !== '1') {
+    return <Stat label={label} value="—" hint="来源协议版本不兼容，已保留原引用，请检查迁移" tone="warn" />;
+  }
   if (error) {
     return <Stat label={label} value="—" hint={error} tone="warn" />;
   }

@@ -375,6 +375,9 @@ export default function TaskList({ config }: ComponentProps) {
     }
   };
 
+  if (config.apiVersion !== undefined && String(config.apiVersion) !== '1') {
+    return <ErrorBox message={`能力协议版本不兼容，已保留原引用（${source}），未自动切换数据源。`} />;
+  }
   if (loading && !definition) return <Loading what="载入任务" />;
   if (loadError && !definition) return <ErrorBox message={loadError} onRetry={() => void loadAll()} />;
 

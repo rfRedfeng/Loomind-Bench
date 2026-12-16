@@ -27,7 +27,8 @@ export default function Widget({ instance, page, bindings, auto, showSample, ref
     const config = instance.props || {};
     if (
         (entry.inputs && Object.keys(entry.inputs).length === 0) ||
-        (typeof config.source === 'string' && config.source.startsWith('dataset.'))
+        (typeof config.source === 'string' && config.source.startsWith('dataset.')) ||
+        (config.source === 'usage' && typeof config.projection === 'string' && Boolean(config.projection))
     ) {
         return <View inputs={{}} data={undefined} config={config} autoHeight={auto} refresh={refresh} reload={refresh} writeData={write}/>;
     }

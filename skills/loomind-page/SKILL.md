@@ -23,11 +23,11 @@ description: 判断需求是否适合 Bench，按最小改动组合 React 面板
 
 用户明确要可持续使用的应用时，先明确数据、视图、操作与绑定。按[构建协议](../../docs/architecture-2026-12-09/README.md#builder)只描述业务关系与必要差异。优先使用已有授权来源，否则在可用时由最小 Core 提供集合。优先选择[功能组件](../../docs/architecture-2026-12-09/README.md#functional)，让程序补齐搜索、表单、校验和刷新。只说明业务角色、来源与所需动作，不手拼基础控件。布局只表达顺序、分组和重要性，默认自然高度，不生成坐标和双端布局。修改时保留旧 ID、用户布局与记录，总览引用已有视图。
 
-仅在实例实际提供 Builder 时调用预览与发布。当前版本尚未提供完整构建链。缺少持久写入或必要交互时说清缺口与可用范围，不能把只读样例称为应用。交付时验证断开 Agent 后仍能操作、刷新、读回。
+先核对宿主实际暴露的工具。支持 Builder 时，创建应用用 `loomind_app(action="preview", spec=…)`，修改前用 `action="discover", app_id=…` 获取视图 ID 和 config_revision，再用 `action="preview", mode="patch"` 传 expected_revision 与 operations。核对影响和授权后用 `action="publish"` 提交 plan_id 与 request_id，网络重试沿用同一请求 ID。缺工具时先检查服务版本、连接和授权，不对托管页直接改文件。缺少持久写入或必要交互时说清缺口与可用范围，不能把只读样例称为应用。交付时验证断开 Agent 后仍能操作、刷新、读回。
 
 ## 建之前
 
-1. 先列已有页面 `loomind_pages`，按需读 `loomind_page` 与 `loomind_components`。通过 `loomind_data` 的 list、describe、read 核对来源、字段、权限与可用操作。工具受限时说明缺口，不假设存在插件商店、卡片安装或通用跨资源绑定。
+1. 先按用途寻找可复用能力。目标明确时只读对应契约，未知时用 `loomind_app(action="discover", view="catalog")` 获取已授权能力的紧凑自描述目录（含内容说明、字段角色、单位/时间口径与读取入口），再按需传 `capability_id=...` 下钻单项契约（无参调用保留兼容目录）。仅询问或读取现有数据而不要求持续展示时，直接用 `loomind_data` 读取结果，不建页面。用 `loomind_data` 的 describe、read 核对来源、字段角色、引用、时间口径和授权。来源有歧义时让用户选，不自行合并。只凭语义相似不能执行写入。R2c 跨来源绑定尚在规划，不能假设当前宿主已可发布跨来源页面。
 2. 用一句话说明建议、数据来源和会改什么。仅在缺少关键选择或超出授权时停在预览。对新增外发、公开发布、覆盖原件、扩大权限、启用第三方代码或实际设备动作，列出对象、影响和恢复办法，等待明确授权。无权限时不能靠口头同意绕过服务端。
 3. 不让普通用户选择框架、表名或 JSON 路径。默认保留原布局与数据，技术细节由工具处理。只需要展示就不增加写入口。
 
@@ -39,8 +39,8 @@ description: 判断需求是否适合 Bench，按最小改动组合 React 面板
 
 ## 最小开发顺序
 
-- 仅改数据用原业务操作。已有页面加组件时，`loomind_page_component` 的 revision 取当前 config_revision。binding 使用相对页面数据的输入路径，例如 `{"data":"/items"}`。布局用 layout_revision，页面数据用数据 revision。冲突后重新读并比较，禁止强写。
-- 确需新页且有本地工作区权限时用 CLI。MCP 组件修改工具只作用于已有页面。命令示例使用新 ID，执行前替换配置路径。
+- 仅改数据用原业务操作。以下兼容路径只适用于非 Builder 托管页。已有页面加组件时，`loomind_page_component` 的 revision 取当前 config_revision。binding 使用相对页面数据的输入路径，例如 `{"data":"/items"}`。布局用 layout_revision，页面数据用数据 revision。冲突后重新读并比较，禁止强写。
+- 仅在需要非托管页面且有本地工作区权限时用 CLI。MCP 组件修改工具只作用于已有页面。命令示例使用新 ID，执行前替换配置路径。
 - 先用标准清单中的组件与默认布局。page.json 定义用途、Schema 与组件，binding.json 映射输入，layout.json 管位置。data.json 用于文件模式或动态页初值。线上已有保存值优先读取 PageStore。不能将演示数据包装成实时连接。
 - 数据不匹配时先补最小投影。确有标准组件无法实现的交互才增加一个可信 TSX 组件。使用 instance/components/<Type>/component.json 和 index.tsx，沿用宿主 React、主题与受控读写。声明输入、属性和尺寸。禁止另起 HTML 页面、整页 JSX、独立应用或在组件内保存令牌、直连数据库。
 - 参考[页面接口](../../docs/page-system.md)。只使用当前安装版本提供的命令。

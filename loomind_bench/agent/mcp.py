@@ -111,12 +111,13 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
     """Build an MCPServer (v2) or FastMCP (v1 fallback) bound to LoomindDB and SiteConfig."""
     instructions = (
         "Use existing records for one-off requests. Recommend a panel for recurring work. "
-        "Use loomind_data for scoped discovery and operations. Simple creates can be submitted directly. "
+        "To discover what authorized datasets, projections, and panel capabilities exist, call "
+        "loomind_app(action='discover', view='catalog') first — it returns a compact self-describing "
+        "catalog with content_summary, field_roles, unit/time_window, allowed_actions, and read_entrypoint. "
+        "Drill down with capability_id=... only when full schemas are needed. "
+        "Use loomind_data to describe, read, aggregate, or mutate a specific resource_id (for usage, read returns data.projections). "
         "Before changing an existing record, read its exact revision and preserve request_id across retries. "
-        "Use the compact loomind://context only when context is needed, then read details selectively. "
-        "For apps, discover available capabilities and describe data, views, actions and bindings. "
-        "Prefer behavior-rich components, automatic layout and minimal changes. Verify writes and readback. "
-        "Explain impact and pause before unapproved sharing, destructive changes or external actions. "
+        "Use loomind://context only when broad workspace context is needed. "
         "Never bypass permissions or human review. Project claims apply only to project work."
     )
     security = _build_security_settings(config)
@@ -152,15 +153,17 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
 
     def _require_workspace():
         if "*" not in _current_principal(config).resource_grants:
-            raise PermissionError("Use loomind_data or loomind://context with scoped credentials")
+            raise PermissionError(
+                "Scoped credentials cannot access legacy workspace page lists; "
+                "use loomind_app(action='discover', view='catalog') and loomind_data instead."
+            )
 
     @mcp.tool()
     def loomind_pages() -> Dict[str, Any]:
-        """List every page: what it is for, when to update it, and how much data it holds.
+        """List legacy workspace-wide pages (requires wildcard '*' workspace credentials).
 
-        Call this first. `purpose` and `when` tell you which page an event belongs
-        to without the user naming one. `shape` shows how much is already there
-        (e.g. "sessions[12] {date, name, sets}") so you do not have to read it all.
+        For discovering datasets, usage projections, or panel capabilities (especially with
+        scoped credentials), call loomind_app(action="discover", view="catalog") instead.
         """
         _require_workspace()
         store = _page_store()
@@ -459,12 +462,11 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
     ) -> Dict[str, Any]:
         """Read or change one registered business resource using its declared operation schema.
 
-        Call with resource_id="*" and operation="list" to discover permitted resources when needed.
-        Use operation="describe" to inspect a resource, "read" to fetch it,
-        and the resource-specific write operation for changes. When enabled,
-        context supports search and similar. Associations are separately reviewed
-        hypotheses with versioned source references. Writes return
-        the committed revision and an idempotent receipt.
+        Call with resource_id="*" and operation="list" to list permitted raw resources, or prefer
+        loomind_app(action="discover", view="catalog") to inspect self-describing capabilities and
+        read_entrypoint contracts. Use operation="describe" for schema, "read" to fetch records or
+        projections (usage returns data.projections.today_tokens / total_tokens / today_cost), and
+        resource-specific write operations for changes. Writes return revision and idempotent receipt.
         """
         request = {
             "operation": operation, "collection": collection, "id": id,
@@ -475,6 +477,8 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
         principal = _current_principal(config)
         service = OperationService(db, _page_store())
         if resource_id == "*" and operation == "list":
+            if "write_only" in principal.permissions:
+                return {"ok": False, "reason": "forbidden", "status": 403}
             return service.definitions(principal)
         if resource_id == "context" and operation in {"search", "similar"}:
             import asyncio
@@ -502,8 +506,30 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
         target_revision: Optional[str] = None,
         delete_datasets: StrictBool = False,
         confirm_delete_datasets: Optional[List[str]] = None,
+        view: Optional[str] = None,
+        capability_id: Optional[str] = None,
+        plugin_id: Optional[str] = None,
+        kind: Optional[str] = None,
+        object_type: Optional[str] = None,
+        component: Optional[str] = None,
+        required_action: Optional[str] = None,
+        required_roles: Optional[List[str]] = None,
+        unit: Optional[str] = None,
+        time_window: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: int = 0,
+        max_bytes: Optional[int] = None,
     ) -> Dict[str, Any]:
-        """Discover capabilities, preview an app create/patch/rollback/delete without side effects, or publish a previewed plan.
+        """Discover authorized capabilities, preview an app create/patch/rollback/delete, or publish a plan.
+
+        For action="discover":
+        - Pass view="catalog" (plus optional structured filters: plugin_id, kind, object_type,
+          component, required_action, required_roles, unit, time_window, limit, offset, max_bytes)
+          to get a compact, self-describing list of authorized capabilities (each includes
+          content_summary, field_roles, read_entrypoint, allowed_actions, and availability).
+        - Pass capability_id="..." (or view="detail", capability_id="...") to inspect one full contract.
+        - Pass app_id="..." to inspect an existing published app's views and config_revision.
+        - Omit all optional parameters for the legacy full discovery payload.
 
         Deletion preserves data by default. For permanent deletion ask the user to confirm
         the exact datasets_to_delete, then pass that list as confirm_delete_datasets on publish.
@@ -513,7 +539,23 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
         svc = _builder()
         try:
             if action == "discover":
-                return svc.discover(principal, app_id)
+                return svc.discover(
+                    principal,
+                    app_id,
+                    view=view,
+                    capability_id=capability_id,
+                    plugin_id=plugin_id,
+                    kind=kind,
+                    object_type=object_type,
+                    component=component,
+                    required_action=required_action,
+                    required_roles=required_roles,
+                    unit=unit,
+                    time_window=time_window,
+                    limit=limit,
+                    offset=offset,
+                    max_bytes=max_bytes,
+                )
             if action == "preview":
                 if mode == "patch":
                     return svc.preview_patch(app_id, expected_revision, operations, principal)

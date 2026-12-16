@@ -40,6 +40,7 @@ class Client:
         self.token = token
         self.timeout = timeout
         self.data = DataClient(self)
+        self.builder = BuilderClient(self)
         self.projects = ProjectDomainClient(self)
         self.claims = ClaimClient(self)
         self.ideas = IdeaClient(self)
@@ -166,3 +167,47 @@ class ProjectClient:
         except OperationError as exc:
             exc.request_id = body["request_id"]
             raise
+
+
+class BuilderClient:
+    """Thin SDK wrapper around /api/v1/builder/discover."""
+
+    def __init__(self, client: Client):
+        self._client = client
+
+    def discover(
+        self,
+        *,
+        app_id: str | None = None,
+        view: str | None = None,
+        capability_id: str | None = None,
+        plugin_id: str | None = None,
+        kind: str | None = None,
+        object_type: str | None = None,
+        component: str | None = None,
+        required_action: str | None = None,
+        required_roles: list[str] | tuple[str, ...] | None = None,
+        unit: str | None = None,
+        time_window: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
+        max_bytes: int | None = None,
+    ) -> dict[str, Any]:
+        query_params: dict[str, Any] = {
+            "app_id": app_id,
+            "view": view,
+            "capability_id": capability_id,
+            "plugin_id": plugin_id,
+            "kind": kind,
+            "object_type": object_type,
+            "component": component,
+            "required_action": required_action,
+            "required_roles": ",".join(required_roles) if required_roles else None,
+            "unit": unit,
+            "time_window": time_window,
+            "limit": limit,
+            "max_bytes": max_bytes,
+        }
+        if offset:
+            query_params["offset"] = offset
+        return self._client._request("GET", "/api/v1/builder/discover", query=query_params)

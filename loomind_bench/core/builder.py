@@ -154,7 +154,28 @@ class BuilderService:
             finally:
                 fcntl.flock(fh, fcntl.LOCK_UN)
 
-    def discover(self, principal: Principal, app_id: Optional[str] = None) -> Dict[str, Any]:
+    def discover(
+        self,
+        principal: Principal,
+        app_id: Optional[str] = None,
+        *,
+        view: Optional[str] = None,
+        capability_id: Optional[str] = None,
+        plugin_id: Optional[str] = None,
+        kind: Optional[str] = None,
+        object_type: Optional[str] = None,
+        component: Optional[str] = None,
+        required_action: Optional[str] = None,
+        required_roles: Optional[List[str]] = None,
+        unit: Optional[str] = None,
+        time_window: Optional[str] = None,
+        limit: Optional[int] = None,
+        offset: int = 0,
+        max_bytes: Optional[int] = None,
+        now_ts: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        if "write_only" in principal.permissions:
+            raise BuilderError("forbidden", 403, message="只写凭据禁止调用发现接口")
         if app_id is not None:
             if not isinstance(app_id, str) or not APP_ID_RE.fullmatch(app_id):
                 raise BuilderError("invalid_app_id", 422)
@@ -165,17 +186,40 @@ class BuilderService:
             doc = json.loads(path.read_text(encoding="utf-8"))
             sources = {d["resource"] for d in doc.get("datasets", {}).values()}
             views = []
-            for view in doc["views"]:
-                sources.add(view["source"])
-                if view.get("child_view"):
-                    sources.add(view["child_view"]["source"])
-                views.append({key: view[key] for key in ("id", "type", "source")})
+            for view_def in doc["views"]:
+                sources.add(view_def["source"])
+                if view_def.get("child_view"):
+                    sources.add(view_def["child_view"]["source"])
+                views.append({key: view_def[key] for key in ("id", "type", "source")})
             if any(not principal.allows("read", rid) for rid in sources):
                 raise BuilderError("forbidden", 403)
             if rev != page_editor.revision(self.pages_dir, app_id):
                 raise BuilderError("revision_conflict", 409)
             return {"ok": True, "app_id": app_id, "config_revision": rev, "views": views,
                     "sources": sorted(sources)}
+        has_r2_params = any(
+            v is not None
+            for v in (view, capability_id, plugin_id, kind, object_type, component, required_action, required_roles, unit, time_window, limit, max_bytes, now_ts)
+        ) or offset != 0
+        if has_r2_params:
+            from loomind_bench.core.capabilities import CapabilityCatalog
+            return CapabilityCatalog(self.db, self.datasets_dir).discover(
+                principal,
+                view=view or "catalog",
+                capability_id=capability_id,
+                plugin_id=plugin_id,
+                kind=kind,
+                object_type=object_type,
+                component=component,
+                required_action=required_action,
+                required_roles=required_roles,
+                unit=unit,
+                time_window=time_window,
+                limit=limit,
+                offset=offset,
+                max_bytes=max_bytes,
+                now_ts=now_ts,
+            )
         ds_store = self._dataset_store()
         datasets = [
             {

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import JSONResponse
 
 from loomind_bench.config import SiteConfig
@@ -25,9 +25,46 @@ def create_builder_router(config: SiteConfig, builder: BuilderService) -> APIRou
         return principal
 
     @router.get("/discover")
-    async def discover(request: Request, app_id: str | None = None):
+    async def discover(
+        request: Request,
+        app_id: str | None = None,
+        view: str | None = None,
+        capability_id: str | None = None,
+        plugin_id: str | None = None,
+        kind: str | None = None,
+        object_type: str | None = None,
+        component: str | None = None,
+        required_action: str | None = None,
+        required_roles: str | None = None,
+        unit: str | None = None,
+        time_window: str | None = None,
+        limit: int | None = Query(default=None, ge=1, le=50),
+        offset: int = Query(default=0, ge=0),
+        max_bytes: int | None = Query(default=None, ge=512, le=32768),
+    ):
+        parsed_roles = (
+            [r.strip() for r in required_roles.split(",") if r.strip()]
+            if required_roles is not None
+            else None
+        )
         try:
-            return builder.discover(_principal(request), app_id)
+            return builder.discover(
+                _principal(request),
+                app_id,
+                view=view,
+                capability_id=capability_id,
+                plugin_id=plugin_id,
+                kind=kind,
+                object_type=object_type,
+                component=component,
+                required_action=required_action,
+                required_roles=parsed_roles,
+                unit=unit,
+                time_window=time_window,
+                limit=limit,
+                offset=offset,
+                max_bytes=max_bytes,
+            )
         except BuilderError as exc:
             return JSONResponse(status_code=exc.status, content=exc.as_dict())
 

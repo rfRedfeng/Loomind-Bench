@@ -1,0 +1,155 @@
+{
+  "formatVersion": 1,
+  "schemaVersion": 1,
+  "revision": "1",
+  "id": "lab",
+  "route": "/lab",
+  "label": "实验室",
+  "purpose": "积累个人技术实验、组件和方案，以数量和新增趋势为核心",
+  "when": "完成一次技术实验或新增组件后更新",
+  "order": 2,
+  "schema": {
+    "type": "object",
+    "required": [
+      "summary",
+      "entries"
+    ],
+    "properties": {
+      "summary": {
+        "type": "object",
+        "required": [
+          "total",
+          "this_month",
+          "this_week"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "this_month": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "this_week": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "entries": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "required": [
+            "id",
+            "name",
+            "summary",
+            "date",
+            "type",
+            "status"
+          ],
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            },
+            "summary": {
+              "type": "string"
+            },
+            "date": {
+              "type": "string"
+            },
+            "type": {
+              "type": "string"
+            },
+            "status": {
+              "type": "string"
+            },
+            "version": {
+              "type": "string"
+            },
+            "source": {
+              "type": "string"
+            },
+            "body": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": [
+    {
+      "id": "summary",
+      "type": "Tiles",
+      "props": {
+        "heading": "量变",
+        "frame": "section",
+        "variant": "cards",
+        "fields": [
+          {
+            "key": "total",
+            "label": "累计实验",
+            "unit": " 条"
+          },
+          {
+            "key": "this_month",
+            "label": "本月新增",
+            "unit": " 条"
+          },
+          {
+            "key": "this_week",
+            "label": "本周新增",
+            "unit": " 条"
+          }
+        ]
+      },
+      "defaultSize": [
+        12,
+        2
+      ],
+      "minSize": [
+        4,
+        2
+      ],
+      "maxSize": [
+        12,
+        4
+      ]
+    },
+    {
+      "id": "entries",
+      "type": "MasterDetail",
+      "props": {
+        "listTitle": "name",
+        "detailTitle": "name",
+        "detailTags": [
+          "type",
+          "status",
+          "date"
+        ],
+        "detailSummary": "summary",
+        "detailBody": "body",
+        "frame": "section",
+        "filterBy": "type"
+      },
+      "autoHeight": true,
+      "defaultSize": [
+        12,
+        8
+      ],
+      "minSize": [
+        4,
+        6
+      ],
+      "maxSize": [
+        12,
+        null
+      ]
+    }
+  ]
+}

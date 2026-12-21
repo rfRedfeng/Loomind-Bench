@@ -16,9 +16,15 @@ class Principal:
     actor_label: str = ""
 
     def allows(self, permission: str, resource: str) -> bool:
-        return permission in self.permissions and (
-            "*" in self.resource_grants or resource in self.resource_grants
-        )
+        if permission not in self.permissions:
+            return False
+        if "*" in self.resource_grants or resource in self.resource_grants:
+            return True
+        # Scoped namespace grant, e.g. "page:*" for delegated page builders.
+        for grant in self.resource_grants:
+            if grant.endswith(":*") and resource.startswith(grant[:-1]):
+                return True
+        return False
 
 
 def principal_for_role(role: str | None, source: str, actor_label: str = "") -> Principal | None:

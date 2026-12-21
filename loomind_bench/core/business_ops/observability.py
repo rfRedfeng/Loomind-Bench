@@ -127,6 +127,13 @@ def usage_projections(
             "today_cost": _entry(status="data_unavailable", reason="collection_failed", unit="USD", time_window="today", date_str=today_key),
         }
 
+    if health == "stale":
+        return {
+            "today_tokens": _entry(status="data_unavailable", reason="stale", unit="tokens", time_window="today", date_str=today_key),
+            "total_tokens": _entry(status="data_unavailable", reason="stale", unit="tokens", time_window="cumulative"),
+            "today_cost": _entry(status="data_unavailable", reason="stale", unit="USD", time_window="today", date_str=today_key),
+        }
+
     if raw is None or health == "empty":
         return {
             "today_tokens": _entry(status="data_unavailable", reason="empty", unit="tokens", time_window="today", date_str=today_key),

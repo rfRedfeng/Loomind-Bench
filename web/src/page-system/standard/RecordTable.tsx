@@ -10,6 +10,7 @@ import {
   type DatasetRecord,
 } from '../actions';
 import { Empty } from '../../components/States';
+import { fieldDisplayLabel, recordFieldText } from './fields';
 
 type FieldDef = DatasetDefinition['fields'][number];
 
@@ -30,7 +31,8 @@ function parseFieldValue(field: FieldDef, raw: string | boolean): unknown {
   return str;
 }
 
-function formatCellValue(field: FieldDef, val: unknown): string {
+function formatCellValue(field: FieldDef, val: unknown, record?: DatasetRecord): string {
+  if (field.type === 'ref') return record ? recordFieldText(field, record) : '—';
   if (val == null || val === '') return '—';
   if (field.type === 'boolean') return val ? '是' : '否';
   if (Array.isArray(val)) return val.length ? val.join(', ') : '—';
@@ -41,6 +43,22 @@ export default function RecordTable({ config }: ComponentProps) {
   const source = String(config.source || '');
   const actions = Array.isArray(config.actions) ? config.actions.map(String) : [];
   const configuredCols = Array.isArray(config.columns) ? config.columns.map(String) : null;
+  const configuredSort = useMemo(() => {
+    const raw = Array.isArray(config.defaultSort) ? config.defaultSort : [];
+    for (const entry of raw) {
+      if (!entry || typeof entry !== 'object') continue;
+      const item = entry as Record<string, unknown>;
+      const field = typeof item.field === 'string' ? item.field : '';
+      if (!field) continue;
+      const dirRaw = String(item.dir || item.direction || 'desc').toLowerCase();
+      return { field, dir: (dirRaw === 'asc' ? 'asc' : 'desc') as 'asc' | 'desc' };
+    }
+    return { field: 'created_at', dir: 'desc' as const };
+  }, [config.defaultSort]);
+  const configuredLimit = useMemo(() => {
+    const n = Number(config.limit);
+    return Number.isFinite(n) && n >= 1 ? Math.min(Math.floor(n), 100) : 20;
+  }, [config.limit]);
 
   const [def, setDef] = useState<DatasetDefinition | null>(null);
   const [records, setRecords] = useState<DatasetRecord[]>([]);
@@ -50,10 +68,10 @@ export default function RecordTable({ config }: ComponentProps) {
 
   const [q, setQ] = useState('');
   const [filters, setFilters] = useState<Record<string, string>>({});
-  const [sortField, setSortField] = useState('created_at');
-  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('desc');
+  const [sortField, setSortField] = useState(configuredSort.field);
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>(configuredSort.dir);
   const [offset, setOffset] = useState(0);
-  const limit = 20;
+  const limit = configuredLimit;
 
   const [creating, setCreating] = useState(false);
   const [createForm, setCreateForm] = useState<Record<string, string | boolean>>({});
@@ -66,11 +84,22 @@ export default function RecordTable({ config }: ComponentProps) {
 
   const seqRef = useRef(0);
 
+  useEffect(() => {
+    setSortField(configuredSort.field);
+    setSortDir(configuredSort.dir);
+    setOffset(0);
+  }, [configuredSort.field, configuredSort.dir, limit]);
+
   const load = useCallback(async () => {
     if (!source) return;
     const seq = ++seqRef.current;
     try {
       const d = await describeDataset(source);
+      const active = d.fields.filter((f) => !f.archived && f.type !== 'markdown' && f.role !== 'body');
+      const queryFields = (configuredCols
+        ? configuredCols.map((cid) => active.find((f) => f.id === cid)).filter((f): f is FieldDef => Boolean(f))
+        : active
+      ).map((f) => f.id);
       const filterObj: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(filters)) {
         if (v) filterObj[k] = v;
@@ -81,6 +110,7 @@ export default function RecordTable({ config }: ComponentProps) {
         sort: [{ field: sortField, dir: sortDir }],
         offset,
         limit,
+        ...(queryFields.length ? { fields: queryFields } : {}),
       });
       if (seq !== seqRef.current) return;
       setDef(d);
@@ -102,7 +132,7 @@ export default function RecordTable({ config }: ComponentProps) {
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
-  }, [source, q, filters, sortField, sortDir, offset]);
+  }, [source, q, filters, sortField, sortDir, offset, limit]);
 
   useEffect(() => {
     void load();
@@ -269,7 +299,7 @@ export default function RecordTable({ config }: ComponentProps) {
         step={field.type === 'number' ? 'any' : undefined}
         className="input p1-compact-input"
         aria-label={ariaLabel}
-        placeholder={field.type === 'tags' ? '逗号分隔标签' : (field.label || field.id)}
+        placeholder={field.type === 'tags' ? '逗号分隔标签' : fieldDisplayLabel(field)}
         value={String(value ?? '')}
         onChange={(e) => onChange(e.target.value)}
       />
@@ -295,14 +325,14 @@ export default function RecordTable({ config }: ComponentProps) {
           <select
             key={ef.id}
             className="input p1-filter-select"
-            aria-label={`按${ef.label || ef.id}筛选`}
+            aria-label={`按${fieldDisplayLabel(ef)}筛选`}
             value={filters[ef.id] || ''}
             onChange={(e) => {
               setFilters((prev) => ({ ...prev, [ef.id]: e.target.value }));
               setOffset(0);
             }}
           >
-            <option value="">全部{ef.label || ef.id}</option>
+            <option value="">全部{fieldDisplayLabel(ef)}</option>
             {(ef.options || []).map((opt) => (
               <option key={opt} value={opt}>{opt}</option>
             ))}
@@ -322,10 +352,10 @@ export default function RecordTable({ config }: ComponentProps) {
           <option value="created_at:desc">最新创建</option>
           <option value="created_at:asc">最早创建</option>
           {fields.map((f) => (
-            <option key={`${f.id}:asc`} value={`${f.id}:asc`}>{f.label || f.id} ↑</option>
+            <option key={`${f.id}:asc`} value={`${f.id}:asc`}>{fieldDisplayLabel(f)} ↑</option>
           ))}
           {fields.map((f) => (
-            <option key={`${f.id}:desc`} value={`${f.id}:desc`}>{f.label || f.id} ↓</option>
+            <option key={`${f.id}:desc`} value={`${f.id}:desc`}>{fieldDisplayLabel(f)} ↓</option>
           ))}
         </select>
         {canCreate && (
@@ -342,13 +372,13 @@ export default function RecordTable({ config }: ComponentProps) {
           <strong>记录已更新，草稿已保留。请核对后选择如何处理。</strong>
           {fields.filter((f) => {
             const localChanged = original[f.id] !== editForm[f.id];
-            const remoteChanged = formatCellValue(f, conflict.fields[f.id]) !== formatCellValue(f, parseFieldValue(f, original[f.id]));
+            const remoteChanged = formatCellValue(f, conflict.fields[f.id], conflict) !== formatCellValue(f, parseFieldValue(f, original[f.id]));
             return localChanged || remoteChanged;
           }).map((f) => {
             const localChanged = original[f.id] !== editForm[f.id];
             return (
               <p key={f.id} className="break-words">
-                {f.label || f.id} · 最新值：{formatCellValue(f, conflict.fields[f.id])}
+                {fieldDisplayLabel(f)} · 最新值：{formatCellValue(f, conflict.fields[f.id], conflict)}
                 {localChanged
                   ? ` · 草稿：${formatCellValue(f, parseFieldValue(f, editForm[f.id]))}`
                   : ` · 他人已修改（原值：${formatCellValue(f, parseFieldValue(f, original[f.id]))}）`}
@@ -376,12 +406,12 @@ export default function RecordTable({ config }: ComponentProps) {
           <div className="p1-create-fields">
             {fields.map((f) => (
               <label key={f.id} className="p1-field-label">
-                <span>{f.label || f.id}</span>
+                <span>{fieldDisplayLabel(f)}</span>
                 {renderInput(
                   f,
                   createForm[f.id],
                   (next) => setCreateForm((prev) => ({ ...prev, [f.id]: next })),
-                  `新增 ${f.label || f.id}`,
+                  `新增 ${fieldDisplayLabel(f)}`,
                 )}
               </label>
             ))}
@@ -401,7 +431,7 @@ export default function RecordTable({ config }: ComponentProps) {
             <thead>
               <tr>
                 {fields.map((f) => (
-                  <th key={f.id}>{f.label || f.id}</th>
+                  <th key={f.id}>{fieldDisplayLabel(f)}</th>
                 ))}
                 {(canUpdate || canDelete) && <th className="p1-col-actions">操作</th>}
               </tr>
@@ -418,7 +448,7 @@ export default function RecordTable({ config }: ComponentProps) {
                             f,
                             editForm[f.id],
                             (next) => setEditForm((prev) => ({ ...prev, [f.id]: next })),
-                            `编辑 ${f.label || f.id}`,
+                            `编辑 ${fieldDisplayLabel(f)}`,
                           )
                         ) : f.type === 'enum' && rec.fields[f.id] ? (
                           <span className="chip">{String(rec.fields[f.id])}</span>
@@ -429,7 +459,7 @@ export default function RecordTable({ config }: ComponentProps) {
                             ))}
                           </span>
                         ) : (
-                          formatCellValue(f, rec.fields[f.id])
+                          formatCellValue(f, rec.fields[f.id], rec)
                         )}
                       </td>
                     ))}

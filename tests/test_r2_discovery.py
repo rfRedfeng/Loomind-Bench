@@ -181,7 +181,9 @@ def test_a1_invalid_declarations_and_corrupt_dataset_do_not_block_valid_sources(
     catalog = CapabilityCatalog(alpha.db, alpha.root / "datasets", extra_declarations=bad_extras)
     res = catalog.discover(alpha.principals["agent_rw"], view="catalog", now_ts=FROZEN_NOW_TS)
     assert res["ok"] is True
-    assert res["diagnostics_count"] >= 5
+    assert res["diagnostics_count"] == 3
+    res_human = catalog.discover(alpha.principals["human"], view="catalog", now_ts=FROZEN_NOW_TS)
+    assert res_human["diagnostics_count"] >= 5
     ids = {c["capability_id"] for c in res["capabilities"]}
     assert "core.datasets:dataset:daily_tasks" in ids
     assert "usage:projection:today_tokens" in ids
@@ -484,3 +486,29 @@ def test_a3_http_mcp_sdk_consistency_and_legacy_compat(tmp_path: Path):
         with pytest.raises(OperationError) as exc:
             wo_client.builder.discover(view="catalog")
         assert exc.value.status == 403
+
+
+def test_catalog_budget_bounds_envelope_and_advances_ambiguous_pages(tmp_path: Path):
+    beta = build_workspace_beta(tmp_path)
+    def discover(budget, offset=0):
+        return beta.builder.discover(beta.principals["agent_both_tasks"], view="catalog",
+                                     object_type="task_collection", limit=1, offset=offset,
+                                     max_bytes=budget, now_ts=FROZEN_NOW_TS)
+
+    with pytest.raises(BuilderError) as err:
+        discover(512)
+    assert err.value.reason == "budget_too_small"
+    minimum = err.value.details["min_bytes"]
+    assert minimum > 512
+    assert discover(minimum)["capabilities"][0]["detail_required"]
+    for budget in (1200, 8192):
+        seen = set()
+        for offset in (0, 1):
+            page = discover(budget, offset)
+            assert len(json.dumps(page, ensure_ascii=False, separators=(",", ":")).encode()) <= budget
+            assert page["selection_required"] and not page["auto_selectable"]
+            cid = page["capabilities"][0]["capability_id"]
+            assert [o["capability_id"] for o in page["multiple_matches"][0]["options"]] == [cid]
+            seen.add(cid)
+            assert (page["continuation"] or {}).get("offset") == (1 if offset == 0 else None)
+        assert len(seen) == 2

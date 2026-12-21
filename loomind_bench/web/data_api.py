@@ -16,9 +16,9 @@ from loomind_bench.core.schemas import DataOperationRequest
 from loomind_bench.web.auth import check_csrf, extract_role_from_request, principal_from_request
 
 
-def create_data_router(db: LoomindDB, config: SiteConfig, page_store=None) -> APIRouter:
+def create_data_router(db: LoomindDB, config: SiteConfig, page_store=None, provider_registry=None) -> APIRouter:
     router = APIRouter(prefix="/api/v1/data", tags=["data"])
-    operations = OperationService(db, page_store)
+    operations = OperationService(db, page_store, provider_registry=provider_registry)
 
     def _principal(request: Request, *, write: bool = False) -> Principal:
         principal = principal_from_request(request, config)
@@ -125,6 +125,9 @@ def create_data_router(db: LoomindDB, config: SiteConfig, page_store=None) -> AP
         section: str | None = Query(default=None),
         after_id: str | None = Query(default=None),
         fields: str | None = Query(default=None),
+        capability_id: str | None = Query(default=None),
+        local_id: str | None = Query(default=None),
+        params: str | None = Query(default=None),
     ):
         if is_dataset_resource(resource_id):
             query_data: dict[str, Any] = {
@@ -154,6 +157,22 @@ def create_data_router(db: LoomindDB, config: SiteConfig, page_store=None) -> AP
             if query_data:
                 payload["data"] = query_data
             return _response(operations.execute(resource_id, payload, _principal(request)))
+        if capability_id is not None or local_id is not None or params is not None:
+            import json as _json
+            prov_data: dict[str, Any] = {}
+            if capability_id is not None:
+                prov_data["capability_id"] = capability_id
+            if local_id is not None:
+                prov_data["local_id"] = local_id
+            if params is not None:
+                try:
+                    parsed_params = _json.loads(params)
+                except ValueError as exc:
+                    return JSONResponse(status_code=422, content={"ok": False, "reason": "validation_failed", "field": "params", "message": str(exc)})
+                if not isinstance(parsed_params, dict):
+                    return JSONResponse(status_code=422, content={"ok": False, "reason": "validation_failed", "field": "params", "message": "params 必须是 JSON 对象"})
+                prov_data["params"] = parsed_params
+            return _response(operations.execute(resource_id, {"operation": "read", "data": prov_data}, _principal(request)))
         result = operations.execute(resource_id, {
             "operation": "read", "collection": collection, "id": id, "slug": slug,
             "status": status, "project_slug": project_slug,

@@ -26,8 +26,21 @@ from loomind_bench.core.datasets import (
     is_dataset_resource,
 )
 from loomind_bench.core.identity import Principal
+from loomind_bench.core.overview_instances import (
+    InstanceError,
+    apply_instance_operations,
+    summary_view,
+)
 from loomind_bench.core.operations import OperationService
 from loomind_bench.core.page_runtime import BUILTIN_DIR, BUSINESS_VIEW_IDS, SYSTEM_PAGES, definitions
+from loomind_bench.core.providers import (
+    ProviderError,
+    binding_contract_digest,
+    binding_summary,
+    default_provider_registry,
+    read_capability_binding,
+    resolve_capability_binding,
+)
 
 APP_ID_RE = re.compile(r"^[a-z][a-z0-9_-]{0,39}$")
 SUPPORTED_CAPABILITY_API_VERSION = "1"
@@ -75,40 +88,6 @@ FUNCTIONAL_COMPONENTS: Dict[str, Dict[str, Any]] = {
         "allowed_actions": ("read",),
     },
 }
-
-USAGE_PROJECTION_META: Dict[str, Dict[str, str]] = {
-    "today_tokens": {
-        "label": "今日 Token 用量",
-        "unit": "tokens",
-        "time_window": "today",
-    },
-    "total_tokens": {
-        "label": "累计 Token 用量",
-        "unit": "tokens",
-        "time_window": "cumulative",
-    },
-    "today_cost": {
-        "label": "今日费用",
-        "unit": "USD",
-        "time_window": "today",
-    },
-}
-
-
-def _parse_projection_source(raw_source: str, raw_projection: Any = None) -> Optional[tuple[str, str]]:
-    src = str(raw_source or "").strip()
-    if src.startswith("usage:projection:"):
-        proj_key = src.split(":", 2)[2]
-        if proj_key not in USAGE_PROJECTION_META:
-            raise BuilderError("invalid_projection", 422, source=raw_source, projection=proj_key, message=f"未知用量投影: {proj_key!r}")
-        return ("usage", proj_key)
-    if src == "usage":
-        proj_key = str(raw_projection or "").strip()
-        if not proj_key or proj_key not in USAGE_PROJECTION_META:
-            raise BuilderError("invalid_projection", 422, source=raw_source, projection=raw_projection, message=f"usage 来源必须指定合法 projection: {list(USAGE_PROJECTION_META)}")
-        return ("usage", proj_key)
-    return None
-
 
 class BuilderError(Exception):
     def __init__(self, reason: str, status: int, **details: Any):
@@ -162,32 +141,151 @@ def _check_forbidden_keys(node: Any, path: str = "") -> None:
             _check_forbidden_keys(item, f"{path}[{idx}]")
 
 
+def _writes_summary(app_views: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    rows: List[Dict[str, Any]] = []
+    for view in app_views:
+        actions = [a for a in (view.get("actions") or []) if a in ("create", "update", "delete")]
+        if actions:
+            rows.append({"view_id": view.get("id"), "source": view.get("source"), "actions": actions})
+    return rows
+
+
 class BuilderService:
     """Stateless compiler + stateful short-lived preview/publish coordinator."""
 
-    def __init__(self, db: Any, page_store: Any, datasets_dir: Optional[Path] = None):
+    def __init__(self, db: Any, page_store: Any, datasets_dir: Optional[Path] = None, provider_registry: Optional[Any] = None):
         self.db = db
         self.page_store = page_store
         self.pages_dir = Path(page_store.pages_dir)
         self.instance_dir = self.pages_dir.parent
         self.datasets_dir = Path(datasets_dir) if datasets_dir is not None else (self.instance_dir / "datasets")
+        if provider_registry is None:
+            provider_registry = default_provider_registry()
+        self.provider_registry = provider_registry
+        from loomind_bench.core.providers import AuthorizationScopedCache
+        self._catalog_cache = AuthorizationScopedCache()
         self._plans_lock = threading.Lock()
         self._plans: Dict[str, Dict[str, Any]] = {}
 
     def _dataset_store(self) -> DatasetStore:
         return DatasetStore(self.datasets_dir)
 
-    def _usage_projection_contract(self, proj_key: str) -> Dict[str, Any]:
-        meta = USAGE_PROJECTION_META[proj_key]
+    def _provider_context(self, now_ts: Optional[float] = None):
+        from loomind_bench.core.providers import ProviderContext
+
         cfg = getattr(self.db, "config", None)
-        module_enabled = bool(cfg.module_enabled("usage")) if cfg is not None and hasattr(cfg, "module_enabled") else True
+        return ProviderContext(
+            db=self.db,
+            datasets_dir=self.datasets_dir,
+            config=cfg,
+            workspace_root=self.instance_dir,
+            now_ts=now_ts,
+            locale=getattr(cfg, "agent_locale", None),
+        )
+
+    @staticmethod
+    def _is_legacy_usage_view(raw_view: Dict[str, Any]) -> bool:
+        """Boundary adapter for legacy usage:projection / source+projection view declarations only."""
+        source = str(raw_view.get("source") or "").strip()
+        projection = raw_view.get("projection")
+        has_projection = isinstance(projection, str) and bool(projection.strip())
+        if source == "usage" and has_projection:
+            return True
+        if source.startswith("usage:projection:") and raw_view.get("capability_id") is None and raw_view.get("params") is None:
+            return True
+        return False
+
+    def _provider_selector(self, raw_view: Dict[str, Any]) -> Dict[str, Any]:
+        """Translate either legacy or generic view declarations into provider binding selectors."""
+        raw_source_val = raw_view.get("source")
+        raw_source = raw_source_val.strip() if isinstance(raw_source_val, str) else ""
+        explicit = raw_view.get("capability_id") if raw_view.get("capability_id") is not None else raw_view.get("capabilityId")
+        if explicit is not None:
+            if not isinstance(explicit, str) or not explicit.strip():
+                raise BuilderError("validation_failed", 422, field="capability_id", message="capability_id 必须是非空字符串")
+            explicit = explicit.strip()
+        local_raw = raw_view.get("local_id") if raw_view.get("local_id") is not None else raw_view.get("localId")
+        if local_raw is None:
+            local_raw = raw_view.get("projection")
+        if local_raw is not None and not isinstance(local_raw, str):
+            raise BuilderError("validation_failed", 422, field="local_id", message="local_id 必须是字符串")
+        local_id = local_raw.strip() if isinstance(local_raw, str) and local_raw.strip() else None
+        params = raw_view.get("params")
+        if params is not None and not isinstance(params, dict):
+            raise BuilderError("validation_failed", 422, field="params", message="params 必须是对象")
+        plugin_ids = self.provider_registry.all_plugin_ids()
+
+        capability_id = explicit
+        resource_id: Optional[str] = None
+        if capability_id is None:
+            if raw_source:
+                if any(raw_source.startswith(pid + ":") for pid in plugin_ids):
+                    capability_id = raw_source
+                else:
+                    resource_id = raw_source
+        else:
+            if raw_source:
+                source_is_cap = any(raw_source.startswith(pid + ":") for pid in plugin_ids)
+                if source_is_cap:
+                    if raw_source != capability_id:
+                        raise BuilderError(
+                            "validation_failed", 422, field="source",
+                            message="source 与 capability_id 指向不同能力",
+                        )
+                else:
+                    resource_id = raw_source
         return {
-            "capability_id": f"usage:projection:{proj_key}",
-            "api_version": "1",
-            "unit": meta["unit"],
-            "time_window": meta["time_window"],
-            "module_enabled": module_enabled,
+            "capability_id": capability_id,
+            "resource_id": resource_id,
+            "local_id": local_id,
+            "params": dict(params or {}),
         }
+
+    def _resolve_provider_view(self, raw_view: Dict[str, Any], *, now_ts: Optional[float] = None):
+        selector = self._provider_selector(raw_view)
+        return resolve_capability_binding(
+            self.provider_registry,
+            self._provider_context(now_ts),
+            capability_id=selector["capability_id"],
+            resource_id=selector["resource_id"],
+            local_id=selector["local_id"],
+            params=selector["params"],
+        )
+
+    def _compile_provider_error(self, exc: ProviderError, *, field: Optional[str], raw_source: str) -> BuilderError:
+        details = {k: v for k, v in exc.details.items() if k not in ("field", "resource")}
+        if exc.reason == "incompatible_version":
+            return BuilderError("incompatible_version", 409, **details)
+        if exc.reason in ("validation_failed", "ambiguous_capability"):
+            if field is not None:
+                details.setdefault("field", field)
+            return BuilderError(exc.reason, exc.status, **details)
+        message = details.pop("message", f"未知数据源: {raw_source!r}")
+        return BuilderError("unknown_source", 422, field=field, source=raw_source, message=message, **details)
+
+    def _apply_provider_contract_error(self, exc: ProviderError, *, app_id: str, view_id: str, source: str) -> BuilderError:
+        details = {k: v for k, v in exc.details.items() if k not in ("field", "resource")}
+        provider_message = details.pop("message", None)
+        if exc.reason == "incompatible_version":
+            return BuilderError(
+                "incompatible_version", 409, app_id=app_id, view_id=view_id,
+                preserved_source=source, **({} if provider_message is None else {"message": provider_message}), **details,
+            )
+        if exc.reason in ("forbidden",):
+            return BuilderError(
+                "forbidden", 403, app_id=app_id, view_id=view_id, preserved_source=source,
+                **({} if provider_message is None else {"message": provider_message}), **details,
+            )
+        if exc.reason in ("validation_failed", "ambiguous_capability"):
+            return BuilderError(
+                exc.reason, exc.status, app_id=app_id, view_id=view_id, preserved_source=source,
+                **({} if provider_message is None else {"message": provider_message}), **details,
+            )
+        return BuilderError(
+            "source_unavailable", 404, app_id=app_id, view_id=view_id,
+            preserved_source=source, capability_id=details.pop("capability_id", source),
+            message=provider_message or f"原数据源 {source!r} 不可用，已保留原引用", **details,
+        )
 
     @contextlib.contextmanager
     def _builder_lock(self) -> Iterator[None]:
@@ -232,26 +330,39 @@ class BuilderService:
             doc = json.loads(path.read_text(encoding="utf-8"))
             sources = {d["resource"] for d in doc.get("datasets", {}).values()}
             views = []
-            usage_snap = None
             for view_def in doc["views"]:
-                src = view_def["source"]
+                src = str(view_def.get("source") or "")
                 sources.add(src)
                 if view_def.get("child_view"):
                     sources.add(view_def["child_view"]["source"])
                 api_ver = str(view_def.get("api_version") or SUPPORTED_CAPABILITY_API_VERSION)
+                resolved_info: Optional[Dict[str, Any]] = None
                 if api_ver != SUPPORTED_CAPABILITY_API_VERSION:
                     compat = "incompatible_version"
-                elif src == "usage" and view_def.get("projection") in USAGE_PROJECTION_META:
-                    if usage_snap is None:
-                        from loomind_bench.core.business_ops.observability import usage_snapshot
-                        usage_snap = usage_snapshot(self.db, now_ts=now_ts)
-                    proj_status = ((usage_snap.get("projections") or {}).get(view_def["projection"]) or {}).get("status")
-                    compat = "capability_unavailable" if proj_status == "capability_unavailable" else "compatible"
                 elif is_dataset_resource(src):
                     ds_id = src[len(RESOURCE_PREFIX):]
                     compat = "compatible" if (self.datasets_dir / ds_id / "schema.json").is_file() else "source_unavailable"
                 else:
-                    compat = "compatible"
+                    try:
+                        binding = self._resolve_provider_view(view_def, now_ts=now_ts)
+                    except ProviderError as exc:
+                        compat = "incompatible_version" if exc.reason == "incompatible_version" else "source_unavailable"
+                    except BuilderError:
+                        compat = "source_unavailable"
+                    else:
+                        sources.add(binding.resource_id)
+                        stored_version = str(view_def.get("contract_version") or "")
+                        if stored_version and binding.contract_version and stored_version != binding.contract_version:
+                            compat = "incompatible_version"
+                        elif (binding.availability or {}).get("status") == "capability_unavailable":
+                            compat = "capability_unavailable"
+                        else:
+                            compat = "compatible"
+                        resolved_info = {
+                            "unit": binding.unit,
+                            "time_window": binding.time_window,
+                            "scope": binding.scope,
+                        }
                 views.append({
                     "id": view_def["id"],
                     "type": view_def["type"],
@@ -261,6 +372,7 @@ class BuilderService:
                     "capability_id": view_def.get("capability_id"),
                     "api_version": api_ver,
                     "compatibility": compat,
+                    **(resolved_info or {}),
                 })
             if any(not principal.allows("read", rid) for rid in sources):
                 raise BuilderError("forbidden", 403)
@@ -268,13 +380,20 @@ class BuilderService:
                 raise BuilderError("revision_conflict", 409)
             return {"ok": True, "app_id": app_id, "config_revision": rev, "views": views,
                     "sources": sorted(sources)}
+        if app_id is None and view == "overview":
+            return self.overview_summary(principal, now_ts=now_ts)
         has_r2_params = any(
             v is not None
             for v in (view, capability_id, plugin_id, kind, object_type, component, required_action, required_roles, unit, time_window, limit, max_bytes, now_ts)
         ) or offset != 0
         if has_r2_params:
             from loomind_bench.core.capabilities import CapabilityCatalog
-            return CapabilityCatalog(self.db, self.datasets_dir).discover(
+            return CapabilityCatalog(
+                self.db,
+                self.datasets_dir,
+                provider_registry=self.provider_registry,
+                cache=self._catalog_cache,
+            ).discover(
                 principal,
                 view=view or "catalog",
                 capability_id=capability_id,
@@ -313,7 +432,7 @@ class BuilderService:
                 "description": r.get("description", ""),
                 "availableOperations": r.get("availableOperations", []),
             }
-            for r in OperationService(self.db, self.page_store).definitions(principal).get("resources", [])
+            for r in OperationService(self.db, self.page_store, provider_registry=self.provider_registry).definitions(principal).get("resources", [])
             if not is_dataset_resource(r["id"])
         ]
         return {
@@ -417,7 +536,7 @@ class BuilderService:
         resolved_schemas: Dict[str, Dict[str, Any]],
         principal: Principal,
         label: str,
-    ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], set[str], List[str]]:
+    ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], set[str], List[str], List[Dict[str, Any]]]:
         ds_store = self._dataset_store()
         seen_view_ids: set[str] = set()
         compiled_components: List[Dict[str, Any]] = []
@@ -425,6 +544,7 @@ class BuilderService:
         layout_items: List[Dict[str, Any]] = []
         permissions_required: set[str] = set()
         datasets_reused: List[str] = []
+        provider_bindings: List[Dict[str, Any]] = []
 
         for idx, raw_view in enumerate(raw_views):
             if not isinstance(raw_view, dict):
@@ -441,69 +561,168 @@ class BuilderService:
                 raise BuilderError("unsupported_component", 422, field=f"views[{idx}].type", type=vtype, message=f"不支持的功能组件: {vtype!r}")
             comp_meta = FUNCTIONAL_COMPONENTS[vtype]
 
-            raw_source = raw_view.get("source")
-            if not isinstance(raw_source, str) or not raw_source:
+            raw_source_val = raw_view.get("source")
+            raw_source = raw_source_val.strip() if isinstance(raw_source_val, str) else ""
+            has_provider_keys = any(
+                raw_view.get(key) is not None
+                for key in ("capability_id", "capabilityId", "local_id", "localId", "params", "projection")
+            )
+            if not raw_source and not has_provider_keys:
                 raise BuilderError("validation_failed", 422, field=f"views[{idx}].source", message="视图必须指定 source")
+            dataset_rid: Optional[str] = None
+            explicit_cap = raw_view.get("capability_id") if raw_view.get("capability_id") is not None else raw_view.get("capabilityId")
+            if raw_source and not (raw_source == "usage" and isinstance(raw_view.get("projection"), str)):
+                candidate = raw_source if is_dataset_resource(raw_source) else (RESOURCE_PREFIX + raw_source)
+                ds_id_candidate = candidate[len(RESOURCE_PREFIX):] if candidate.startswith(RESOURCE_PREFIX) else ""
+                looks_dataset = candidate in resolved_schemas or (
+                    DATASET_ID_RE.fullmatch(ds_id_candidate) and (self.datasets_dir / ds_id_candidate / "schema.json").is_file()
+                )
+                if looks_dataset and (
+                    is_dataset_resource(raw_source)
+                    or explicit_cap is None
+                    or (isinstance(explicit_cap, str) and explicit_cap.startswith("core.datasets:"))
+                ):
+                    dataset_rid = candidate
 
-            proj_ref = _parse_projection_source(raw_source, raw_view.get("projection"))
-            if proj_ref is not None:
+            if dataset_rid is None:
+                try:
+                    binding = self._resolve_provider_view(raw_view)
+                except ProviderError as exc:
+                    raise self._compile_provider_error(exc, field=f"views[{idx}].source", raw_source=raw_source) from exc
+                if not principal.allows("read", binding.resource_id):
+                    raise BuilderError("forbidden", 403, resource=binding.resource_id, message=f"无权读取来源 {binding.resource_id}")
+                declared_components = [
+                    rec.get("component") for rec in binding.recommended_components
+                    if isinstance(rec, dict) and rec.get("binding_status") == "supported" and rec.get("displayable", True)
+                ]
+                if vtype not in declared_components:
+                    raise BuilderError(
+                        "incompatible_component", 422, field=f"views[{idx}].type", type=vtype,
+                        source=raw_source, capability_id=binding.capability_id,
+                        supported_components=[c for c in declared_components if c],
+                        message=f"组件 {vtype} 不兼容该来源能力，支持：{declared_components}",
+                    )
                 if vtype != "Metric":
-                    raise BuilderError("incompatible_component", 422, field=f"views[{idx}].type", type=vtype, source=raw_source, message="只读投影来源目前仅支持 Metric 组件")
-                _src_name, proj_key = proj_ref
-                if not principal.allows("read", "usage"):
-                    raise BuilderError("forbidden", 403, resource="usage", message="无权读取 usage 只读投影")
+                    raise BuilderError("incompatible_component", 422, field=f"views[{idx}].type", type=vtype, source=raw_source, message="提供方只读投影目前仅支持 Metric 组件")
                 actions = raw_view.get("actions") if raw_view.get("actions") is not None else ["read"]
                 if not isinstance(actions, list) or any(a != "read" for a in actions):
-                    raise BuilderError("invalid_action", 422, field=f"views[{idx}].actions", actions=actions, message="只读投影仅支持 ['read'] 操作")
+                    raise BuilderError("invalid_action", 422, field=f"views[{idx}].actions", actions=actions, message="提供方只读能力仅支持 ['read'] 操作")
                 actions = list(dict.fromkeys(actions)) or ["read"]
-                permissions_required.add("usage:read")
-                datasets_reused.append(f"usage:projection:{proj_key}")
-                meta = USAGE_PROJECTION_META[proj_key]
-                heading = str(raw_view.get("heading") or raw_view.get("label") or meta["label"])
+                permissions_required.add(f"{binding.resource_id}:read")
+                datasets_reused.append(binding.capability_id)
+                heading = str(raw_view.get("heading") or raw_view.get("label") or binding.label or label)
                 frame = str(raw_view.get("frame") or "card")
-                cap_id = f"usage:projection:{proj_key}"
-                card_def = f"usage:Metric:{proj_key}"
-                props = {
-                    "heading": heading,
-                    "label": meta["label"],
-                    "source": "usage",
-                    "projection": proj_key,
-                    "capabilityId": cap_id,
-                    "cardDef": card_def,
-                    "instanceId": vid,
-                    "apiVersion": SUPPORTED_CAPABILITY_API_VERSION,
-                    "unit": meta["unit"],
-                    "timeWindow": meta["time_window"],
-                    "frame": frame,
-                }
-                compiled_components.append({"id": vid, "type": "Metric", "props": props})
-                app_views.append({
-                    "id": vid,
-                    "instance_id": vid,
-                    "card_def": card_def,
-                    "type": "Metric",
-                    "heading": heading,
-                    "source": "usage",
-                    "source_kind": "projection",
-                    "capability_id": cap_id,
-                    "api_version": SUPPORTED_CAPABILITY_API_VERSION,
-                    "contract_version": "1.0.0",
-                    "projection": proj_key,
-                    "actions": actions,
-                    "roles": {},
-                    "protected": False,
-                    "metric": {
-                        "op": "projection",
-                        "projection": proj_key,
-                        "label": meta["label"],
-                        "unit": meta["unit"],
-                        "time_window": meta["time_window"],
-                    },
+                card_def = f"{binding.plugin_id}:{vtype}:{binding.local_id}"
+                legacy_usage = self._is_legacy_usage_view(raw_view)
+                summary = binding_summary(binding, view_id=vid, actions=actions)
+                provider_availability = binding.availability or {}
+                warning = None
+                if binding.contract_summary.get("module_enabled") is False or provider_availability.get("status") != "ready":
+                    warning = f"来源 {binding.capability_id} 当前不可用（{provider_availability.get('reason') or provider_availability.get('status') or 'unavailable'}），页面发布后将显示为不可用"
+                provider_bindings.append({
+                    "view_id": vid,
+                    "capability_id": binding.capability_id,
+                    "plugin_id": binding.plugin_id,
+                    "resource_id": binding.resource_id,
+                    "local_id": binding.local_id,
+                    "params": dict(binding.params),
+                    "api_version": binding.api_version,
+                    "contract_version": binding.contract_version,
+                    "digest": binding_contract_digest(binding),
+                    "summary": summary,
+                    "warning": warning,
+                    "availability": dict(binding.availability or {}),
+                    "contract_summary": dict(binding.contract_summary or {}),
                 })
+                if legacy_usage:
+                    props = {
+                        "heading": heading,
+                        "label": binding.label,
+                        "source": binding.resource_id,
+                        "projection": binding.local_id,
+                        "capabilityId": binding.capability_id,
+                        "cardDef": card_def,
+                        "instanceId": vid,
+                        "apiVersion": binding.api_version,
+                        "unit": binding.unit,
+                        "timeWindow": binding.time_window,
+                        "frame": frame,
+                    }
+                    compiled_components.append({"id": vid, "type": vtype, "props": props})
+                    app_views.append({
+                        "id": vid,
+                        "instance_id": vid,
+                        "card_def": card_def,
+                        "type": vtype,
+                        "heading": heading,
+                        "source": binding.resource_id,
+                        "source_kind": "projection",
+                        "capability_id": binding.capability_id,
+                        "api_version": binding.api_version,
+                        "contract_version": binding.contract_version,
+                        "projection": binding.local_id,
+                        "actions": actions,
+                        "roles": {},
+                        "protected": False,
+                        "metric": {
+                            "op": "projection",
+                            "projection": binding.local_id,
+                            "label": binding.label,
+                            "unit": binding.unit,
+                            "time_window": binding.time_window,
+                        },
+                    })
+                else:
+                    props = {
+                        "heading": heading,
+                        "label": binding.label,
+                        "source": binding.resource_id,
+                        "providerResource": binding.resource_id,
+                        "capabilityId": binding.capability_id,
+                        "localId": binding.local_id,
+                        "params": dict(binding.params),
+                        "cardDef": card_def,
+                        "instanceId": vid,
+                        "apiVersion": binding.api_version,
+                        "unit": binding.unit,
+                        "timeWindow": binding.time_window,
+                        "scope": binding.scope,
+                        "sourceLabel": binding.source_label,
+                        "usageModule": bool(binding.status_family),
+                        "frame": frame,
+                    }
+                    compiled_components.append({"id": vid, "type": vtype, "props": props})
+                    app_views.append({
+                        "id": vid,
+                        "instance_id": vid,
+                        "card_def": card_def,
+                        "type": vtype,
+                        "heading": heading,
+                        "source": binding.resource_id,
+                        "source_kind": "provider",
+                        "capability_id": binding.capability_id,
+                        "plugin_id": binding.plugin_id,
+                        "local_id": binding.local_id,
+                        "api_version": binding.api_version,
+                        "contract_version": binding.contract_version,
+                        "params": dict(binding.params),
+                        "actions": actions,
+                        "roles": {},
+                        "protected": False,
+                        "metric": {
+                            "op": "projection",
+                            "capability_id": binding.capability_id,
+                            "label": binding.label,
+                            "unit": binding.unit,
+                            "time_window": binding.time_window,
+                            "scope": binding.scope,
+                            **({"params": dict(binding.params)} if binding.params else {}),
+                        },
+                    })
                 layout_items.append({"id": vid, "h": 2})
                 continue
 
-            source_rid = raw_source if is_dataset_resource(raw_source) else (RESOURCE_PREFIX + raw_source)
+            source_rid = dataset_rid
             if source_rid not in resolved_schemas:
                 if is_dataset_resource(source_rid) and (self.datasets_dir / source_rid[len(RESOURCE_PREFIX):] / "schema.json").exists():
                     if not principal.allows("read", source_rid):
@@ -640,6 +859,9 @@ class BuilderService:
                 default_sort = raw_view.get("default_sort")
                 if default_sort is not None and not isinstance(default_sort, list):
                     raise BuilderError("validation_failed", 422, field=f"views[{idx}].default_sort", message="default_sort 必须是数组")
+                limit = raw_view.get("limit")
+                if limit is not None and (type(limit) is not int or not 1 <= limit <= 100):
+                    raise BuilderError("validation_failed", 422, field=f"views[{idx}].limit", message="limit 必须是 1–100 之间的整数")
                 props = {
                     "heading": heading,
                     "source": source_rid,
@@ -649,8 +871,14 @@ class BuilderService:
                 }
                 if default_sort:
                     props["defaultSort"] = default_sort
+                if limit is not None:
+                    props["limit"] = limit
                 roles_meta = {}
-                view_extra = {"columns": columns, **({"default_sort": default_sort} if default_sort else {})}
+                view_extra = {
+                    "columns": columns,
+                    **({"default_sort": default_sort} if default_sort else {}),
+                    **({"limit": limit} if limit is not None else {}),
+                }
             elif vtype == "KanbanBoard":
                 group_field = raw_view.get("group_field") or self._resolve_field_role(
                     schema_fields, "group", "enum", explicit_roles, vid
@@ -789,7 +1017,7 @@ class BuilderService:
             })
             layout_items.append({"id": vid, "h": 2 if vtype == "Metric" else "auto"})
 
-        return compiled_components, app_views, layout_items, permissions_required, datasets_reused
+        return compiled_components, app_views, layout_items, permissions_required, datasets_reused, provider_bindings
 
     def _insert_position(self, views: List[Dict[str, Any]], item: Dict[str, Any], position: Any) -> List[Dict[str, Any]]:
         if position is None or position == "last":
@@ -919,10 +1147,12 @@ class BuilderService:
         for i, view in enumerate(raw_views, start=1):
             if isinstance(view, dict):
                 view.setdefault("id", f"view-{i}")
-                if len(raw_datasets) == 1:
+                if len(raw_datasets) == 1 and "source" not in view and not any(
+                    key in view for key in ("capability_id", "capabilityId", "local_id", "localId", "params")
+                ):
                     view.setdefault("source", next(iter(raw_datasets)))
 
-        compiled_components, app_views, layout_items, permissions_required, extra_reused = self._compile_views(
+        compiled_components, app_views, layout_items, permissions_required, extra_reused, provider_bindings = self._compile_views(
             raw_views, resolved_schemas, principal, label
         )
         datasets_reused.extend(extra_reused)
@@ -962,14 +1192,21 @@ class BuilderService:
         source_contracts: Dict[str, str] = {
             rid: _sha256(desc) for rid, desc in resolved_schemas.items() if rid in datasets_reused
         }
-        warnings: List[str] = []
-        for item in datasets_reused:
-            if item.startswith("usage:projection:"):
-                proj_key = item.split(":", 2)[2]
-                contract = self._usage_projection_contract(proj_key)
-                source_contracts[item] = _sha256(contract)
-                if not contract["module_enabled"]:
-                    warnings.append(f"用量来源当前已停用，页面发布后 {item} 将显示为不可用")
+        provider_contracts = [
+            {
+                "capability_id": b["capability_id"],
+                "plugin_id": b["plugin_id"],
+                "resource_id": b["resource_id"],
+                "local_id": b["local_id"],
+                "params": dict(b["params"]),
+                "api_version": b["api_version"],
+                "contract_version": b["contract_version"],
+                "digest": b["digest"],
+            }
+            for b in provider_bindings
+        ]
+        reused_capabilities = [b["summary"] for b in provider_bindings]
+        warnings = [b["warning"] for b in provider_bindings if b.get("warning")]
 
         overview_patch: Optional[Dict[str, Any]] = None
         overview_diff: List[str] = []
@@ -1025,7 +1262,11 @@ class BuilderService:
                     "compiled_files": {"page.json": ov_p, "binding.json": ov_b, "layout.json": ov_l},
                 }
 
-        digest_input = {"app": compiled_files, **({"overview": overview_patch["compiled_files"]} if overview_patch else {})}
+        digest_input = {
+            "app": compiled_files,
+            **({"overview": overview_patch["compiled_files"]} if overview_patch else {}),
+            "bindings": sorted((b["capability_id"], b["digest"]) for b in provider_bindings),
+        }
         return {
             "app_id": app_id,
             "route": route,
@@ -1033,6 +1274,9 @@ class BuilderService:
             "datasets_to_create": datasets_to_create,
             "datasets_reused": sorted(set(datasets_reused)),
             "source_contracts": source_contracts,
+            "provider_contracts": provider_contracts,
+            "reused_capabilities": reused_capabilities,
+            "writes": _writes_summary(app_views),
             "permissions_required": sorted(permissions_required),
             "compiled_files": compiled_files,
             "compiled_digest": _sha256(digest_input),
@@ -1075,11 +1319,363 @@ class BuilderService:
                                if "delete" in v.get("actions", [])],
             "datasets_to_create": [d["id"] for d in compiled["datasets_to_create"]],
             "datasets_reused": compiled["datasets_reused"],
+            "reused_capabilities": compiled.get("reused_capabilities") or [],
+            "writes": compiled.get("writes") or [],
             "permissions_required": compiled["permissions_required"],
             "overview_diff": compiled.get("overview_diff") or [],
             "compiled_digest": compiled["compiled_digest"],
             "warnings": compiled.get("warnings") or [],
         }
+
+    def _overview_card_info(self, instance: Dict[str, Any], principal: Principal, *, now_ts: Optional[float] = None) -> Dict[str, Any]:
+        target_app = str(instance.get("target_app") or "")
+        target_view = str(instance.get("target_view") or "")
+        if not APP_ID_RE.fullmatch(target_app) or not APP_ID_RE.fullmatch(target_view):
+            raise BuilderError("unknown_target", 404, target=target_view, message=f"无效的总览卡片目标 {target_app}.{target_view}", app_id=target_app, view_id=target_view)
+        app_path = self.pages_dir / target_app / "app.json"
+        if not app_path.is_file():
+            raise BuilderError("source_unavailable", 404, app_id=target_app, view_id=target_view, message=f"源应用 {target_app!r} 不可用")
+        try:
+            app_doc = json.loads(app_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as exc:
+            raise BuilderError("source_unavailable", 404, app_id=target_app, view_id=target_view, message=f"源应用配置不可读: {exc}") from exc
+        view = next((v for v in (app_doc.get("views") or []) if isinstance(v, dict) and v.get("id") == target_view), None)
+        if view is None:
+            raise BuilderError("unknown_target", 404, app_id=target_app, view_id=target_view, message=f"源视图 {target_app}.{target_view} 不存在或已移除")
+        vtype = str(view.get("type") or "")
+        if vtype not in ("Metric", "ChartCard"):
+            raise BuilderError("incompatible_component", 422, app_id=target_app, view_id=target_view, type=vtype, message="总览卡片仅支持 Metric 与 ChartCard 视图")
+        api_ver = str(view.get("api_version") or SUPPORTED_CAPABILITY_API_VERSION)
+        if api_ver != SUPPORTED_CAPABILITY_API_VERSION:
+            raise BuilderError("incompatible_version", 409, app_id=target_app, view_id=target_view, api_version=api_ver, message=f"源视图协议版本 {api_ver!r} 不兼容")
+        instance_params = instance.get("params") if isinstance(instance.get("params"), dict) else {}
+        source_rid = str(view.get("source") or "")
+        if is_dataset_resource(source_rid):
+            if instance_params:
+                raise BuilderError("validation_failed", 422, field="params", message="数据集视图不支持实例参数")
+            ds_id = source_rid[len(RESOURCE_PREFIX):]
+            if not (self.datasets_dir / ds_id / "schema.json").is_file():
+                raise BuilderError("source_unavailable", 404, resource=source_rid, app_id=target_app, view_id=target_view, message=f"数据源 {source_rid!r} 不可用")
+            if not principal.allows("read", source_rid):
+                raise BuilderError("forbidden", 403, resource=source_rid, app_id=target_app, view_id=target_view, message=f"无权读取来源 {source_rid}")
+            metric = view.get("metric") if isinstance(view.get("metric"), dict) else {}
+            op = str(metric.get("op") or "")
+            unit = str(metric.get("unit") or {"count": "条记录", "ratio": "%"}.get(op, "") or "")
+            heading = str(view.get("heading") or metric.get("label") or target_view)
+            card_def = view.get("card_def") or f"core.datasets:{vtype}"
+            return {
+                "card_type": vtype,
+                "heading": heading,
+                "card_def": card_def,
+                "source": source_rid,
+                "capability_id": view.get("capability_id"),
+                "unit": unit,
+                "time_window": None,
+                "scope": "dataset",
+                "params": {},
+                "permission": f"{source_rid}:read",
+                "provider_contract": None,
+                "reused_summary": None,
+                "warning": None,
+                "instance_fields": {"card_def": card_def, "source": source_rid, "capability_id": view.get("capability_id")},
+            }
+        base_params = view.get("params") if isinstance(view.get("params"), dict) else {}
+        view_for_resolve = {**view, "params": {**base_params, **instance_params}}
+        try:
+            binding = self._resolve_provider_view(view_for_resolve, now_ts=now_ts)
+        except ProviderError as exc:
+            raise self._apply_provider_contract_error(exc, app_id=target_app, view_id=target_view, source=source_rid or str(view.get("capability_id") or "")) from exc
+        if not principal.allows("read", binding.resource_id):
+            raise BuilderError("forbidden", 403, resource=binding.resource_id, app_id=target_app, view_id=target_view, message=f"无权读取来源 {binding.resource_id}")
+        stored_version = str(view.get("contract_version") or "")
+        if stored_version and binding.contract_version and stored_version != binding.contract_version:
+            raise BuilderError(
+                "incompatible_version", 409, app_id=target_app, view_id=target_view,
+                capability_id=binding.capability_id, preserved_source=source_rid or binding.resource_id,
+                expected_contract_version=stored_version, actual_contract_version=binding.contract_version,
+                message=f"来源能力 {binding.capability_id!r} 契约版本不兼容",
+            )
+        supported = [
+            rec.get("component") for rec in binding.recommended_components
+            if isinstance(rec, dict) and rec.get("binding_status") == "supported" and rec.get("displayable", True)
+        ]
+        if vtype not in supported:
+            raise BuilderError("incompatible_component", 422, app_id=target_app, view_id=target_view, type=vtype, supported_components=[c for c in supported if c], message=f"组件 {vtype} 不兼容该来源能力")
+        card_def = view.get("card_def") or f"{binding.plugin_id}:{vtype}:{binding.local_id}"
+        heading = str(view.get("heading") or binding.label or target_view)
+        availability = binding.availability or {}
+        warning = None
+        if availability.get("status") != "ready" or binding.contract_summary.get("module_enabled") is False:
+            warning = f"来源 {binding.capability_id} 当前不可用（{availability.get('reason') or availability.get('status') or 'unavailable'}）"
+        summary = binding_summary(binding, view_id=target_view, actions=["read"])
+        return {
+            "card_type": vtype,
+            "heading": heading,
+            "card_def": card_def,
+            "source": source_rid or binding.resource_id,
+            "capability_id": binding.capability_id,
+            "plugin_id": binding.plugin_id,
+            "resource_id": binding.resource_id,
+            "local_id": binding.local_id,
+            "unit": binding.unit,
+            "time_window": binding.time_window,
+            "scope": binding.scope,
+            "timezone": binding.contract_summary.get("timezone") if isinstance(binding.contract_summary, dict) else None,
+            "params": dict(binding.params),
+            "permission": f"{binding.resource_id}:read",
+            "provider_contract": {
+                "capability_id": binding.capability_id,
+                "plugin_id": binding.plugin_id,
+                "resource_id": binding.resource_id,
+                "local_id": binding.local_id,
+                "params": dict(binding.params),
+                "api_version": binding.api_version,
+                "contract_version": binding.contract_version,
+                "digest": binding_contract_digest(binding),
+            },
+            "reused_summary": summary,
+            "warning": warning,
+            "availability": availability,
+            "instance_fields": {
+                "card_def": card_def,
+                "source": source_rid or binding.resource_id,
+                "capability_id": binding.capability_id,
+            },
+        }
+
+    def overview_summary(self, principal: Principal, *, now_ts: Optional[float] = None) -> Dict[str, Any]:
+        page, bindings, layout = self._load_page_state("overview")
+        state = summary_view(page, layout)
+        revision = page_editor.revision(self.pages_dir, "overview")
+        cards: List[Dict[str, Any]] = []
+        for app_path in sorted(self.pages_dir.glob("*/app.json")):
+            app_id = app_path.parent.name
+            if app_id == "overview" or app_id.startswith("."):
+                continue
+            try:
+                app_doc = json.loads(app_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            for view in app_doc.get("views") or []:
+                if not isinstance(view, dict) or view.get("type") not in ("Metric", "ChartCard"):
+                    continue
+                view_id = str(view.get("id") or "")
+                if not view_id:
+                    continue
+                try:
+                    info = self._overview_card_info({"target_app": app_id, "target_view": view_id, "params": {}}, principal, now_ts=now_ts)
+                except BuilderError as exc:
+                    if exc.status == 403:
+                        continue
+                    continue
+                cards.append({
+                    "app_id": app_id,
+                    "app_label": app_doc.get("label") or app_id,
+                    "app_route": app_doc.get("route") or f"/{app_id}",
+                    "view_id": view_id,
+                    "view_type": info["card_type"],
+                    "heading": info["heading"],
+                    "card_def": info["card_def"],
+                    "source": info["source"],
+                    "capability_id": info.get("capability_id"),
+                    "unit": info.get("unit"),
+                    "time_window": info.get("time_window"),
+                    "scope": info.get("scope"),
+                    "params": info.get("params") or {},
+                })
+        return {
+            "ok": True,
+            "revision": revision,
+            "instances": state["instances"],
+            "legacy_cards": state["legacy_cards"],
+            "legacy_components": state["legacy_components"],
+            "available_cards": cards,
+        }
+
+    def preview_overview(
+        self,
+        operations: Any,
+        principal: Principal,
+        *,
+        expected_revision: Optional[str] = None,
+        source_patch: Optional[Dict[str, Any]] = None,
+        ttl_seconds: int = 900,
+    ) -> Dict[str, Any]:
+        if not principal.allows("write", "page:overview"):
+            raise BuilderError("forbidden", 403, resource="page:overview", message="无权修改总览页面")
+        current_page, current_bindings, current_layout = self._load_page_state("overview")
+        current_rev = page_editor.revision(self.pages_dir, "overview")
+        if expected_revision is not None and expected_revision != current_rev:
+            raise BuilderError("revision_conflict", 409, page_id="overview", current_revision=current_rev)
+
+        source_plan: Optional[Dict[str, Any]] = None
+        source_preview: Optional[Dict[str, Any]] = None
+        if source_patch is not None:
+            if not isinstance(source_patch, dict):
+                raise BuilderError("validation_failed", 422, field="source_patch", message="source_patch 必须是对象")
+            allowed = {"app_id", "expected_revision", "operations"}
+            unknown = sorted(set(source_patch) - allowed)
+            if unknown:
+                raise BuilderError("validation_failed", 422, fields=unknown, message=f"source_patch 不支持字段 {unknown}")
+            source_preview = self.preview_patch(
+                source_patch.get("app_id"),
+                source_patch.get("expected_revision"),
+                source_patch.get("operations"),
+                principal,
+                ttl_seconds=ttl_seconds,
+            )
+            with self._plans_lock:
+                source_plan = self._plans.pop(source_preview["plan_id"], None)
+            if source_plan is None:
+                raise BuilderError("plan_not_found", 404, message="源预览计划不存在")
+
+        base_page = current_page
+        base_bindings = current_bindings
+        base_layout = current_layout
+        base_rev = current_rev
+        if source_plan is not None and source_plan.get("overview_patch"):
+            sp_overview = source_plan["overview_patch"]
+            files = sp_overview["compiled_files"]
+            base_page = copy.deepcopy(files["page.json"])
+            base_bindings = copy.deepcopy(files.get("binding.json") or {})
+            base_layout = copy.deepcopy(files["layout.json"])
+            base_rev = sp_overview["expected_revision"]
+
+        def _validate(inst: Dict[str, Any], is_new: bool) -> Dict[str, Any]:
+            try:
+                return self._overview_card_info(inst, principal)
+            except BuilderError as exc:
+                details = {k: v for k, v in exc.details.items() if k not in ("message", "app_id", "view_id")}
+                details["http_status"] = exc.status
+                raise InstanceError(exc.reason, str(exc), **details) from exc
+
+        try:
+            instances, new_page, new_layout, info = apply_instance_operations(base_page, base_layout, operations, _validate)
+        except InstanceError as exc:
+            details = dict(exc.details)
+            status = int(details.pop("http_status", 404 if exc.reason in ("unknown_instance", "unknown_component", "unknown_target") else 422))
+            failed_index = details.pop("failed_index", None)
+            raise BuilderError(exc.reason, status, failed_index=failed_index, current_revision=current_rev, message=exc.message, **details) from exc
+
+        try:
+            page_editor.validate_config(new_page.get("components") or [], base_bindings, new_layout, self.instance_dir / "components")
+            page_editor.validate_protection("overview", new_page.get("components") or [], base_bindings)
+        except (ValueError, page_txn.TxnError) as exc:
+            raise BuilderError("invalid_overview_layout", 422, message=f"总览布局校验失败: {exc}") from exc
+
+        overview_patch = {
+            "expected_revision": base_rev,
+            "compiled_files": {
+                "page.json": new_page,
+                "binding.json": base_bindings,
+                "layout.json": new_layout,
+            },
+        }
+        provider_contracts: List[Dict[str, Any]] = []
+        permissions: set[str] = set()
+        reused_summaries: List[Dict[str, Any]] = []
+        warnings: List[str] = []
+        seen_binding_keys: set[str] = set()
+        for meta in info["validated"].values():
+            permissions.add(meta["permission"])
+            contract = meta.get("provider_contract")
+            if contract:
+                key = _canonical({"capability_id": contract["capability_id"], "params": contract["params"], "digest": contract["digest"]})
+                if key not in seen_binding_keys:
+                    seen_binding_keys.add(key)
+                    provider_contracts.append(contract)
+            if meta.get("reused_summary"):
+                reused_summaries.append(meta["reused_summary"])
+            if meta.get("warning"):
+                warnings.append(meta["warning"])
+
+        if source_plan is not None:
+            compiled = copy.deepcopy(source_plan["compiled"])
+            existing_contracts = list(compiled.get("provider_contracts") or [])
+            for contract in existing_contracts:
+                key = _canonical({"capability_id": contract["capability_id"], "params": contract["params"], "digest": contract["digest"]})
+                if key not in seen_binding_keys:
+                    seen_binding_keys.add(key)
+                    provider_contracts.append(contract)
+            compiled["provider_contracts"] = provider_contracts
+            compiled["permissions_required"] = sorted(set(compiled.get("permissions_required") or []) | permissions)
+            compiled["reused_capabilities"] = list(compiled.get("reused_capabilities") or []) + reused_summaries
+            warnings = list(source_preview.get("warnings") or []) + warnings if source_preview else warnings
+            compiled["compiled_digest"] = _sha256({
+                "source": source_plan["compiled"]["compiled_digest"],
+                "overview": overview_patch["compiled_files"],
+                "bindings": sorted((c["capability_id"], c["digest"]) for c in provider_contracts),
+            })
+            plan = copy.deepcopy(source_plan)
+            plan_id = "plan-" + secrets.token_hex(12)
+            expires_at = time.time() + max(1, int(ttl_seconds))
+            plan.update({"plan_id": plan_id, "overview_patch": overview_patch, "expires_at": expires_at, "compiled": compiled})
+            with self._plans_lock:
+                self._plans[plan_id] = plan
+            affected = [source_plan["app_id"], "overview"]
+            source_diff = source_preview.get("diff_summary") if source_preview else []
+        else:
+            permissions.add("page:overview:write")
+            compiled = {
+                "app_id": "overview",
+                "route": "/",
+                "label": "协作总览",
+                "datasets_to_create": [],
+                "datasets_reused": [],
+                "source_contracts": {},
+                "provider_contracts": provider_contracts,
+                "reused_capabilities": reused_summaries,
+                "writes": [{"view_id": "overview", "source": "page:overview", "actions": ["update"]}],
+                "dataset_evolutions": [],
+                "permissions_required": sorted(permissions),
+                "compiled_files": {},
+                "compiled_digest": _sha256({"overview": overview_patch["compiled_files"], "bindings": sorted((c["capability_id"], c["digest"]) for c in provider_contracts)}),
+            }
+            plan_id = "plan-" + secrets.token_hex(12)
+            expires_at = time.time() + max(1, int(ttl_seconds))
+            plan = {
+                "plan_id": plan_id,
+                "mode": "overview",
+                "principal_id": principal.principal_id,
+                "workspace_root": str(self.instance_dir.resolve()),
+                "app_id": "overview",
+                "expected_revision": base_rev,
+                "overview_patch": overview_patch,
+                "expires_at": expires_at,
+                "compiled": compiled,
+                "instances": instances,
+                "summary": "已更新总览卡片",
+            }
+            with self._plans_lock:
+                self._plans[plan_id] = plan
+            affected = ["overview"]
+            source_diff = []
+
+        out: Dict[str, Any] = {
+            "ok": True,
+            "mode": "overview",
+            "plan_id": plan_id,
+            "expires_at": expires_at,
+            "expected_revision": base_rev,
+            "expected_overview_revision": base_rev,
+            "affected_pages": affected,
+            "overview_diff": info["diff"],
+            "diff_summary": info["diff"],
+            "instances": instances,
+            "reused_capabilities": reused_summaries,
+            "permissions_required": compiled["permissions_required"],
+            "compiled_digest": compiled["compiled_digest"],
+            "warnings": warnings,
+        }
+        if source_preview is not None:
+            out["source_patch"] = {
+                "app_id": source_preview.get("app_id"),
+                "expected_revision": source_preview.get("expected_revision"),
+                "diff_summary": source_diff,
+                "metric_summaries": source_preview.get("metric_summaries") or [],
+                "dataset_evolutions": source_preview.get("dataset_evolutions") or [],
+            }
+        return out
 
     def _load_page_state(self, page_id: str) -> tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
         state = page_txn.read_state(self.pages_dir, page_id)
@@ -1102,7 +1698,15 @@ class BuilderService:
             "mobile": norm_layout.get("mobile") or [],
         }
 
-    def resolve_view_ref(self, app_id: str, view_id: str, principal: Principal, *, now_ts: Optional[float] = None) -> Dict[str, Any]:
+    def resolve_view_ref(
+        self,
+        app_id: str,
+        view_id: str,
+        principal: Principal,
+        *,
+        now_ts: Optional[float] = None,
+        params_override: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         if not isinstance(app_id, str) or not APP_ID_RE.fullmatch(app_id):
             raise BuilderError("invalid_app_id", 422, field="app_id")
         if not isinstance(view_id, str) or not APP_ID_RE.fullmatch(view_id):
@@ -1133,52 +1737,104 @@ class BuilderService:
                 preserved_source=source_rid,
                 message=f"视图 {app_id}.{view_id} 协议版本 {api_ver!r} 不兼容，已保留原引用",
             )
-        if source_rid == "usage" and target_view.get("projection") in USAGE_PROJECTION_META:
-            proj_key = str(target_view["projection"])
-            if not principal.allows("read", "usage"):
-                raise BuilderError("forbidden", 403, resource="usage", app_id=app_id, view_id=view_id, message="无权读取 usage 只读投影")
-            from loomind_bench.core.business_ops.observability import usage_snapshot
-
-            snap = usage_snapshot(self.db, now_ts=now_ts)
-            proj = dict((snap.get("projections") or {}).get(proj_key) or {})
-            meta = USAGE_PROJECTION_META[proj_key]
+        if not is_dataset_resource(source_rid):
+            view_for_resolve = target_view
+            if params_override is not None:
+                if not isinstance(params_override, dict):
+                    raise BuilderError("validation_failed", 422, field="params", message="params 必须是对象")
+                if params_override:
+                    base_params = target_view.get("params") if isinstance(target_view.get("params"), dict) else {}
+                    view_for_resolve = {**target_view, "params": {**base_params, **params_override}}
+            try:
+                binding = self._resolve_provider_view(view_for_resolve, now_ts=now_ts)
+            except BuilderError as exc:
+                raise BuilderError(
+                    exc.reason, exc.status, app_id=app_id, view_id=view_id,
+                    preserved_source=source_rid, **exc.details,
+                ) from exc
+            except ProviderError as exc:
+                raise self._apply_provider_contract_error(exc, app_id=app_id, view_id=view_id, source=source_rid) from exc
+            if not principal.allows("read", binding.resource_id):
+                raise BuilderError(
+                    "forbidden", 403, resource=binding.resource_id, app_id=app_id, view_id=view_id,
+                    message=f"无权读取来源 {binding.resource_id}",
+                )
+            stored_version = str(target_view.get("contract_version") or "")
+            if stored_version and binding.contract_version and stored_version != binding.contract_version:
+                raise BuilderError(
+                    "incompatible_version", 409, app_id=app_id, view_id=view_id,
+                    capability_id=binding.capability_id, preserved_source=source_rid,
+                    expected_contract_version=stored_version, actual_contract_version=binding.contract_version,
+                    message=f"来源能力 {binding.capability_id!r} 契约版本 {binding.contract_version!r} 不兼容，已保留原引用",
+                )
+            try:
+                result = read_capability_binding(binding, self._provider_context(now_ts))
+            except ProviderError as exc:
+                if exc.reason in ("provider_unavailable", "provider_error"):
+                    raise BuilderError(
+                        "source_unavailable", 503, app_id=app_id, view_id=view_id,
+                        resource=binding.resource_id, capability_id=binding.capability_id,
+                        preserved_source=source_rid, message=str(exc),
+                    ) from exc
+                raise self._apply_provider_contract_error(exc, app_id=app_id, view_id=view_id, source=source_rid) from exc
+            except Exception as exc:
+                raise BuilderError(
+                    "source_unavailable", 503, app_id=app_id, view_id=view_id,
+                    resource=binding.resource_id, capability_id=binding.capability_id,
+                    preserved_source=source_rid, message=str(exc),
+                ) from exc
+            vtype = str(target_view.get("type") or "Metric")
+            metric = dict(result)
+            metric["op"] = "projection"
+            metric["capability_id"] = binding.capability_id
+            metric["local_id"] = binding.local_id
+            if binding.kind == "projection":
+                metric["projection"] = binding.local_id
+            metric["label"] = str(target_view.get("heading") or binding.label)
+            data_available = metric.get("data_available")
+            if data_available is None:
+                data_available = metric.get("value") is not None
+            metric["data_available"] = bool(data_available)
+            metric["defined"] = bool(metric.get("defined", data_available))
+            metric.setdefault("status", "ready" if data_available else "data_unavailable")
+            metric.setdefault("reason", "ok" if data_available else "empty")
+            metric["value_is_zero"] = bool(metric.get("value_is_zero", bool(data_available and metric.get("value") == 0)))
+            metric["unit"] = metric.get("unit") or binding.unit
+            metric["time_window"] = metric.get("time_window") or binding.time_window
+            metric["scope"] = metric.get("scope") or binding.scope
+            metric["timezone"] = metric.get("timezone")
+            metric["date"] = metric.get("date")
+            metric["updated_at"] = metric.get("updated_at")
+            metric["retained_snapshot"] = bool(metric.get("retained_snapshot", False))
+            metric["health"] = metric.get("health")
+            metric["total"] = metric.get("total", 1 if data_available else 0)
+            source_kind = "projection" if self._is_legacy_usage_view(target_view) else "provider"
             return {
                 "ok": True,
-                "view_type": "Metric",
-                "source_kind": "projection",
-                "capability_id": f"usage:projection:{proj_key}",
-                "card_def": target_view.get("card_def") or f"usage:Metric:{proj_key}",
+                "view_type": vtype,
+                "source_kind": source_kind,
+                "source": source_rid or binding.resource_id,
+                "card_def": target_view.get("card_def") or f"{binding.plugin_id}:{vtype}:{binding.local_id}",
                 "instance_id": target_view.get("instance_id") or view_id,
-                "projection": proj_key,
+                **({"projection": binding.local_id} if binding.kind == "projection" else {}),
+                "capability_id": binding.capability_id,
+                "plugin_id": binding.plugin_id,
+                "local_id": binding.local_id,
+                "params": dict(binding.params),
+                "api_version": str(target_view.get("api_version") or binding.api_version),
+                "contract_version": binding.contract_version,
+                "source_label": binding.source_label,
+                "usage_module": bool(binding.status_family),
                 "app_id": app_id,
                 "view_id": view_id,
                 "app_label": app_doc.get("label") or app_id,
                 "app_route": app_doc.get("route") or f"/{app_id}",
-                "source": "usage",
                 "dataset_revision": 0,
-                "metric": {
-                    "op": "projection",
-                    "projection": proj_key,
-                    "label": str(target_view.get("heading") or meta["label"]),
-                    "defined": bool(proj.get("data_available")),
-                    "data_available": bool(proj.get("data_available")),
-                    "value": proj.get("value"),
-                    "value_is_zero": bool(proj.get("value_is_zero")),
-                    "unit": proj.get("unit") or meta["unit"],
-                    "time_window": proj.get("time_window") or meta["time_window"],
-                    "date": proj.get("date"),
-                    "timezone": proj.get("timezone"),
-                    "scope": proj.get("scope") or "workspace",
-                    "updated_at": proj.get("updated_at"),
-                    "status": proj.get("status") or "data_unavailable",
-                    "reason": proj.get("reason") or "empty",
-                    "retained_snapshot": bool(proj.get("retained_snapshot")),
-                    "total": 1 if proj.get("data_available") else 0,
-                },
+                "metric": metric,
             }
 
-        if not is_dataset_resource(source_rid):
-            raise BuilderError("source_unavailable", 404, app_id=app_id, view_id=view_id, message="引用来源不是有效数据集")
+        if params_override:
+            raise BuilderError("validation_failed", 422, field="params", message="数据集视图不支持实例参数")
         if not principal.allows("read", source_rid):
             raise BuilderError("forbidden", 403, resource=source_rid, app_id=app_id, view_id=view_id, message=f"无权读取数据集 {source_rid}")
 
@@ -1273,6 +1929,8 @@ class BuilderService:
             raise BuilderError("app_not_found", 404, app_id=app_id, message=f"应用 {app_id!r} 不存在或非 app.json 托管")
         if "write" not in principal.permissions:
             raise BuilderError("forbidden", 403, app_id=app_id, message="当前凭据无写权限")
+        if not principal.allows("write", "page:" + app_id):
+            raise BuilderError("forbidden", 403, app_id=app_id, resource="page:" + app_id, message="当前凭据无权修改该页面")
 
         current_rev = page_editor.revision(self.pages_dir, app_id)
         if not isinstance(expected_revision, str) or expected_revision != current_rev:
@@ -1361,7 +2019,7 @@ class BuilderService:
                     t_idx = next((i for i, v in enumerate(views) if v["id"] == target), None)
                     if t_idx is None:
                         raise BuilderError("unknown_target", 404, target=target, message=f"目标视图 {target!r} 不存在")
-                    allowed_update = {"heading", "actions", "roles", "frame", "metric", "chart", "columns", "default_sort", "default_filter", "group_field", "title_field", "meta_fields", "child_view"}
+                    allowed_update = {"heading", "actions", "roles", "frame", "metric", "chart", "columns", "default_sort", "default_filter", "limit", "group_field", "title_field", "meta_fields", "child_view", "params"}
                     patch_fields = op_item.get("patch") if isinstance(op_item.get("patch"), dict) else {
                         k: v for k, v in op_item.items() if k not in ("action", "target")
                     }
@@ -1438,18 +2096,19 @@ class BuilderService:
                     if t_view.get("type") not in ("Metric", "ChartCard"):
                         raise BuilderError("unsupported_pin_target", 422, target=target, message="目前仅支持将 Metric 或 ChartCard 视图固定到总览")
                     raw_src = str(t_view.get("source") or "")
-                    proj_ref = _parse_projection_source(raw_src, t_view.get("projection"))
-                    if proj_ref is not None:
-                        _, proj_key = proj_ref
-                        if not principal.allows("read", "usage"):
-                            raise BuilderError("forbidden", 403, resource="usage", message="无权读取 usage 只读投影")
-                        source_contracts[f"usage:projection:{proj_key}"] = _sha256(self._usage_projection_contract(proj_key))
-                    else:
-                        src_rid = raw_src if is_dataset_resource(raw_src) else (RESOURCE_PREFIX + raw_src)
+                    if is_dataset_resource(raw_src):
+                        src_rid = raw_src
                         if not (self.datasets_dir / src_rid[len(RESOURCE_PREFIX):] / "schema.json").exists():
                             raise BuilderError("unknown_source", 422, source=raw_src, message=f"未知数据源: {raw_src!r}")
                         if not principal.allows("read", src_rid):
                             raise BuilderError("forbidden", 403, resource=src_rid, message=f"无权读取数据集 {src_rid}")
+                    else:
+                        try:
+                            binding = self._resolve_provider_view(t_view)
+                        except ProviderError as exc:
+                            raise self._compile_provider_error(exc, field="pin_to_overview", raw_source=raw_src) from exc
+                        if not principal.allows("read", binding.resource_id):
+                            raise BuilderError("forbidden", 403, resource=binding.resource_id, message=f"无权读取来源 {binding.resource_id}")
                     ov_p, _, ov_l = _ensure_overview_loaded()
                     existing_comps = ov_p.get("components") or []
                     if any(
@@ -1519,7 +2178,7 @@ class BuilderService:
             )
 
         try:
-            compiled_components, app_views, layout_items, permissions_required, _ = self._compile_views(
+            compiled_components, app_views, layout_items, permissions_required, _, provider_bindings = self._compile_views(
                 views, resolved_schemas, principal, app_doc["label"]
             )
             for ev in dataset_evolutions:
@@ -1561,7 +2220,11 @@ class BuilderService:
                 "op": v["metric"]["op"],
                 **({"field": v["metric"]["field"]} if v["metric"].get("field") else {}),
                 "label": v["metric"]["label"],
-                "unit": "条记录" if v["metric"]["op"] == "count" else "%",
+                "unit": v["metric"].get("unit") or {"count": "条记录", "ratio": "%"}.get(v["metric"]["op"], ""),
+                **({"time_window": v["metric"]["time_window"]} if "time_window" in v["metric"] else {}),
+                **({"scope": v["metric"]["scope"]} if "scope" in v["metric"] else {}),
+                **({"capability_id": v["metric"]["capability_id"]} if "capability_id" in v["metric"] else {}),
+                **({"params": v["metric"]["params"]} if "params" in v["metric"] else {}),
             }
             for v in app_views
             if v.get("type") == "Metric" and isinstance(v.get("metric"), dict)
@@ -1589,15 +2252,30 @@ class BuilderService:
             "binding.json": {},
             "layout.json": layout_doc,
         }
-        digest_input = {"app": compiled_files, **({"overview": overview_patch["compiled_files"]} if overview_patch else {})}
+        provider_contracts = [
+            {
+                "capability_id": b["capability_id"],
+                "plugin_id": b["plugin_id"],
+                "resource_id": b["resource_id"],
+                "local_id": b["local_id"],
+                "params": dict(b["params"]),
+                "api_version": b["api_version"],
+                "contract_version": b["contract_version"],
+                "digest": b["digest"],
+            }
+            for b in provider_bindings
+        ]
+        reused_capabilities = [b["summary"] for b in provider_bindings]
+        warnings = [b["warning"] for b in provider_bindings if b.get("warning")]
+        digest_input = {
+            "app": compiled_files,
+            **({"overview": overview_patch["compiled_files"]} if overview_patch else {}),
+            "bindings": sorted((b["capability_id"], b["digest"]) for b in provider_bindings),
+        }
         compiled_contracts = dict(source_contracts)
         for rid, desc in resolved_schemas.items():
             if "dataset_id" in desc and rid not in compiled_contracts:
                 compiled_contracts[rid] = _sha256(desc)
-        for v in views:
-            if v.get("source") == "usage" and v.get("projection") in USAGE_PROJECTION_META:
-                pk = str(v["projection"])
-                compiled_contracts[f"usage:projection:{pk}"] = _sha256(self._usage_projection_contract(pk))
         compiled = {
             "app_id": app_id,
             "route": app_doc["route"],
@@ -1605,6 +2283,9 @@ class BuilderService:
             "datasets_to_create": [],
             "datasets_reused": [],
             "source_contracts": compiled_contracts,
+            "provider_contracts": provider_contracts,
+            "reused_capabilities": reused_capabilities,
+            "writes": _writes_summary(app_views),
             "dataset_evolutions": dataset_evolutions,
             "permissions_required": sorted(permissions_required),
             "compiled_files": compiled_files,
@@ -1637,11 +2318,13 @@ class BuilderService:
             "affected_pages": affected_pages,
             "diff_summary": diff_summary,
             "metric_summaries": metric_summaries,
+            "reused_capabilities": reused_capabilities,
+            "writes": compiled.get("writes") or [],
             "cascade_unpinned": cascade_unpinned,
             "dataset_evolutions": [e["dataset_id"] for e in dataset_evolutions],
             "permissions_required": compiled["permissions_required"],
             "compiled_digest": compiled["compiled_digest"],
-            "warnings": [],
+            "warnings": warnings,
         }
         if overview_patch:
             out["expected_overview_revision"] = overview_patch["expected_revision"]
@@ -1726,7 +2409,7 @@ class BuilderService:
                     raise BuilderError("forbidden", 403, resource=rid)
                 resolved_schemas[rid] = ds_store.describe(cid)
 
-        compiled_components, app_views, layout_items, permissions_required, _ = self._compile_views(
+        compiled_components, app_views, layout_items, permissions_required, _, provider_bindings = self._compile_views(
             prev_app.get("views") or [], resolved_schemas, principal, prev_app.get("label") or app_id
         )
         next_app = {**prev_app, "views": app_views}
@@ -1751,6 +2434,21 @@ class BuilderService:
         region = {"id": "main", "mode": "columns", "columns": [{"width": 12, "items": layout_items}]}
         layout_doc = {"revision": "1", "desktop": [region], "mobile": [json.loads(_canonical(region))]}
         compiled_files = {"app.json": next_app, "page.json": page_doc, "binding.json": {}, "layout.json": layout_doc}
+        provider_contracts = [
+            {
+                "capability_id": b["capability_id"],
+                "plugin_id": b["plugin_id"],
+                "resource_id": b["resource_id"],
+                "local_id": b["local_id"],
+                "params": dict(b["params"]),
+                "api_version": b["api_version"],
+                "contract_version": b["contract_version"],
+                "digest": b["digest"],
+            }
+            for b in provider_bindings
+        ]
+        reused_capabilities = [b["summary"] for b in provider_bindings]
+        warnings = [b["warning"] for b in provider_bindings if b.get("warning")]
         compiled = {
             "app_id": app_id,
             "route": next_app["route"],
@@ -1758,10 +2456,17 @@ class BuilderService:
             "datasets_to_create": [],
             "datasets_reused": [],
             "source_contracts": {rid: _sha256(desc) for rid, desc in resolved_schemas.items() if "dataset_id" in desc},
+            "provider_contracts": provider_contracts,
+            "reused_capabilities": reused_capabilities,
+            "writes": _writes_summary(app_views),
             "dataset_evolutions": [],
             "permissions_required": sorted(permissions_required),
             "compiled_files": compiled_files,
-            "compiled_digest": _sha256({"app": compiled_files, "overview": overview_patch}),
+            "compiled_digest": _sha256({
+                "app": compiled_files,
+                "overview": overview_patch,
+                "bindings": sorted((b["capability_id"], b["digest"]) for b in provider_bindings),
+            }),
         }
 
         plan_id = "plan-" + secrets.token_hex(12)
@@ -1789,9 +2494,11 @@ class BuilderService:
             "target_revision": snap_path.stem,
             "affected_pages": [app_id, "overview"] if overview_patch else [app_id],
             "cascade_unpinned": unpinned,
+            "reused_capabilities": reused_capabilities,
+            "writes": compiled.get("writes") or [],
             "permissions_required": compiled["permissions_required"],
             "compiled_digest": compiled["compiled_digest"],
-            "warnings": [],
+            "warnings": warnings,
         }
 
     def preview_delete(
@@ -1948,7 +2655,7 @@ class BuilderService:
             txn.unlink()
             return {"recovered": True, "committed": True, "app_id": app_id}
 
-        if marker.get("mode") in ("patch", "patch_two_page", "rollback"):
+        if marker.get("mode") in ("patch", "patch_two_page", "rollback", "overview"):
             for ds_id in marker.get("evolved_datasets") or []:
                 if isinstance(ds_id, str) and DATASET_ID_RE.fullmatch(ds_id):
                     b_schema = self.datasets_dir / ds_id / ".backup" / "schema.json"
@@ -2051,10 +2758,11 @@ class BuilderService:
             compiled = plan["compiled"]
             app_id = compiled["app_id"]
             mode = plan.get("mode") or "create"
-            patch = mode in ("patch", "rollback")
+            overview_only = mode == "overview"
+            patch = mode in ("patch", "rollback", "overview")
             is_delete = mode == "delete"
             overview = plan.get("overview_patch")
-            pages = [app_id, "overview"] if overview else [app_id]
+            pages = ["overview"] if overview_only else ([app_id, "overview"] if overview else [app_id])
             if overview and not principal.allows("write", "page:overview"):
                 raise BuilderError("forbidden", 403, resource="page:overview")
             if not patch and not is_delete:
@@ -2067,13 +2775,6 @@ class BuilderService:
                 if not principal.allows(perm, resource):
                     raise BuilderError("forbidden", 403, resource=resource)
             for rid, digest in compiled["source_contracts"].items():
-                if rid.startswith("usage:projection:"):
-                    proj_key = rid.split(":", 2)[2]
-                    if not principal.allows("read", "usage"):
-                        raise BuilderError("forbidden", 403, resource="usage")
-                    if _sha256(self._usage_projection_contract(proj_key)) != digest:
-                        raise BuilderError("revision_conflict", 409, resource=rid, message="用量能力契约已变化，请重新预览")
-                    continue
                 if not principal.allows("read", rid):
                     raise BuilderError("forbidden", 403, resource=rid)
                 try:
@@ -2082,6 +2783,38 @@ class BuilderService:
                     raise BuilderError(exc.reason, exc.status, **exc.details) from exc
                 if _sha256(current) != digest:
                     raise BuilderError("revision_conflict", 409, resource=rid, message="数据契约已变化，请重新预览")
+            for entry in compiled.get("provider_contracts") or []:
+                resource_id = entry["resource_id"]
+                if not principal.allows("read", resource_id):
+                    raise BuilderError("forbidden", 403, resource=resource_id)
+                try:
+                    binding = resolve_capability_binding(
+                        self.provider_registry,
+                        self._provider_context(),
+                        capability_id=entry.get("capability_id"),
+                        resource_id=resource_id,
+                        local_id=entry.get("local_id"),
+                        params=entry.get("params") or {},
+                    )
+                except ProviderError as exc:
+                    if exc.reason == "incompatible_version":
+                        raise BuilderError(
+                            "incompatible_version", 409, resource=entry.get("capability_id"),
+                            message="来源能力版本不兼容，请重新预览",
+                        ) from exc
+                    raise BuilderError(
+                        "revision_conflict", 409, resource=entry.get("capability_id"),
+                        reason=exc.reason, message="来源能力契约已变化，请重新预览",
+                    ) from exc
+                if (
+                    binding.api_version != entry.get("api_version")
+                    or binding.contract_version != entry.get("contract_version")
+                    or binding_contract_digest(binding) != entry.get("digest")
+                ):
+                    raise BuilderError(
+                        "revision_conflict", 409, resource=entry.get("capability_id"),
+                        message="来源能力契约已变化，请重新预览",
+                    )
 
             txn = self.instance_dir / ".builder_publish.txn"
             evolved_ds_ids = [ev["dataset_id"] for ev in compiled.get("dataset_evolutions") or []]
@@ -2149,7 +2882,7 @@ class BuilderService:
                     if patch:
                         for page in sorted(pages):
                             stack.enter_context(page_txn.page_lock(self.pages_dir, page))
-                            expected = plan if page == app_id else overview
+                            expected = overview if (page == "overview" and overview is not None) else plan
                             rev = page_editor.revision(self.pages_dir, page)
                             if rev != expected["expected_revision"]:
                                 raise BuilderError("revision_conflict", 409, page_id=page, current_revision=rev)
@@ -2163,10 +2896,11 @@ class BuilderService:
                                 ev["changes"],
                                 expected_schema_version=ev["expected_schema_version"],
                             )
-                        self._save_app_history(app_id, plan["expected_revision"])
-                        page_txn.commit_state(self.pages_dir, app_id, compiled["compiled_files"])
-                        if fault_hook:
-                            fault_hook("after_app_commit")
+                        if not overview_only:
+                            self._save_app_history(app_id, plan["expected_revision"])
+                            page_txn.commit_state(self.pages_dir, app_id, compiled["compiled_files"])
+                            if fault_hook:
+                                fault_hook("after_app_commit")
                         if overview:
                             page_txn.commit_state(self.pages_dir, "overview", overview["compiled_files"])
                             if fault_hook:
@@ -2208,25 +2942,37 @@ class BuilderService:
 
                     for page in pages:
                         self.page_store.get_def(page)
-                    response = {
-                        "ok": True, "app_id": app_id, "route": compiled["route"], "label": compiled["label"],
-                        "config_revision": page_editor.revision(self.pages_dir, app_id),
-                        "summary": f"已{'回退' if mode == 'rollback' else ('更新' if patch else '发布')}应用 {compiled['label']}（{compiled['route']}）",
-                        "request_id": req_id,
-                    }
-                    if patch:
-                        response.update(mode=mode, affected_pages=pages)
-                        if evolved_ds_ids:
-                            response["evolved_datasets"] = [RESOURCE_PREFIX + d for d in evolved_ds_ids]
-                        if overview:
-                            response.update(overview_revision=page_editor.revision(self.pages_dir, "overview"),
-                                            summary=f"已原子更新 {compiled['label']} 与总览")
+                    if overview_only:
+                        response = {
+                            "ok": True,
+                            "mode": "overview",
+                            "affected_pages": ["overview"],
+                            "overview_revision": page_editor.revision(self.pages_dir, "overview"),
+                            "summary": plan.get("summary") or "已更新总览卡片",
+                            "request_id": req_id,
+                        }
+                        if plan.get("instances") is not None:
+                            response["instances"] = plan["instances"]
                     else:
-                        response["view_ids"] = [v["id"] for v in compiled["compiled_files"]["app.json"]["views"]]
-                        response["datasets"] = [RESOURCE_PREFIX + key for key in owned] + compiled["datasets_reused"]
-                        if overview:
-                            response["affected_pages"] = pages
-                            response["overview_revision"] = page_editor.revision(self.pages_dir, "overview")
+                        response = {
+                            "ok": True, "app_id": app_id, "route": compiled["route"], "label": compiled["label"],
+                            "config_revision": page_editor.revision(self.pages_dir, app_id),
+                            "summary": f"已{'回退' if mode == 'rollback' else ('更新' if patch else '发布')}应用 {compiled['label']}（{compiled['route']}）",
+                            "request_id": req_id,
+                        }
+                        if patch:
+                            response.update(mode=mode, affected_pages=pages)
+                            if evolved_ds_ids:
+                                response["evolved_datasets"] = [RESOURCE_PREFIX + d for d in evolved_ds_ids]
+                            if overview:
+                                response.update(overview_revision=page_editor.revision(self.pages_dir, "overview"),
+                                                summary=f"已原子更新 {compiled['label']} 与总览")
+                        else:
+                            response["view_ids"] = [v["id"] for v in compiled["compiled_files"]["app.json"]["views"]]
+                            response["datasets"] = [RESOURCE_PREFIX + key for key in owned] + compiled["datasets_reused"]
+                            if overview:
+                                response["affected_pages"] = pages
+                                response["overview_revision"] = page_editor.revision(self.pages_dir, "overview")
                     receipts_doc["receipts"][rkey] = {"plan_id": pid, "response": response}
                     _atomic_write(self.instance_dir / ".builder_receipts.json",
                                   json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n")
@@ -2242,7 +2988,10 @@ class BuilderService:
                 raise BuilderError("publish_failed", 500, message="发布异常，请使用原请求 ID 重试") from exc
 
             if getattr(self.db, "event_bus", None) is not None:
-                self.db._publish("pages_changed", {"app_id": app_id, "route": compiled["route"], "affected_pages": pages})
-                for ds_id in evolved_ds_ids:
-                    self.db._publish("dataset_changed", {"resource": RESOURCE_PREFIX + ds_id, "dataset_id": ds_id, "operation": "evolve_schema"})
+                if overview_only:
+                    self.db._publish("pages_changed", {"app_id": "overview", "route": "/", "affected_pages": ["overview"]})
+                else:
+                    self.db._publish("pages_changed", {"app_id": app_id, "route": compiled["route"], "affected_pages": pages})
+                    for ds_id in evolved_ds_ids:
+                        self.db._publish("dataset_changed", {"resource": RESOURCE_PREFIX + ds_id, "dataset_id": ds_id, "operation": "evolve_schema"})
             return response

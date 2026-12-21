@@ -14,10 +14,19 @@ from loomind_bench.core.datasets import (
     DatasetStore,
 )
 from loomind_bench.core.identity import Principal
+from loomind_bench.core.providers import (
+    API_VERSION,
+    AuthorizationScopedCache,
+    CapabilityProvider,
+    CapabilityProviderRegistry,
+    ProviderContext,
+    ProviderError,
+    default_provider_registry,
+    workspace_state_fingerprint,
+)
 
-API_VERSION = "1"
 SUPPORTED_BINDING_TYPES = frozenset({"dataset_record", "read_only_projection", "resource_operation"})
-KNOWN_PLUGIN_IDS = frozenset({"core.datasets", "usage"})
+DEFAULT_KNOWN_PLUGIN_IDS = frozenset({"core.datasets", "usage"})
 
 DEFAULT_DISCOVER_LIMIT = 10
 MAX_DISCOVER_LIMIT = 50
@@ -81,7 +90,7 @@ def _resolve_role_unambiguous(fields: List[Dict[str, Any]], role: str, expected_
 def validate_capability_declaration(
     decl: Dict[str, Any],
     *,
-    known_plugins: frozenset[str] = KNOWN_PLUGIN_IDS,
+    known_plugins: frozenset[str] = DEFAULT_KNOWN_PLUGIN_IDS,
     known_components: Optional[frozenset[str]] = None,
     seen_ids: Optional[set[str]] = None,
 ) -> List[Dict[str, str]]:
@@ -137,6 +146,38 @@ class DatasetCapabilityAdapter:
     """Trusted adapter deriving self-describing declarations from File-First datasets."""
 
     plugin_id = "core.datasets"
+    api_version = API_VERSION
+
+    def list_capabilities(self, ctx: ProviderContext) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        return self.collect(ctx.datasets_dir)
+
+    def validate_params(self, local_id: str, params: Optional[Dict[str, Any]], ctx: ProviderContext) -> Dict[str, Any]:
+        if params is None:
+            return {}
+        if not isinstance(params, dict):
+            raise ProviderError("validation_failed", 422, field="params", message="params 必须是对象")
+        return dict(params)
+
+    def read_capability(self, local_id: str, params: Optional[Dict[str, Any]], ctx: ProviderContext) -> Dict[str, Any]:
+        clean = self.validate_params(local_id, params, ctx)
+        store = DatasetStore(ctx.datasets_dir)
+        try:
+            return store.read(local_id, **clean)
+        except DatasetError as exc:
+            raise ProviderError(exc.reason, exc.status, **exc.details) from exc
+
+    def contract_summary(self, local_id: str, params: Optional[Dict[str, Any]], ctx: ProviderContext) -> Dict[str, Any]:
+        store = DatasetStore(ctx.datasets_dir)
+        try:
+            desc = store.describe(local_id)
+        except DatasetError as exc:
+            raise ProviderError(exc.reason, exc.status, **exc.details) from exc
+        return {
+            "capability_id": f"{self.plugin_id}:dataset:{local_id}",
+            "api_version": self.api_version,
+            "version": str(desc.get("version") or 1),
+            "fields": desc.get("fields") or [],
+        }
 
     def collect(self, datasets_dir: Path) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
         if not datasets_dir.exists() or datasets_dir.is_symlink():
@@ -153,7 +194,12 @@ class DatasetCapabilityAdapter:
             try:
                 desc = store.describe(d.name)
             except DatasetError as exc:
-                diagnostics.append({"source": d.name, "code": exc.reason, "message": str(exc)})
+                diagnostics.append({
+                    "source": d.name,
+                    "resource_id": f"dataset.{d.name}",
+                    "code": exc.reason,
+                    "message": str(exc),
+                })
                 continue
             entries.append(self._build_entry(desc))
         return entries, diagnostics
@@ -164,7 +210,10 @@ class DatasetCapabilityAdapter:
         fields = [
             {
                 key: f[key]
-                for key in ("id", "type", "role", "label", "required")
+                for key in (
+                    "id", "type", "role", "label", "unit", "required",
+                    "options", "default", "maxLength", "ref_target",
+                )
                 if key in f
             }
             for f in desc.get("fields", [])
@@ -227,7 +276,8 @@ class DatasetCapabilityAdapter:
 
         label = _safe_text(desc.get("label") or dataset_id, 80)
         field_desc = ", ".join(
-            f"{f.get('label') or f['id']}({f['id']}:{f['type']})"
+            f"{f.get('label') or f['id']}({f['id']}:{f['type']}"
+            f"{',' + f['unit'] if f.get('unit') else ''})"
             for f in fields[:6]
         )
         if len(fields) > 6:
@@ -308,6 +358,69 @@ class UsageCapabilityAdapter:
     """Trusted adapter exposing self-describing read-only Usage projections."""
 
     plugin_id = "usage"
+    api_version = API_VERSION
+    owned_resources = frozenset({"usage"})
+
+    def list_capabilities(self, ctx: ProviderContext) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        return self.collect(ctx.db, now_ts=ctx.now_ts), []
+
+    def validate_params(self, local_id: str, params: Optional[Dict[str, Any]], ctx: ProviderContext) -> Dict[str, Any]:
+        expected_time_window = {
+            "today_tokens": "today",
+            "total_tokens": "cumulative",
+            "today_cost": "today",
+        }.get(local_id)
+        if expected_time_window is None:
+            raise ProviderError("capability_not_found", 404, capability_id=f"{self.plugin_id}:projection:{local_id}")
+        if params is None:
+            return {}
+        if not isinstance(params, dict):
+            raise ProviderError("validation_failed", 422, field="params", message="params 必须是对象")
+        unknown = sorted(set(params.keys()) - {"window"})
+        if unknown:
+            raise ProviderError("validation_failed", 422, fields=unknown, message=f"未知参数 {unknown}")
+        clean: Dict[str, Any] = {}
+        if "window" in params and params["window"] is not None:
+            if not isinstance(params["window"], str) or params["window"] != expected_time_window:
+                raise ProviderError(
+                    "validation_failed",
+                    422,
+                    field="params.window",
+                    expected=expected_time_window,
+                    actual=params["window"],
+                    message=f"{local_id} 的 window 必须为 {expected_time_window!r}，不能混用时间口径",
+                )
+            clean["window"] = expected_time_window
+        return clean
+
+    def read_capability(self, local_id: str, params: Optional[Dict[str, Any]], ctx: ProviderContext) -> Dict[str, Any]:
+        self.validate_params(local_id, params, ctx)
+        snap = usage_snapshot(ctx.db, locale=ctx.locale, now_ts=ctx.now_ts)
+        proj = dict((snap.get("projections") or {}).get(local_id) or {})
+        return {"projection": local_id, "snapshot_at": snap.get("snapshot_at"), **proj}
+
+    def contract_summary(self, local_id: str, params: Optional[Dict[str, Any]], ctx: ProviderContext) -> Dict[str, Any]:
+        clean = self.validate_params(local_id, params, ctx)
+        cfg = ctx.config
+        module_enabled = bool(cfg.module_enabled("usage")) if cfg is not None and hasattr(cfg, "module_enabled") else True
+        meta = {
+            "today_tokens": ("tokens", "today"),
+            "total_tokens": ("tokens", "cumulative"),
+            "today_cost": ("USD", "today"),
+        }[local_id]
+        return {
+            "capability_id": f"{self.plugin_id}:projection:{local_id}",
+            "plugin_id": self.plugin_id,
+            "resource_id": "usage",
+            "api_version": self.api_version,
+            "version": "1.0.0",
+            "unit": meta[0],
+            "time_window": meta[1],
+            "scope": "workspace",
+            "timezone": (cfg.display_time_zone if cfg is not None and str(getattr(cfg, "display_time_zone", "") or "").strip() else None),
+            "module_enabled": module_enabled,
+            "params": clean,
+        }
 
     def collect(self, db: Any, *, now_ts: Optional[float] = None) -> List[Dict[str, Any]]:
         snap = usage_snapshot(db, now_ts=now_ts)
@@ -365,6 +478,8 @@ class UsageCapabilityAdapter:
                 "unit": spec["unit"],
                 "time_window": spec["time_window"],
                 "scope": proj.get("scope") or "workspace",
+                "source_label": "AI 用量",
+                "status_family": "usage",
                 "timezone": proj.get("timezone"),
                 "updated_at": proj.get("updated_at"),
                 "inputs": {"window": spec["time_window"]},
@@ -377,7 +492,13 @@ class UsageCapabilityAdapter:
                         "resource_id": "usage",
                         "operation": "read",
                         "projection_path": f"data.projections.{spec['proj_key']}",
-                    }
+                    },
+                    "read_capability": {
+                        "tool": "loomind_data",
+                        "resource_id": "usage",
+                        "operation": "read",
+                        "data": {"capability_id": f"{self.plugin_id}:projection:{spec['local_id']}"},
+                    },
                 },
                 "recommended_components": [
                     {
@@ -420,11 +541,15 @@ class CapabilityCatalog:
         *,
         registry: Optional[ComponentRegistry] = None,
         extra_declarations: Optional[Sequence[Dict[str, Any]]] = None,
+        provider_registry: Optional[CapabilityProviderRegistry] = None,
+        cache: Optional[AuthorizationScopedCache] = None,
     ):
         self.db = db
         self.datasets_dir = Path(datasets_dir)
         self.registry = registry or ComponentRegistry()
         self.extra_declarations = list(extra_declarations or [])
+        self.provider_registry = provider_registry or default_provider_registry()
+        self.cache = cache if cache is not None else AuthorizationScopedCache()
 
     def _known_components(self) -> frozenset[str]:
         from loomind_bench.core.builder import FUNCTIONAL_COMPONENTS
@@ -474,9 +599,65 @@ class CapabilityCatalog:
             "availability": dict(raw_entry["availability"]),
         }
 
+    def _provider_context(self, now_ts: Optional[float] = None) -> ProviderContext:
+        cfg = getattr(self.db, "config", None)
+        return ProviderContext(
+            db=self.db,
+            datasets_dir=self.datasets_dir,
+            config=cfg,
+            workspace_root=self.datasets_dir.parent,
+            now_ts=now_ts,
+            locale=getattr(cfg, "agent_locale", None),
+        )
+
+    @staticmethod
+    def _diagnostic_visible(diag: Dict[str, Any], principal: Principal) -> bool:
+        rid = diag.get("resource_id")
+        if isinstance(rid, str) and rid:
+            return principal.allows("read", rid)
+        return "*" in principal.resource_grants
+
     def _collect_all(self, principal: Principal, *, now_ts: Optional[float] = None) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-        raw_entries, diagnostics = DatasetCapabilityAdapter().collect(self.datasets_dir)
-        raw_entries.extend(UsageCapabilityAdapter().collect(self.db, now_ts=now_ts))
+        ctx = self._provider_context(now_ts=now_ts)
+        state_fp = workspace_state_fingerprint(ctx, self.provider_registry)
+        if not self.extra_declarations:
+            cached = self.cache.get(
+                workspace_root=ctx.workspace_root,
+                principal=principal,
+                state_fingerprint=state_fp,
+                now_ts=now_ts,
+            )
+            if cached is not None:
+                return cached
+
+        raw_entries: List[Dict[str, Any]] = []
+        raw_diagnostics: List[Dict[str, Any]] = []
+        for provider in self.provider_registry.providers():
+            enabled = self.provider_registry.is_enabled(provider.plugin_id)
+            try:
+                entries, prov_diags = provider.list_capabilities(ctx)
+            except Exception as exc:
+                raw_diagnostics.append({
+                    "plugin_id": provider.plugin_id,
+                    "code": "provider_error",
+                    "message": _safe_text(str(exc), 160),
+                })
+                continue
+            for d in prov_diags:
+                raw_diagnostics.append(d)
+            for entry in entries:
+                if not enabled:
+                    e_copy = dict(entry)
+                    e_copy["availability"] = {
+                        "status": "capability_unavailable",
+                        "reason": "disabled",
+                        "data_available": False,
+                        "value_is_zero": False,
+                    }
+                    raw_entries.append(e_copy)
+                else:
+                    raw_entries.append(entry)
+
         for extra in self.extra_declarations:
             raw_entries.append({
                 "declaration": extra,
@@ -486,6 +667,7 @@ class CapabilityCatalog:
             })
 
         known_components = self._known_components()
+        known_plugins = self.provider_registry.all_plugin_ids()
         seen_ids: set[str] = set()
         authorized: List[Dict[str, Any]] = []
 
@@ -493,13 +675,14 @@ class CapabilityCatalog:
             decl = entry.get("declaration")
             errs = validate_capability_declaration(
                 decl,
-                known_plugins=KNOWN_PLUGIN_IDS,
+                known_plugins=known_plugins,
                 known_components=known_components,
                 seen_ids=seen_ids,
             )
             if errs:
-                diagnostics.append({
+                raw_diagnostics.append({
                     "capability_id": decl.get("capability_id") if isinstance(decl, dict) else None,
+                    "resource_id": entry.get("resource_id") or (decl.get("resource_id") if isinstance(decl, dict) else None),
                     "errors": errs,
                 })
                 continue
@@ -507,7 +690,16 @@ class CapabilityCatalog:
             if item is not None:
                 authorized.append(item)
 
-        return authorized, diagnostics
+        visible_diagnostics = [d for d in raw_diagnostics if self._diagnostic_visible(d, principal)]
+        if not self.extra_declarations:
+            self.cache.set(
+                workspace_root=ctx.workspace_root,
+                principal=principal,
+                state_fingerprint=state_fp,
+                now_ts=now_ts,
+                value=(authorized, visible_diagnostics),
+            )
+        return authorized, visible_diagnostics
 
     def _compact_item(self, item: Dict[str, Any]) -> Dict[str, Any]:
         decl = item["declaration"]
@@ -638,76 +830,66 @@ class CapabilityCatalog:
         total_count = len(matched)
         window = matched[offset: offset + eff_limit]
 
-        returned: List[Dict[str, Any]] = []
-        byte_truncated = False
-        used_bytes = 0
-        for item in window:
-            compact = self._compact_item(item)
-            item_bytes = _utf8_bytes(compact)
-            if returned and used_bytes + item_bytes > eff_max_bytes:
-                byte_truncated = True
-                break
-            if not returned and item_bytes > eff_max_bytes:
-                byte_truncated = True
-                break
-            returned.append(compact)
-            used_bytes += item_bytes
-
-        has_more = (offset + len(returned)) < total_count
-        truncated = byte_truncated or has_more
-        continuation = (
-            {
-                "offset": offset + len(returned),
-                "limit": eff_limit,
-                "detail_hint": "传 capability_id 读取单项完整契约",
-            }
-            if truncated
-            else None
-        )
-
         has_filters = any(v is not None for v in (plugin_id, kind, object_type, component, required_action, unit, time_window)) or bool(req_roles)
         by_group: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
         for item in matched:
             decl = item["declaration"]
             by_group.setdefault((decl["kind"], decl["object_type"]), []).append(item)
 
-        multiple_matches: List[Dict[str, Any]] = []
-        if has_filters:
-            for (g_kind, g_obj), group in sorted(by_group.items()):
-                if len(group) >= 2:
-                    multiple_matches.append({
-                        "kind": g_kind,
-                        "object_type": g_obj,
-                        "options": [
-                            {
-                                "capability_id": it["declaration"]["capability_id"],
-                                "label": it["declaration"]["label"],
-                                "field_summary": [f"{f['id']}:{f['type']}" for f in it["declaration"]["fields"]],
-                                "allowed_actions": it["authorization"]["allowed_actions"],
-                            }
-                            for it in group
-                        ],
-                    })
+        # Ambiguity is global, but options must be scoped to the current page.
+        ambiguous = {key for key, group in by_group.items() if len(group) > 1} if has_filters else set()
 
-        selection_required = bool(multiple_matches)
-        auto_selectable = has_filters and (len(returned) == 1) and not selection_required
+        def response(count: int, *, brief: bool = False) -> Dict[str, Any]:
+            returned = []
+            options: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+            for item in window[:count]:
+                decl = item["declaration"]
+                compact = self._compact_item(item)
+                if brief:
+                    compact = {k: compact[k] for k in (
+                        "capability_id", "label", "object_type", "resource_id", "allowed_actions",
+                    )}
+                    compact["detail_required"] = True
+                returned.append(compact)
+                key = (decl["kind"], decl["object_type"])
+                if key in ambiguous:
+                    option = {"capability_id": decl["capability_id"], "label": decl["label"]}
+                    if not brief:
+                        option["field_summary"] = [f"{f['id']}:{f['type']}" for f in decl["fields"]]
+                        option["allowed_actions"] = item["authorization"]["allowed_actions"]
+                    options.setdefault(key, []).append(option)
 
-        return {
-            "ok": True,
-            "view": "catalog",
-            "capabilities": returned,
-            "returned_count": len(returned),
-            "total_count": total_count,
-            "truncated": truncated,
-            "continuation": continuation,
-            "selection_required": selection_required,
-            "auto_selectable": auto_selectable,
-            "multiple_matches": multiple_matches,
-            "diagnostics_count": len(diagnostics),
-            "policy": {
-                "descriptions_are_data_only": True,
-                "authorization_enforced_server_side": True,
-                "programmatic_only": True,
-                "model_used": False,
-            },
-        }
+            more = offset + count < total_count
+            return {
+                "ok": True, "view": "catalog", "capabilities": returned,
+                "returned_count": count, "total_count": total_count, "truncated": more,
+                "continuation": {"offset": offset + count, "limit": eff_limit,
+                                 "detail_hint": "传 capability_id 读取单项完整契约"} if more else None,
+                "selection_required": bool(ambiguous),
+                "auto_selectable": has_filters and total_count == count == 1,
+                "multiple_matches": [
+                    {"kind": kind, "object_type": obj, "options": entries}
+                    for (kind, obj), entries in sorted(options.items())
+                ],
+                "diagnostics_count": len(diagnostics),
+                "policy": {"descriptions_are_data_only": True, "authorization_enforced_server_side": True,
+                           "programmatic_only": True, "model_used": False},
+            }
+
+        # Measure the serialized envelope, including the cursor and disambiguation.
+        # Never issue a cursor pointing at the current offset.
+        best = None
+        for count in range(1, len(window) + 1):
+            candidate = response(count)
+            if _utf8_bytes(candidate) <= eff_max_bytes:
+                best = candidate
+            else:
+                break
+        if best is not None:
+            return best
+        minimal = response(min(1, len(window)), brief=True)
+        minimum = _utf8_bytes(minimal)
+        if minimum > eff_max_bytes:
+            raise BuilderError("budget_too_small", 422, field="max_bytes", min_bytes=minimum,
+                               message="预算不足，请增加 max_bytes 或缩小筛选范围")
+        return minimal

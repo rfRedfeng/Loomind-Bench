@@ -1,3 +1,4 @@
+import { metricErrorText, presentMetric } from './metricDisplay';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import Bars from '../../components/BarChart';
@@ -10,10 +11,19 @@ import { formatValue } from './format';
 export default function ViewRef({ config }: ComponentProps) {
   const targetApp = String(config.targetApp || '');
   const targetView = String(config.targetView || '');
+  const params = config.params && typeof config.params === 'object' && !Array.isArray(config.params)
+    ? (config.params as Record<string, unknown>)
+    : undefined;
+  const paramsKey = JSON.stringify(params || null);
   const heading = String(config.heading || '');
   const [data, setData] = useState<ViewRefResult | null>(null);
   const [error, setError] = useState<string>('');
   const seqRef = useRef(0);
+
+  useEffect(() => {
+    setData(null);
+    setError('');
+  }, [targetApp, targetView, paramsKey]);
 
   const load = useCallback(async () => {
     if (!targetApp || !targetView) {
@@ -23,16 +33,16 @@ export default function ViewRef({ config }: ComponentProps) {
     }
     const seq = ++seqRef.current;
     try {
-      const res = await readViewRef(targetApp, targetView);
+      const res = await readViewRef(targetApp, targetView, params);
       if (seq !== seqRef.current) return;
       setData(res);
       setError('');
     } catch (err) {
       if (seq !== seqRef.current) return;
       setData(null);
-      setError((err as Error)?.message || '引用来源不可用或无权限');
+      setError(metricErrorText(err, { sourceLabel: targetApp || '视图引用' }));
     }
-  }, [targetApp, targetView]);
+  }, [targetApp, targetView, paramsKey]);
 
   useEffect(() => {
     void load();
@@ -42,7 +52,7 @@ export default function ViewRef({ config }: ComponentProps) {
   }, [load]);
 
   if (error) {
-    return <Stat label={heading || targetApp || '视图引用'} value="—" hint={error} tone="warn" />;
+    return <Stat label={heading || targetApp || '视图引用'} value="—" hint={`来自 ${targetApp || '视图'} · ${error}`} tone="warn" />;
   }
   if (!data) {
     return <Stat label={heading || targetApp || '视图引用'} value="…" hint="加载实时引用中" />;
@@ -74,18 +84,13 @@ export default function ViewRef({ config }: ComponentProps) {
     return <Stat label={heading || targetApp || '视图引用'} value="—" hint="引用数据为空" tone="warn" />;
   }
   if (m.op === 'projection') {
-    const ready = m.status === 'ready' && Boolean(m.data_available ?? m.defined) && m.value !== null && m.value !== undefined;
-    const valueText = ready
-      ? (m.unit === 'USD' ? `$${Number(m.value).toFixed(2)}` : `${formatValue(m.value ?? 0, config.format)} ${m.unit}`)
-      : '—';
-    const windowText = m.time_window === 'today' ? `今日 ${m.date || ''}` : '累计';
-    const statusText = !ready
-      ? (m.status === 'capability_unavailable' ? '来源已停用/未安装' : '采集失败或今日无样本')
-      : `${windowText} · ${m.timezone}`;
-    const hint = `来自 ${data.app_label} · usage · ${statusText}`;
+    const usageModule = Boolean(data.usage_module ?? data.source_kind === 'projection');
+    const sourceLabel = String(data.source_label || (usageModule ? 'AI 用量' : (m.label || data.source || '指标')));
+    const view = presentMetric(m, { sourceLabel, usageModule, format: config.format });
+    const hint = `来自 ${data.app_label} · ${view.hint}`;
     return (
       <div className="space-y-1">
-        <Stat label={heading || m.label} value={valueText} hint={hint} tone={ready ? 'default' : 'warn'} />
+        <Stat label={heading || m.label} value={view.valueText} hint={hint} tone={view.tone} />
         {data.app_route && (
           <Link to={data.app_route} className="inline-block text-xs text-accent hover:underline">
             查看 {data.app_label}

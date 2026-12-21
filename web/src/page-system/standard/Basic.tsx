@@ -1,3 +1,4 @@
+import { metricErrorText, presentMetric, type MetricSnapshot } from './metricDisplay';
 import type { ComponentProps } from '../types';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import Stat from '../../components/Stat';
@@ -5,34 +6,65 @@ import Bars from '../../components/BarChart';
 import { formatValue } from './format';
 import { Empty } from '../../components/States';
 import { mdToHtml } from '../../lib/markdown';
-import { aggregateDataset, readUsageSnapshot, type DatasetAggregateResult, type UsageProjectionEntry } from '../actions';
+import {
+  aggregateDataset,
+  readProviderMetric,
+  readUsageSnapshot,
+  type DatasetAggregateResult,
+  type UsageProjectionEntry,
+} from '../actions';
 
 function UsageProjectionMetric({ config }: ComponentProps) {
   const projKey = String(config.projection || '');
   const heading = String(config.heading || config.label || projKey);
+  const capabilityId = typeof config.capabilityId === 'string' && config.capabilityId ? config.capabilityId : '';
+  const providerResource = String(config.providerResource || config.source || 'usage');
+  const localId = typeof config.localId === 'string' && config.localId ? config.localId : undefined;
+  const params = config.params && typeof config.params === 'object' && !Array.isArray(config.params)
+    ? (config.params as Record<string, unknown>)
+    : undefined;
+  const paramsKey = JSON.stringify(params || null);
   const [entry, setEntry] = useState<UsageProjectionEntry | null>(null);
   const [error, setError] = useState<string>('');
   const seqRef = useRef(0);
 
+  useEffect(() => {
+    setEntry(null);
+    setError('');
+  }, [projKey, capabilityId, providerResource, localId, paramsKey]);
+
   const load = useCallback(async () => {
     const seq = ++seqRef.current;
     try {
-      const res = await readUsageSnapshot();
-      if (seq !== seqRef.current) return;
-      const proj = res.data?.projections?.[projKey] ?? null;
-      if (!proj) {
-        setEntry(null);
-        setError('未找到对应投影口径');
+      if (capabilityId) {
+        const res = await readProviderMetric(providerResource, { capabilityId, localId, params });
+        if (seq !== seqRef.current) return;
+        const snapshot = res.data as unknown as UsageProjectionEntry | null;
+        if (!snapshot || !snapshot.status) {
+          setEntry(null);
+          setError('暂无用量数据');
+        } else {
+          setEntry(snapshot);
+          setError('');
+        }
       } else {
-        setEntry(proj);
-        setError('');
+        const res = await readUsageSnapshot();
+        if (seq !== seqRef.current) return;
+        const proj = res.data?.projections?.[projKey] ?? null;
+        if (!proj) {
+          setEntry(null);
+          setError('暂无用量数据');
+        } else {
+          setEntry(proj);
+          setError('');
+        }
       }
     } catch (err) {
       if (seq !== seqRef.current) return;
       setEntry(null);
-      setError((err as Error)?.message || '用量来源暂不可用');
+      setError(metricErrorText(err, { sourceLabel: 'AI 用量', usageModule: true }));
     }
-  }, [projKey]);
+  }, [projKey, capabilityId, providerResource, localId, paramsKey]);
 
   useEffect(() => {
     void load();
@@ -45,29 +77,83 @@ function UsageProjectionMetric({ config }: ComponentProps) {
     return <Stat label={heading} value="—" hint="来源协议版本不兼容，已保留原引用，请检查迁移" tone="warn" />;
   }
   if (error) {
-    return <Stat label={heading} value="—" hint={error} tone="warn" />;
+    return <Stat label={heading} value="—" hint={`AI 用量 · ${error}`} tone="warn" />;
   }
   if (!entry) {
-    return <Stat label={heading} value="…" hint="加载用量投影中" />;
+    return <Stat label={heading} value="…" hint="AI 用量 · 加载中" />;
   }
-  if (entry.status !== 'ready' || !entry.data_available || entry.value === null) {
-    const reasonText =
-      entry.status === 'capability_unavailable'
-        ? (entry.reason === 'disabled' ? '用量模块已停用' : '用量采集器未安装')
-        : (entry.reason === 'collection_failed'
-            ? '采集失败（数据不可用）'
-            : entry.reason === 'no_data_for_window'
-              ? `今日（${entry.date || ''} · ${entry.timezone}）暂无样本`
-              : '暂无用量数据');
-    return <Stat label={heading} value="—" hint={`来源：usage · ${reasonText}`} tone="warn" />;
+  const view = presentMetric(entry, {
+    sourceLabel: 'AI 用量',
+    usageModule: true,
+    format: config.format,
+  });
+  return <Stat label={heading} value={view.valueText} hint={view.hint} tone={view.tone} />;
+}
+
+function ProviderMetric({ config }: ComponentProps) {
+  const resource = String(config.providerResource || config.resourceId || '');
+  const heading = String(config.heading || config.label || resource || '指标');
+  const localId = typeof config.localId === 'string' && config.localId ? config.localId : undefined;
+  const capabilityId = typeof config.capabilityId === 'string' && config.capabilityId ? config.capabilityId : undefined;
+  const params = config.params && typeof config.params === 'object' && !Array.isArray(config.params)
+    ? (config.params as Record<string, unknown>)
+    : undefined;
+  const paramsKey = JSON.stringify(params || null);
+  const [snapshot, setSnapshot] = useState<MetricSnapshot | null>(null);
+  const [error, setError] = useState('');
+  const seqRef = useRef(0);
+
+  useEffect(() => {
+    setSnapshot(null);
+    setError('');
+  }, [resource, localId, capabilityId, paramsKey]);
+
+  const load = useCallback(async () => {
+    const seq = ++seqRef.current;
+    if (!resource) {
+      setSnapshot(null);
+      setError('来源未配置');
+      return;
+    }
+    try {
+      const res = await readProviderMetric(resource, { localId, capabilityId, params });
+      if (seq !== seqRef.current) return;
+      if (!res.data) {
+        setSnapshot(null);
+        setError('暂无数据');
+      } else {
+        setSnapshot(res.data as MetricSnapshot);
+        setError('');
+      }
+    } catch (err) {
+      if (seq !== seqRef.current) return;
+      setSnapshot(null);
+      setError(metricErrorText(err, { sourceLabel: String(config.sourceLabel || heading), usageModule: Boolean(config.usageModule) }));
+    }
+  }, [resource, localId, capabilityId, paramsKey, heading]);
+
+  useEffect(() => {
+    void load();
+    const onLive = () => { void load(); };
+    window.addEventListener('loomind:live-update', onLive);
+    return () => window.removeEventListener('loomind:live-update', onLive);
+  }, [load]);
+
+  if (config.apiVersion !== undefined && String(config.apiVersion) !== '1') {
+    return <Stat label={heading} value="—" hint="来源协议版本不兼容，已保留原引用，请检查迁移" tone="warn" />;
   }
-  const formatted =
-    entry.unit === 'USD'
-      ? `$${Number(entry.value).toFixed(2)}`
-      : `${formatValue(entry.value, config.format)} ${entry.unit}`;
-  const windowLabel = entry.time_window === 'today' ? `今日 ${entry.date || ''}` : '累计';
-  const hint = `来源：usage · ${windowLabel} · ${entry.timezone}${entry.updated_at ? ` · 更新于 ${entry.updated_at}` : ''}`;
-  return <Stat label={heading} value={formatted} hint={hint} />;
+  if (error) {
+    return <Stat label={heading} value="—" hint={`${String(config.sourceLabel || heading)} · ${error}`} tone="warn" />;
+  }
+  if (!snapshot) {
+    return <Stat label={heading} value="…" hint={`${String(config.sourceLabel || heading)} · 加载中`} />;
+  }
+  const view = presentMetric(snapshot, {
+    sourceLabel: String(config.sourceLabel || heading),
+    usageModule: Boolean(config.usageModule),
+    format: config.format,
+  });
+  return <Stat label={heading} value={view.valueText} hint={view.hint} tone={view.tone} />;
 }
 
 function DatasetMetric({ config }: ComponentProps) {
@@ -89,9 +175,9 @@ function DatasetMetric({ config }: ComponentProps) {
     } catch (err) {
       if (seq !== seqRef.current) return;
       setResult(null);
-      setError((err as Error)?.message || '统计暂不可用');
+      setError(metricErrorText(err, { sourceLabel: String(config.sourceLabel || label || '数据集') }));
     }
-  }, [source, op, field, label]);
+  }, [source, op, field, label, config.sourceLabel]);
 
   useEffect(() => {
     void load();
@@ -128,6 +214,12 @@ const Metric = (props: ComponentProps) => {
   const { data, config } = props;
   if (config.source === 'usage' && typeof config.projection === 'string' && config.projection) {
     return <UsageProjectionMetric {...props} />;
+  }
+  if (
+    (typeof config.providerResource === 'string' && config.providerResource)
+    || (typeof config.resourceId === 'string' && config.resourceId && config.source !== 'usage')
+  ) {
+    return <ProviderMetric {...props} />;
   }
   if (typeof config.source === 'string' && config.source.startsWith('dataset.')) {
     return <DatasetMetric {...props} />;

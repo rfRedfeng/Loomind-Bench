@@ -245,10 +245,16 @@ def test_b1_continuation_with_deleted_and_added_records(tmp_path: Path):
         ds_store.read("docs_repo", record_id="rec-0002")
     assert exc.value.status == 404
 
+    with pytest.raises(DatasetError) as insufficient:
+        ds_store.read("docs_repo", view="compact", max_bytes=512, snippet_chars=1000)
+    assert insufficient.value.reason == "budget_too_small"
+    assert insufficient.value.details["min_bytes"] > 512
+
     # Byte-budget truncation
     tiny = ds_store.read("docs_repo", view="compact", limit=5, max_bytes=900)
     assert tiny["data"]["truncated"] is True
-    assert tiny["data"]["continuation"] is not None
+    assert tiny["data"]["continuation"]["after_id"] == "rec-0003"
+    assert len(json.dumps(tiny, ensure_ascii=False, separators=(",", ":")).encode()) <= 900
 
 
 # ── B2: Disambiguation, one-hop relations, revocation & cross-entry parity ───
@@ -277,6 +283,12 @@ def test_b2_project_disambiguation_recent_5_progress_and_incomplete_tasks(tmp_pa
                 headers=headers_all,
             )
             assert rel_resp.status_code == 200
+            small = await client.get(
+                f"/api/v1/data/dataset.projects_ref/records/{p1_id}/relations",
+                params={"max_bytes": 512}, headers=headers_all,
+            )
+            assert small.status_code == 422
+            assert "budget_too_small" in small.text
             rel = rel_resp.json()
             assert rel["id"] == p1_id
             rev_by_res = {r["resource"]: r for r in rel["reverse"]}

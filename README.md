@@ -2,7 +2,7 @@
 
 Loomind-Bench 是由 Agent 驱动构建、由确定性程序负责运行、由用户掌握控制权的可组合交互工作台。它可以独立运行，也可以作为 Loomind（织心）陪伴型 Agent 的系统插件。
 
-首要目标是让用户用一句话创建能保存数据、持续操作和增量修改的应用。外部 Agent 描述业务，Builder 生成可预览的页面与操作，发布后无需模型常驻。[高层构建协议](docs/architecture-2026-12-09/README.md#builder)和[三项验收](docs/architecture-2026-12-09/README.md#acceptance)仍在设计阶段。
+首要目标是让用户用一句话创建能保存数据、持续操作和增量修改的应用。外部 Agent 描述业务，Builder 生成可预览的页面与操作，发布后无需模型常驻。已实现[声明式构建](docs/p0-r1-spec.md)和[三项场景回放](docs/p0-r1-plan.md)。[R2](docs/r2-development-plan.md#closeout) 已验证任务集合与用量投影组合。[下一阶段 R3](docs/r3-development-plan.md) 将统一来源接入，用 Git Tracker 验证第三个来源并完善非技术用户体验。
 
 **Agent 负责决定做什么，程序负责保证这件事情能够正确地完成。** 用户决定用途和授权。目标是让 Agent 选用完整的功能组件、只提交业务差异。日常勾选、保存、查询与刷新均由程序完成。见[工程原则](docs/architecture-2026-12-09/README.md#determinism)。
 

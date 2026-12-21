@@ -1138,7 +1138,7 @@
           "label": "筛选字段"
         },
         "source": {
-          "label": "数据来源"
+          "label": "数据集来源"
         },
         "actions": {
           "label": "允许操作",
@@ -1173,9 +1173,6 @@
         "more": {
           "label": "标题行链接（label / to）",
           "type": "json"
-        },
-        "source": {
-          "label": "数据集来源"
         },
         "op": {
           "label": "统计方式",
@@ -1519,6 +1516,25 @@
             "section",
             "panel"
           ]
+        },
+        "instanceId": {
+          "label": "总览实例 ID"
+        },
+        "width": {
+          "label": "宽度偏好",
+          "options": [
+            "third",
+            "half",
+            "full"
+          ]
+        },
+        "managedInstance": {
+          "label": "托管实例",
+          "type": "boolean"
+        },
+        "params": {
+          "label": "实例参数",
+          "type": "json"
         }
       }
     },
@@ -1571,6 +1587,10 @@
             "section",
             "panel"
           ]
+        },
+        "limit": {
+          "label": "最大显示条数",
+          "type": "number"
         }
       }
     },

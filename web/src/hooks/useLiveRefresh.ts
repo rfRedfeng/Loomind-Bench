@@ -9,10 +9,13 @@ export function useLiveRefresh(refresh:()=>void,enabled=true){
   const connect=async()=>{
    if(stopped||document.visibilityState!=='visible')return;
    controller?.abort();controller=new AbortController();
+   const wasRetry=attempt>0;
    try{
     const response=await fetch('/api/v1/stream',{credentials:'same-origin',signal:controller.signal,priority:'low'} as RequestInit);
     if(!response.ok||!response.body)throw new Error('实时通道暂不可用');
-    attempt=0;const reader=response.body.getReader(),decoder=new TextDecoder();let pending='';
+    attempt=0;
+    if(wasRetry)schedule();
+    const reader=response.body.getReader(),decoder=new TextDecoder();let pending='';
     while(!stopped){const {done,value}=await reader.read();if(done)break;pending+=decoder.decode(value,{stream:true}).replace(/\r\n/g,'\n');let end:number;while((end=pending.indexOf('\n\n'))>=0){const event=pending.slice(0,end);pending=pending.slice(end+2);if(/^event:\s*update$/m.test(event))schedule();}}
    }catch(error){if((error as Error).name==='AbortError')return;}
    if(!stopped&&document.visibilityState==='visible')retry=window.setTimeout(connect,Math.min(30000,1000*2**attempt++));

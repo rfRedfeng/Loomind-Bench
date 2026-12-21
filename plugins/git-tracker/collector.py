@@ -7,9 +7,11 @@ import json
 import shlex
 import subprocess
 import sys
-from datetime import datetime
+import time
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -49,7 +51,81 @@ def _git_exec(repo_cfg: Dict[str, Any], git_args: List[str]) -> Tuple[Optional[i
     return _run_cmd(["git", "-C", repo_path] + git_args)
 
 
-def collect_repo(repo_cfg: Dict[str, Any]) -> Dict[str, Any]:
+def _today_metric(status: str, reason: str, *, timezone_name: str, date_str: Optional[str], branch: Optional[str], value: Optional[int] = None) -> Dict[str, Any]:
+    return {
+        "status": status,
+        "reason": reason,
+        "value": value,
+        "unit": "commits",
+        "time_window": "today",
+        "timezone": timezone_name,
+        "date": date_str,
+        "branch": branch,
+        "commit_time": "committer",
+        "reachable_scope": "branch",
+    }
+
+
+def _resolve_tz(repo_cfg: Dict[str, Any], default_timezone: Optional[str]) -> Tuple[Optional[Any], str, Optional[str], int, int]:
+    tz_name = str(repo_cfg.get("timezone") or default_timezone or "UTC").strip() or "UTC"
+    now_dt = repo_cfg.get("_now") if isinstance(repo_cfg.get("_now"), datetime) else None
+    if now_dt is None:
+        now_dt = datetime.now(timezone.utc)
+    elif now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=timezone.utc)
+    try:
+        tz = ZoneInfo(tz_name)
+    except (ZoneInfoNotFoundError, ValueError):
+        return None, tz_name, now_dt.astimezone(timezone.utc).date().isoformat(), 0, 0
+    local_now = now_dt.astimezone(tz)
+    start_dt = datetime.combine(local_now.date(), datetime.min.time(), tzinfo=tz)
+    end_dt = start_dt + timedelta(days=1)
+    return tz, tz_name, local_now.date().isoformat(), int(start_dt.timestamp()), int(end_dt.timestamp())
+
+
+def _count_today_commits(
+    repo_cfg: Dict[str, Any],
+    default_timezone: Optional[str],
+    branch_hint: Optional[str] = None,
+    *,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
+    repo_for_tz = dict(repo_cfg)
+    if now is not None:
+        repo_for_tz["_now"] = now
+    tz, tz_name, date_str, start_epoch, end_epoch = _resolve_tz(repo_for_tz, default_timezone)
+    configured_branch = str(repo_cfg.get("branch") or "").strip()
+    if tz is None:
+        return _today_metric("data_unavailable", "invalid_timezone", timezone_name=tz_name, date_str=date_str, branch=configured_branch or branch_hint)
+    if configured_branch:
+        rc_ref, _out, _err = _git_exec(repo_cfg, ["rev-parse", "--verify", configured_branch + "^{commit}"])
+        if rc_ref != 0:
+            return _today_metric("data_unavailable", "no_branch", timezone_name=tz_name, date_str=date_str, branch=configured_branch)
+        ref = configured_branch
+        branch_name = configured_branch
+    else:
+        ref = branch_hint or "HEAD"
+        branch_name = branch_hint or "HEAD"
+    rc_log, log_out, _log_err = _git_exec(repo_cfg, ["log", "--format=%ct", ref, "--"])
+    if rc_log != 0:
+        return _today_metric("data_unavailable", "commit_log_failed", timezone_name=tz_name, date_str=date_str, branch=branch_name)
+    count = 0
+    for line in (log_out or "").splitlines():
+        token = line.strip()
+        if not token.lstrip("-").isdigit():
+            continue
+        ts = int(token)
+        if start_epoch <= ts < end_epoch:
+            count += 1
+    return _today_metric("ready", "ok", timezone_name=tz_name, date_str=date_str, branch=branch_name, value=count)
+
+
+def collect_repo(
+    repo_cfg: Dict[str, Any],
+    *,
+    default_timezone: Optional[str] = None,
+    now: Optional[datetime] = None,
+) -> Dict[str, Any]:
     slug = str(repo_cfg.get("slug") or "")
     mode = (repo_cfg.get("mode") or "local").strip().lower()
     repo_path = str(repo_cfg.get("path") or "")
@@ -57,15 +133,24 @@ def collect_repo(repo_cfg: Dict[str, Any]) -> Dict[str, Any]:
     internal = vis == "internal"
 
     if mode == "local" and not Path(repo_path).expanduser().exists():
-        return {"slug": slug, "exists": False, "is_repo": False, "visibility": vis, "error": "path not found"}
+        return {
+            "slug": slug, "exists": False, "is_repo": False, "visibility": vis, "error": "path not found",
+            "commits_today": _today_metric("data_unavailable", "repo_unavailable", timezone_name=str(repo_cfg.get("timezone") or default_timezone or "UTC"), date_str=None, branch=repo_cfg.get("branch")),
+        }
 
     rc_head, head_out, head_err = _git_exec(repo_cfg, ["rev-parse", "HEAD"])
     if rc_head != 0:
+        rc_repo, repo_out, _ = _git_exec(repo_cfg, ["rev-parse", "--is-inside-work-tree"])
+        reason = "empty_repository" if rc_repo == 0 and repo_out.strip() == "true" else "not_a_repository"
+        tz_name = str(repo_cfg.get("timezone") or default_timezone or "UTC")
+        today_metric = _count_today_commits(repo_cfg, default_timezone, None, now=now)
+        today_metric.update({"status": "data_unavailable", "reason": reason, "value": None})
         return {
             "slug": slug,
             "exists": mode != "local" or Path(repo_path).expanduser().exists(),
             "is_repo": False,
             "visibility": vis,
+            "commits_today": today_metric,
             "error": head_err or "not a git repository",
         }
 
@@ -109,6 +194,11 @@ def collect_repo(repo_cfg: Dict[str, Any]) -> Dict[str, Any]:
             }
         )
 
+    branch_hint = branch if rc_branch == 0 and branch else None
+    metric = _count_today_commits(repo_cfg, default_timezone, branch_hint, now=now)
+    if metric.get("status") != "ready" and "today count failed" not in errors:
+        errors.append("today count failed")
+
     return {
         "slug": slug,
         "exists": True,
@@ -123,6 +213,7 @@ def collect_repo(repo_cfg: Dict[str, Any]) -> Dict[str, Any]:
         "last_date": commits[0]["d"] if commits else None,
         "last_commit": commits[0]["s"] if commits else None,
         "commits": commits,
+        "commits_today": metric,
         "head": "" if internal else head_out[:12],
         **({"error": "; ".join(errors)} if errors else {}),
     }
@@ -135,19 +226,21 @@ def main(argv: Optional[List[str]] = None) -> int:
     args = parser.parse_args(argv)
 
     cfg = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    default_tz = cfg.get("timezone")
     projects_out: Dict[str, Any] = {}
     errors: List[str] = []
     for repo in cfg.get("repos") or []:
         slug = str(repo.get("slug") or "")
         if not slug:
             continue
-        blk = collect_repo(repo)
+        blk = collect_repo(repo, default_timezone=default_tz)
         projects_out[slug] = blk
         if blk.get("error"):
             errors.append("%s: %s" % (slug, blk["error"]))
 
     payload = {
         "generated_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        **({"timezone": default_tz} if default_tz else {}),
         "projects": projects_out,
     }
     if not projects_out:
@@ -155,7 +248,6 @@ def main(argv: Optional[List[str]] = None) -> int:
     valid = sum(1 for block in projects_out.values() if block.get("is_repo") and not block.get("error"))
     status = "failed" if not valid else ("partial" if errors else "ok")
     return deliver(cfg, "git-tracker", build_report(payload, status, "; ".join(errors)), args.dry_run, count=valid)
-
 
 
 if __name__ == "__main__":

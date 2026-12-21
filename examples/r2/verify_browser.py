@@ -189,7 +189,7 @@ def _stop_server(proc: subprocess.Popen):
         proc.wait(timeout=5)
 
 
-def ingest_1500(out_dir: Path):
+def ingest_1500(out_dir: Path, *, yesterday_only: bool = False):
     from loomind_bench.config import load_config
     from loomind_bench.core.db import LoomindDB
 
@@ -201,12 +201,12 @@ def ingest_1500(out_dir: Path):
         {
             "timezone": TZ_NAME,
             "generated": now_iso,
-            "days": {prev: {"total": 800}, today: {"total": 1500}},
-            "day_cost": {prev: 0.08, today: 0.15},
-            "totals": {"tokens": 2300, "cost": 0.23},
+            "days": {prev: {"total": 800}} if yesterday_only else {prev: {"total": 800}, today: {"total": 1500}},
+            "day_cost": {prev: 0.08} if yesterday_only else {prev: 0.08, today: 0.15},
+            "totals": {"tokens": 800, "cost": 0.08} if yesterday_only else {"tokens": 2300, "cost": 0.23},
         },
         status="ok",
-        report_id="r2-browser-update-1500",
+        report_id="r2-browser-yesterday" if yesterday_only else "r2-browser-update-1500",
         collected_at=now_iso,
         data_at=now_iso,
         source_results=[{"source_id": "usage-local", "status": "ok", "count": 2, "data_at": now_iso}],
@@ -277,6 +277,17 @@ def check(browser, out_dir: Path, port: int, width: int, user_token: str, initia
         expect(page.locator("body")).to_contain_text("重启后新增任务")
         check_width()
 
+        # A healthy collector without a sample today must not appear broken.
+        subprocess.run(
+            [os.getenv("BENCH_PYTHON", sys.executable), __file__, "--ingest-yesterday", str(out_dir)],
+            check=True,
+        )
+        for path in ("/daily-work", "/"):
+            page.goto(base + path)
+            expect(page.locator("body")).to_contain_text("暂无样本")
+            expect(page.locator("body")).not_to_contain_text("采集失败")
+            check_width()
+
         # 6. Disable Usage module & restart -> verify Usage degrades while TaskList continues working
         page.goto("about:blank")
         _stop_server(server)
@@ -292,7 +303,7 @@ def check(browser, out_dir: Path, port: int, width: int, user_token: str, initia
         check_width()
 
         page.goto(base + "/")
-        expect(page.locator("body")).to_contain_text("来源已停用/未安装")
+        expect(page.locator("body")).to_contain_text("用量模块已停用")
         check_width()
 
         assert not errors, errors
@@ -335,6 +346,8 @@ if __name__ == "__main__":
         idx = sys.argv.index("--serve")
         p_idx = sys.argv.index("--port")
         serve(Path(sys.argv[idx + 1]), int(sys.argv[p_idx + 1]))
+    elif "--ingest-yesterday" in sys.argv:
+        ingest_1500(Path(sys.argv[sys.argv.index("--ingest-yesterday") + 1]), yesterday_only=True)
     elif "--ingest-1500" in sys.argv:
         idx = sys.argv.index("--ingest-1500")
         ingest_1500(Path(sys.argv[idx + 1]))

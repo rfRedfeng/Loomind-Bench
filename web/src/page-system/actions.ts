@@ -6,6 +6,11 @@ export type DatasetRecord = {
   created_at: string;
   updated_at: string;
   fields: Record<string, unknown>;
+  refs?: Record<string, {
+    status: 'ok' | 'missing' | 'unauthorized';
+    title?: string;
+    context?: string;
+  }>;
 };
 
 export type DatasetDefinition = {
@@ -20,8 +25,10 @@ export type DatasetDefinition = {
     role?: string;
     required?: boolean;
     default?: unknown;
+    unit?: string;
     maxLength?: number;
     options?: string[];
+    ref_target?: string;
     archived?: boolean;
   }>;
   operations: string[];
@@ -135,12 +142,14 @@ export async function describeDataset(resourceId: string): Promise<DatasetDefini
 
 export async function readDataset(
   resourceId: string,
-  params?: { q?: string; offset?: number; limit?: number },
+  params?: { q?: string; offset?: number; limit?: number; view?: 'full' | 'compact'; fields?: string[] },
 ): Promise<DatasetReadResult> {
   const qs = new URLSearchParams();
   if (params?.q) qs.set('q', params.q);
   if (params?.offset !== undefined) qs.set('offset', String(params.offset));
   if (params?.limit !== undefined) qs.set('limit', String(params.limit));
+  if (params?.view) qs.set('view', params.view);
+  if (params?.fields?.length) qs.set('fields', params.fields.join(','));
   const suffix = qs.toString() ? `?${qs.toString()}` : '';
   const response = await fetch(`/api/v1/data/${encodeURIComponent(resourceId)}${suffix}`, {
     credentials: 'same-origin',
@@ -168,6 +177,8 @@ export async function queryDataset(
     q?: string;
     offset?: number;
     limit?: number;
+    view?: 'full' | 'compact';
+    fields?: string[];
   },
 ): Promise<DatasetReadResult> {
   const response = await fetch(`/api/v1/data/${encodeURIComponent(resourceId)}/operations`, {
@@ -257,6 +268,8 @@ export type ViewRefResult = {
   app_label: string;
   app_route: string;
   source: string;
+  source_label?: string;
+  usage_module?: boolean;
   dataset_revision: number;
   metric?: DatasetAggregateResult['data'] | (UsageProjectionEntry & {
     op: 'projection';
@@ -268,8 +281,49 @@ export type ViewRefResult = {
   chart?: DatasetAggregateResult['data'];
 };
 
-export async function readViewRef(appId: string, viewId: string): Promise<ViewRefResult> {
+export type ProviderMetricResult = {
+  ok: boolean;
+  resource: string;
+  capability_id?: string;
+  data: MetricPresentationInput;
+};
+
+export type MetricPresentationInput = {
+  status?: string | null;
+  reason?: string | null;
+  data_available?: boolean | null;
+  value?: number | string | null;
+  value_is_zero?: boolean;
+  unit?: string;
+  time_window?: string;
+  timezone?: string;
+  date?: string;
+  updated_at?: string | null;
+  retained_snapshot?: boolean;
+  health?: string;
+  label?: string;
+  defined?: boolean;
+};
+
+export async function readProviderMetric(
+  resourceId: string,
+  params: { localId?: string; capabilityId?: string; params?: Record<string, unknown> },
+): Promise<ProviderMetricResult> {
+  const qs = new URLSearchParams();
+  if (params.capabilityId) qs.set('capability_id', params.capabilityId);
+  if (params.localId) qs.set('local_id', params.localId);
+  if (params.params && Object.keys(params.params).length) qs.set('params', JSON.stringify(params.params));
+  const response = await fetch(`/api/v1/data/${encodeURIComponent(resourceId)}?${qs.toString()}`, {
+    credentials: 'same-origin',
+    cache: 'no-store',
+    headers: { Accept: 'application/json' },
+  });
+  return parseJsonOrThrow<ProviderMetricResult>(response);
+}
+
+export async function readViewRef(appId: string, viewId: string, params?: Record<string, unknown>): Promise<ViewRefResult> {
   const qs = new URLSearchParams({ app_id: appId, view_id: viewId });
+  if (params && Object.keys(params).length) qs.set('params', JSON.stringify(params));
   const response = await fetch(`/api/v1/builder/view-ref?${qs.toString()}`, {
     credentials: 'same-origin',
     cache: 'no-store',
@@ -309,10 +363,10 @@ export async function executeDatasetAction(
 }
 
 // Keep small local datasets complete even when the API caps an individual page.
-export async function readCollection(source: string, filter?: Record<string, unknown>) {
+export async function readCollection(source: string, filter?: Record<string, unknown>, fields?: string[]) {
   const page = (offset: number) => filter
-    ? queryDataset(source, {filter, offset, limit: 100})
-    : readDataset(source, {offset, limit: 100});
+    ? queryDataset(source, {filter, offset, limit: 100, ...(fields?.length ? { fields } : {})})
+    : readDataset(source, {offset, limit: 100, ...(fields?.length ? { fields } : {})});
   const result = await page(0);
   while (result.data.records.length < result.data.total) {
     const next = await page(result.data.records.length);

@@ -1,11 +1,13 @@
 {
   "server_url": "http://127.0.0.1:8130",
   "token_env": "LOOMIND_WRITE_TOKEN",
+  "timezone": "Asia/Shanghai",
   "repos": [
     {
       "slug": "atlas-core",
       "mode": "local",
       "path": "/path/to/your/repo",
+      "branch": "main",
       "visibility": "public"
     },
     {

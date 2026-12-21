@@ -28,7 +28,9 @@ export default function Widget({ instance, page, bindings, auto, showSample, ref
     if (
         (entry.inputs && Object.keys(entry.inputs).length === 0) ||
         (typeof config.source === 'string' && config.source.startsWith('dataset.')) ||
-        (config.source === 'usage' && typeof config.projection === 'string' && Boolean(config.projection))
+        (config.source === 'usage' && typeof config.projection === 'string' && Boolean(config.projection)) ||
+        (typeof config.providerResource === 'string' && Boolean(config.providerResource)) ||
+        (typeof config.resourceId === 'string' && Boolean(config.resourceId) && config.source !== 'usage')
     ) {
         return <View inputs={{}} data={undefined} config={config} autoHeight={auto} refresh={refresh} reload={refresh} writeData={write}/>;
     }

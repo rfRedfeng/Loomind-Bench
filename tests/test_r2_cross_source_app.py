@@ -75,6 +75,11 @@ def test_c1_c2_daily_work_page_live_sync_and_overview_pin(tmp_path: Path):
     ov_refs = [c for c in ov_page["components"] if c.get("type") == "ViewRef"]
     assert len([c for c in ov_refs if (c.get("props") or {}).get("targetApp") == "daily-work"]) == 1
 
+    patch_preview = env.builder.preview_patch("daily-work", pub1["config_revision"],
+                                      [{"action": "move", "target": "today-tokens", "position": "first"}], writer)
+    assert patch_preview["metric_summaries"][0]["unit"] == "tokens"
+    assert patch_preview["metric_summaries"][0]["time_window"] == "today"
+
     # 3. Verify compiled page props: defaultFilter + projection Metric
     dw_page = json.loads((env.pages.pages_dir / "daily-work" / "page.json").read_text(encoding="utf-8"))
     task_comp = next(c for c in dw_page["components"] if c["id"] == "open-tasks")

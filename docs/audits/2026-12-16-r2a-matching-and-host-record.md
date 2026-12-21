@@ -130,7 +130,7 @@ INFO:     127.0.0.1:53402 - "POST /mcp HTTP/1.1" 202 Accepted
 ### 2.4 本轮对 `skills/` 的实际修改内容
 
 - `skills/loomind-content-ops/SKILL.md`：
-  > 一次查询直接回答，一条记录直接保存到合适的已授权资源。用户未要求持续展示时不自动建页面。需要按意图查找已授权来源时，可先用 `loomind_app(action="discover", query=...)` 获取受限短目录并按 `capability_id=...` 下钻；仅询问数值时停在 `loomind_data` 读取结果。要搭建页面时读取[页面指导](../loomind-page/SKILL.md)。
+  > 一次查询直接回答，一条记录直接保存到合适的已授权资源。用户未要求持续展示时不自动建页面。需要按意图查找已授权来源时，可先用 `loomind_app(action="discover", query=...)` 获取受限短目录并按 `capability_id=...` 下钻；仅询问数值时停在 `loomind_data` 读取结果。要搭建页面时读取[页面指导](../../skills/loomind-page/SKILL.md)。
 - `skills/loomind-page/SKILL.md`：
   > 1. 先按用途寻找可复用能力。目标明确时只读对应契约，未知时用 `loomind_app(action="discover", query=...)` 按受限短目录筛选已授权候选，再传 `capability_id=...` 按需下钻单项契约（无参调用保留兼容目录）。当发现返回 `suggested_flow="read_only_query"` 或用户仅询问数值时，直接停在 `loomind_data` 读取结果，不建页面。……
 
@@ -263,7 +263,7 @@ INFO:     127.0.0.1:53402 - "POST /mcp HTTP/1.1" 202 Accepted
 ## 七、纯一句话真实用户测试记录（空工作目录 + 零提示，2026-12-16 15:05）
 
 针对“一般用户只会问一句话，不可能给一长串提示词”与 `loomind_pages` 旧 docstring 误导问题：
-1. 已修复 [loomind_bench/agent/mcp.py](file:///home/redfeng/IC_program/Projects/Loomind-Bench/loomind_bench/agent/mcp.py) 中 `_require_workspace()` 错误提示与 `loomind_pages` docstring（去掉 `"Call this first."`，明确引导发现数据集/指标/能力优先使用 `loomind_app(action="discover", view="catalog")`）。
+1. 已修复 [loomind_bench/agent/mcp.py](../../loomind_bench/agent/mcp.py) 中 `_require_workspace()` 错误提示与 `loomind_pages` docstring（去掉 `"Call this first."`，明确引导发现数据集/指标/能力优先使用 `loomind_app(action="discover", view="catalog")`）。
 2. 在空目录 `/tmp/loomind-r2a-empty-cwd` 下（临时禁用远端旧 `loomind`，仅挂载 `loomind-r2a-test`），用 `--output-format stream-json` 发送 **3 句纯粹的用户原话**（不含任何工具名、服务器名、参数名或额外要求）。
 
 ### 7.1 测试 1：`"今天消耗了多少token"`
@@ -302,4 +302,4 @@ INFO:     127.0.0.1:53402 - "POST /mcp HTTP/1.1" 202 Accepted
 ### 7.4 如实观察到的现象
 - 修复 `loomind_pages` docstring 后，3 轮测试中 `agy` **均未再误调 `loomind_pages`**，全部直达 `loomind_app(action="discover", view="catalog")` → `loomind_data(...)`。
 - 测试 2 中 `agy` 多调了一次 `loomind_data(resource_id="*", operation="list")`（排查是否还有 `actions` 等内置任务资源），属于正常探索；测试 1 和测试 3 均只用 **2 次 MCP 调用**（发现 1 次 + 读取 1 次）直接完成。
-- 端到端单句耗时 35–44s、模型总 Token 约 2.3k–2.8k（其中包含 `agy` 自身系统上下文与懒加载工具 schema 读取约 13.8k input tokens）。
+- 端到端单句耗时 35–44s、三次宿主报告的总 Token 分别为 23,768、28,561、28,700，包含宿主上下文和工具定义。Bench 单独贡献未测。原汇总少算一个数量级，以逐次记录为准。

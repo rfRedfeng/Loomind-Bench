@@ -48,10 +48,29 @@ def _json(value: Any) -> str:
 class OperationService:
     """Dispatches explicitly registered business operations through shared policy."""
 
-    def __init__(self, db, page_store=None, locale: str | None = None):
+    def __init__(self, db, page_store=None, locale: str | None = None, provider_registry=None):
         self.db = db
         self.page_store = page_store
         self.locale = locale or db.config.agent_locale
+        self.provider_registry = provider_registry
+
+    def _providers(self):
+        if self.provider_registry is None:
+            from loomind_bench.core.providers import default_provider_registry
+            self.provider_registry = default_provider_registry()
+        return self.provider_registry
+
+    def _provider_context(self):
+        from pathlib import Path
+        from loomind_bench.core.providers import ProviderContext
+        ds_dir = self._dataset_store().datasets_dir
+        return ProviderContext(
+            db=self.db,
+            datasets_dir=ds_dir,
+            config=getattr(self.db, "config", None),
+            workspace_root=ds_dir.parent if isinstance(ds_dir, Path) else Path("instance"),
+            locale=self.locale,
+        )
 
     def _dataset_store(self) -> DatasetStore:
         from pathlib import Path
@@ -113,6 +132,7 @@ class OperationService:
                     fields=opts.get("fields"),
                     after_id=opts.get("after_id"),
                     expected_dataset_revision=opts.get("expected_dataset_revision"),
+                    principal=principal,
                 )
             if operation == "relations":
                 rec_id = request.get("id")
@@ -231,6 +251,33 @@ class OperationService:
                     if op in DATASET_READ_OPERATIONS or (write and op in DATASET_WRITE_OPERATIONS)
                 ]
                 items.append(item)
+        ctx = self._provider_context()
+        seen_ids = {item["id"] for item in items}
+        for provider in self._providers().providers():
+            if provider.plugin_id in ("core.datasets", "usage"):
+                continue
+            try:
+                entries, _ = provider.list_capabilities(ctx)
+            except Exception:
+                continue
+            by_resource: dict[str, list[dict[str, Any]]] = {}
+            for entry in entries:
+                decl = entry.get("declaration") or {}
+                rid = str(entry.get("resource_id") or decl.get("resource_id") or "")
+                if rid:
+                    by_resource.setdefault(rid, []).append(decl)
+            for rid in sorted(by_resource):
+                if rid in seen_ids or not principal.allows("read", rid):
+                    continue
+                decls = by_resource[rid]
+                seen_ids.add(rid)
+                items.append({
+                    "id": rid,
+                    "plugin_id": provider.plugin_id,
+                    "description": decls[0].get("content_summary", ""),
+                    "operations": ["describe", "read"],
+                    "availableOperations": ["describe", "read"],
+                })
         cfg = self.db.config.semantic_search
         if cfg.enabled and any(principal.allows("read", resource) for resource in cfg.resources):
             from loomind_bench.semantic.index import DEFINITION
@@ -272,7 +319,7 @@ class OperationService:
             return self._execute_dataset(resource_id, request, principal)
         spec = get_resource(resource_id)
         if spec is None:
-            return _error("resource_not_found", 404, resource=resource_id)
+            return self._execute_provider(resource_id, request, principal)
         operation = str(request.get("operation") or "").strip()
         if operation not in spec["operations"]:
             return _error("invalid_operation", 422, resource=resource_id, operation=operation)
@@ -308,6 +355,10 @@ class OperationService:
         if resource_id in {"pages", "connections", "usage"}:
             if operation != "read":
                 return _error("invalid_operation", 422, resource=resource_id, operation=operation)
+            if not principal.allows("read", resource_id):
+                return _error("forbidden", 403, resource=resource_id)
+            if self._has_provider_selector(request):
+                return self._execute_provider(resource_id, request, principal)
             try:
                 from loomind_bench.core.business_ops.observability import read
                 return read(self, resource_id, request)
@@ -321,6 +372,104 @@ class OperationService:
                 actor_label if actor_label is not None else principal.actor_label,
             )
         return _error("resource_not_found", 404, resource=resource_id)
+
+    @staticmethod
+    def _has_provider_selector(request: dict[str, Any]) -> bool:
+        data = request.get("data")
+        return isinstance(data, dict) and any(
+            key in data for key in ("capability_id", "capabilityId", "local_id", "localId", "projection", "params")
+        )
+
+    def _execute_provider(self, resource_id: str, request: dict[str, Any], principal: Principal) -> dict[str, Any]:
+        from loomind_bench.core.providers import (
+            ProviderError,
+            read_capability_binding,
+            resolve_capability_binding,
+        )
+
+        if not principal.allows("read", resource_id):
+            return _error("forbidden", 403, resource=resource_id)
+        ctx = self._provider_context()
+        provider_registry = self._providers()
+        operation = str(request.get("operation") or "").strip()
+        if operation not in ("describe", "read"):
+            return _error("invalid_operation", 422, resource=resource_id, operation=operation)
+        try:
+            self._check_fields(request, {"operation", "data"})
+        except OperationFailure as exc:
+            return _error(exc.reason, exc.status, **exc.details)
+
+        if operation == "describe":
+            found = provider_registry.find_by_resource(resource_id, ctx)
+            if found is None:
+                return _error("resource_not_found", 404, resource=resource_id)
+            provider, enabled = found
+            try:
+                entries, _ = provider.list_capabilities(ctx)
+            except Exception as exc:
+                return _error("provider_unavailable", 503, resource=resource_id, message=str(exc))
+            matching = [
+                entry.get("declaration") or {}
+                for entry in entries
+                if (entry.get("resource_id") or (entry.get("declaration") or {}).get("resource_id")) == resource_id
+            ]
+            return {
+                "ok": True,
+                "resource": {
+                    "id": resource_id,
+                    "plugin_id": provider.plugin_id,
+                    "api_version": provider.api_version,
+                    "enabled": enabled,
+                    "operations": ["describe", "read"],
+                    "availableOperations": ["describe", "read"],
+                    "capabilities": matching,
+                },
+            }
+
+        opts = request.get("data")
+        if opts is not None and not isinstance(opts, dict):
+            return _error("validation_failed", 422, field="data", message="read data 必须是对象")
+        opts = opts or {}
+        cap_id = opts.get("capability_id") if "capability_id" in opts else opts.get("capabilityId")
+        local_id = opts.get("local_id") if "local_id" in opts else opts.get("localId")
+        if not local_id and isinstance(opts.get("projection"), str):
+            local_id = opts.get("projection")
+        if cap_id is not None and not isinstance(cap_id, str):
+            return _error("validation_failed", 422, field="capability_id", message="capability_id 必须是字符串")
+        if local_id is not None and not isinstance(local_id, str):
+            return _error("validation_failed", 422, field="local_id", message="local_id 必须是字符串")
+        if "params" in opts:
+            params = opts.get("params")
+        else:
+            params = {
+                key: value for key, value in opts.items()
+                if key not in ("local_id", "capability_id", "localId", "capabilityId", "projection")
+            }
+        try:
+            binding = resolve_capability_binding(
+                provider_registry,
+                ctx,
+                capability_id=cap_id if isinstance(cap_id, str) and cap_id.strip() else None,
+                resource_id=resource_id,
+                local_id=local_id if isinstance(local_id, str) and local_id.strip() else None,
+                params=params,
+            )
+            result = read_capability_binding(binding, ctx)
+        except ProviderError as exc:
+            return _error(exc.reason, exc.status, resource=resource_id, **exc.details)
+        except Exception as exc:
+            return _error("provider_error", 500, resource=resource_id, message=str(exc))
+        return {
+            "ok": True,
+            "resource": binding.resource_id,
+            "capability_id": binding.capability_id,
+            "plugin_id": binding.plugin_id,
+            "local_id": binding.local_id,
+            "api_version": binding.api_version,
+            "contract_version": binding.contract_version,
+            "params": binding.params,
+            "data": result,
+        }
 
     def _check_fields(self, request: dict[str, Any], allowed: set[str]) -> None:
         unknown = sorted(key for key, value in request.items() if key not in allowed and value is not None)

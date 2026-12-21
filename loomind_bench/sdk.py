@@ -128,7 +128,11 @@ class DataClient:
         section: str | int | None = None,
         after_id: str | None = None,
         fields: list[str] | tuple[str, ...] | None = None,
+        capability_id: str | None = None,
+        local_id: str | None = None,
+        params: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        import json as _json
         return self._client._request(
             "GET",
             f"/api/v1/data/{quote(resource_id, safe='')}",
@@ -145,6 +149,9 @@ class DataClient:
                 "section": str(section) if section is not None else None,
                 "after_id": after_id,
                 "fields": ",".join(fields) if fields else None,
+                "capability_id": capability_id,
+                "local_id": local_id,
+                "params": _json.dumps(params, ensure_ascii=False) if params is not None else None,
             },
         )
 
@@ -273,3 +280,22 @@ class BuilderClient:
         if offset:
             query_params["offset"] = offset
         return self._client._request("GET", "/api/v1/builder/discover", query=query_params)
+
+    def overview(self) -> dict[str, Any]:
+        """Read overview instances, legacy cards and authorized source views."""
+        return self._client._request("GET", "/api/v1/builder/overview")
+
+    def preview_overview(
+        self,
+        operations: list[dict[str, Any]],
+        *,
+        expected_revision: str | None = None,
+        source_patch: dict[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """Preview semantic overview card operations, optionally atomically with an app view patch."""
+        body: dict[str, Any] = {"mode": "overview", "operations": operations}
+        if expected_revision is not None:
+            body["expected_revision"] = expected_revision
+        if source_patch is not None:
+            body["source_patch"] = source_patch
+        return self._client._request("POST", "/api/v1/builder/preview", body=body)

@@ -6,7 +6,7 @@
 
 | 采集器 | 来源 | 核对项 |
 |---|---|---|
-| git-tracker | 本地或远程 Git 仓库 | 分支、提交时间、工作区状态 |
+| git-tracker | 本地或远程 Git 仓库 | 分支、提交时间、工作区状态、配置时区自然日今日提交数 |
 | usage-tracker | 用量文件或已授权命令 | 统计周期、来源、更新时间 |
 | optional/markdown-notes | Markdown 目录 | 仅核对采集内容，不承诺笔记双向写回 |
 | optional/artifact-ci | 版本文件、CI 报告 | 区分最新有效结果和本次失败 |

@@ -1,6 +1,7 @@
 """HTTP endpoints for the deterministic Builder (discover, preview, publish)."""
 from __future__ import annotations
 
+import json
 from typing import Any, Dict
 
 from fastapi import APIRouter, HTTPException, Query, Request
@@ -69,13 +70,29 @@ def create_builder_router(config: SiteConfig, builder: BuilderService) -> APIRou
             return JSONResponse(status_code=exc.status, content=exc.as_dict())
 
     @router.get("/view-ref")
-    async def view_ref(request: Request, app_id: str, view_id: str):
+    async def view_ref(request: Request, app_id: str, view_id: str, params: str | None = None):
         principal = _principal(request, write=False)
+        params_override = None
+        if params is not None:
+            try:
+                params_override = json.loads(params)
+            except json.JSONDecodeError:
+                return JSONResponse(status_code=422, content={"ok": False, "reason": "validation_failed", "message": "params 必须是 JSON 对象"}, headers={"Cache-Control": "no-store"})
+            if not isinstance(params_override, dict):
+                return JSONResponse(status_code=422, content={"ok": False, "reason": "validation_failed", "message": "params 必须是对象"}, headers={"Cache-Control": "no-store"})
         try:
-            payload = builder.resolve_view_ref(app_id, view_id, principal)
+            payload = builder.resolve_view_ref(app_id, view_id, principal, params_override=params_override)
             return JSONResponse(status_code=200, content=payload, headers={"Cache-Control": "no-store"})
         except BuilderError as exc:
             return JSONResponse(status_code=exc.status, content=exc.as_dict(), headers={"Cache-Control": "no-store"})
+
+    @router.get("/overview")
+    async def overview(request: Request):
+        principal = _principal(request, write=False)
+        try:
+            return builder.overview_summary(principal)
+        except BuilderError as exc:
+            return JSONResponse(status_code=exc.status, content=exc.as_dict())
 
     @router.post("/preview")
     async def preview(request: Request):
@@ -90,6 +107,13 @@ def create_builder_router(config: SiteConfig, builder: BuilderService) -> APIRou
                     body.get("expected_revision"),
                     body.get("operations"),
                     principal,
+                )
+            if body.get("mode") == "overview":
+                return builder.preview_overview(
+                    body.get("operations"),
+                    principal,
+                    expected_revision=body.get("expected_revision"),
+                    source_patch=body.get("source_patch"),
                 )
             if body.get("mode") == "rollback":
                 return builder.preview_rollback(

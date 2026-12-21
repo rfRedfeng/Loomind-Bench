@@ -67,6 +67,7 @@ def _spa_csp(webdist: Path) -> str:
 def create_app(
     config: Optional[SiteConfig] = None,
     db: Optional[LoomindDB] = None,
+    provider_registry: Any = None,
 ) -> FastAPI:
     cfg = config or load_config()
     if cfg.auth.enabled and cfg.auth.user_token and cfg.auth.user_token in (cfg.auth.read_token, cfg.auth.write_token):
@@ -90,9 +91,9 @@ def create_app(
         store.event_bus = event_bus
 
     pages = PageStore(store, page_dir)
-    builder = BuilderService(store, pages)
+    builder = BuilderService(store, pages, provider_registry=provider_registry)
     spa_csp = _spa_csp(BASE_DIR.parent / "webdist")
-    mcp = create_mcp_server(store, cfg, builder=builder)
+    mcp = create_mcp_server(store, cfg, builder=builder, provider_registry=builder.provider_registry)
     mcp_sub_app, mcp_session_manager = build_mcp_http_app(mcp, cfg)
     mcp_info = get_mcp_runtime_info()
 
@@ -124,7 +125,7 @@ def create_app(
     app.state.db = store
     app.state.event_bus = event_bus
     app.state.mcp_info = mcp_info
-    app.include_router(create_data_router(store, cfg, pages))
+    app.include_router(create_data_router(store, cfg, pages, provider_registry=builder.provider_registry))
     app.include_router(create_context_router(store, pages, cfg))
     app.include_router(create_builder_router(cfg, builder))
 

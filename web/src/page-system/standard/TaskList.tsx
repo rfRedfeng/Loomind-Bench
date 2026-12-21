@@ -21,6 +21,7 @@ import {
   useCreateDraft,
   useRecordDraft,
 } from '../appStore';
+import { fieldBaseLabel, recordFieldText, type FieldDef } from './fields';
 import '../styles/tasks.css';
 
 function TaskRow({
@@ -28,6 +29,8 @@ function TaskRow({
   record,
   titleField,
   completedField,
+  titleLabel,
+  metaFields,
   canUpdate,
   canDelete,
   onChanged,
@@ -37,6 +40,8 @@ function TaskRow({
   record: DatasetRecord;
   titleField: string;
   completedField: string;
+  titleLabel: string;
+  metaFields: FieldDef[];
   canUpdate: boolean;
   canDelete: boolean;
   onChanged: () => void;
@@ -167,7 +172,7 @@ function TaskRow({
               required
               enterKeyHint="done"
               autoComplete="off"
-              aria-label="编辑任务标题"
+              aria-label={`编辑${titleLabel}`}
               value={String(draft?.fields[titleField] ?? '')}
               onChange={(e) => {
                 if (!draft) return;
@@ -204,15 +209,20 @@ function TaskRow({
             <span className="task-title">
               {title}
               <span className="task-meta-pills">
-                {Object.entries(record.fields).map(([k, v]) => {
-                  if (k === titleField || k === completedField || v == null || v === '') return null;
-                  if (Array.isArray(v)) {
-                    return v.map((tag) => <span key={`${k}:${tag}`} className="chip">{String(tag)}</span>);
+                {metaFields.map((field) => {
+                  const v = record.fields[field.id];
+                  if (v === null || v === undefined || v === '' || (Array.isArray(v) && v.length === 0)) return null;
+                  const label = fieldBaseLabel(field);
+                  if (field.type === 'tags' && Array.isArray(v)) {
+                    return v.map((tag) => (
+                      <span key={`${field.id}:${String(tag)}`} className="chip">{label}：{String(tag)}</span>
+                    ));
                   }
-                  if (typeof v === 'string') {
-                    return <span key={k} className="chip">{v}</span>;
-                  }
-                  return null;
+                  return (
+                    <span key={field.id} className="chip">
+                      {label}：{recordFieldText(field, record, { includeUnit: true })}
+                    </span>
+                  );
                 })}
               </span>
             </span>
@@ -307,10 +317,14 @@ export default function TaskList({ config }: ComponentProps) {
     }
     try {
       const activeFilter = applyDefaultFilter ? defaultFilter : undefined;
-      const [def, list, agg] = await Promise.all([
-        describeDataset(source),
-        readCollection(source, activeFilter),
-        aggregateDataset(source, { op: 'ratio', field: completedField, label: '完成率' }),
+      const def = await describeDataset(source);
+      if (seq !== loadSeq.current) return;
+      const readFields = def.fields
+        .filter((f) => !f.archived && f.type !== 'markdown' && f.role !== 'body')
+        .map((f) => f.id);
+      const [list, agg] = await Promise.all([
+        readCollection(source, activeFilter, readFields),
+        aggregateDataset(source, { op: 'ratio', field: completedField, label: '全部任务完成率' }),
       ]);
       if (seq !== loadSeq.current) return;
       setDefinition(def);
@@ -344,6 +358,14 @@ export default function TaskList({ config }: ComponentProps) {
   const canUpdate = configuredActions.includes('update') && available.has('update');
   const canDelete = configuredActions.includes('delete') && available.has('delete');
   const readOnly = Boolean(definition) && !canCreate && !canUpdate && !canDelete;
+  const activeFields = (definition?.fields || []).filter(
+    (f) => !f.archived && f.type !== 'markdown' && f.role !== 'body',
+  );
+  const metaFields = activeFields.filter((f) => f.id !== titleField && f.id !== completedField);
+  const rawTitleLabel = fieldBaseLabel(
+    activeFields.find((f) => f.id === titleField) || { id: titleField, type: 'text' },
+  );
+  const titleLabel = rawTitleLabel === 'title' ? '任务标题' : rawTitleLabel;
 
   const handleCreate = async (event: FormEvent) => {
     event.preventDefault();
@@ -369,7 +391,11 @@ export default function TaskList({ config }: ComponentProps) {
       clearCreateDraft(source);
       await loadAll();
     } catch (err) {
-      setActionError((err as Error).message || '新增任务失败，可重试提交。');
+      setActionError(
+        err instanceof ActionError && err.status === 403
+          ? '无权新增任务。'
+          : (err as Error).message || '新增任务失败，可重试提交。',
+      );
     } finally {
       setCreating(false);
     }
@@ -385,17 +411,19 @@ export default function TaskList({ config }: ComponentProps) {
     <div className="task-list-shell">
       <div className="task-summary">
         <span className="task-summary-count tabular-nums">
-          {applyDefaultFilter && defaultFilter ? `当前筛选 ${total} 条` : `共 ${total} 条`}
+          {applyDefaultFilter && defaultFilter
+            ? `当前筛选 ${total} 条 · 全部 ${ratio?.total ?? total} 条`
+            : `共 ${total} 条`}
         </span>
         {ratio?.defined && ratio.percent !== null && ratio.percent !== undefined ? (
-          <div className="task-summary-progress">
-            <progress value={ratio.matched ?? 0} max={Math.max(1, ratio.total)} aria-label="任务完成进度" />
+          <div className="task-summary-progress" title="全部任务完成率">
+            <progress value={ratio.matched ?? 0} max={Math.max(1, ratio.total)} aria-label="全部任务完成率" />
             <span className="tabular-nums">
-              {ratio.matched}/{ratio.total}（{Math.round(ratio.percent)}%）
+              全部完成 {ratio.matched}/{ratio.total}（{Math.round(ratio.percent)}%）
             </span>
           </div>
         ) : (
-          <span className="text-xs text-dim">完成率：—</span>
+          <span className="text-xs text-dim">全部任务完成率：—</span>
         )}
         {defaultFilter && (
           <button
@@ -429,7 +457,7 @@ export default function TaskList({ config }: ComponentProps) {
             enterKeyHint="done"
             autoComplete="off"
             aria-label="新增任务"
-            placeholder="输入新的待办任务…"
+            placeholder={titleLabel === '任务标题' ? '输入新的待办任务…' : `输入新的${titleLabel}…`}
             value={newTitle}
             onChange={(e) =>
               setCreateDraft(source, {
@@ -455,6 +483,8 @@ export default function TaskList({ config }: ComponentProps) {
               record={rec}
               titleField={titleField}
               completedField={completedField}
+              titleLabel={titleLabel}
+              metaFields={metaFields}
               canUpdate={canUpdate}
               canDelete={canDelete}
               onChanged={() => void loadAll()}

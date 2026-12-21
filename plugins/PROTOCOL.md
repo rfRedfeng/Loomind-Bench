@@ -204,12 +204,37 @@ Agent 使用数据前应检查来源状态及数据时间：`ok` 表示采集成
 
 | 插件 / 业务 | 关键 payload | 当前消费者 |
 |---|---|---|
-| `git-tracker` | `projects: {slug: {is_repo, commits, ...}}` | 项目动态，默认固定读取 `git-tracker`，再回退 `legacy-evidence` |
+| `git-tracker` | `projects: {slug: {is_repo, commits, commits_today, ...}}` | 项目动态，默认固定读取 `git-tracker`，再回退 `legacy-evidence`；`commits_today` 由 R3 通用提供方读取 |
 | 用量 | `sources`, `days`, `day_cost`, `models`, `agent_models`, `totals` | 用量页，插件 ID 由 `usage_plugin_id` 配置 |
 | 想法同步 | `kind: "ideas"`, `items: [...]` | 通用想法同步，不依赖插件 ID |
 | 版本 / CI | `artifacts`, `ci` | 保存快照，当前未提供专用核心消费页面 |
 
 自定义 ID 的 Git 插件可以注册、上报和查健康，但不会自动合并进现有动态页。多实例业务合并需要单独的聚合器。想法同步仅对 `ok` / `partial` 执行；重复报告不会重复触发。`partial` 时调用方应提供完整的可用快照，服务端不会自动补回缺失字段。
+
+### Git 今日提交聚合（R3 增量）
+
+`plugins/git-tracker/collector.py` 在保留旧 `commits`（最近 12 条）与 `commits_30d` 字段的同时，为每个仓库新增 `commits_today`：
+
+```json
+{
+  "status": "ready",
+  "reason": "ok",
+  "value": 15,
+  "unit": "commits",
+  "time_window": "today",
+  "timezone": "Asia/Shanghai",
+  "date": "2026-12-21",
+  "branch": "main",
+  "commit_time": "committer",
+  "reachable_scope": "branch"
+}
+```
+
+- 口径：按配置时区（仓库 `timezone` 优先，其次采集器顶层 `timezone`）的当地自然日 `[00:00, 次日 00:00)`，统计选定分支（仓库 `branch` 可选）可达提交中 committer 时间戳落在窗口内的数量；窗口起始含、结束不含。未配置 `branch` 时使用当前 HEAD 所在分支。
+- 缺失/不可用：仓库不存在、空仓库、分支不可解析、时区无效或 `git log` 失败时 `status` 为 `data_unavailable`、`value` 为 `null` 并给出 `reason`；合法仓库当天 0 条为 `status: "ready", value: 0`。旧快照缺少 `commits_today` 时提供方显示暂无样本，不推算为 0。
+- 提供方：`loomind_bench/core/git_provider.py` 注册 `git-tracker` 能力提供方，每个仓库暴露只读投影 `git-tracker:projection:commits_today.<slug>`，资源 `/api/v1/data/git.<slug>`（授权 grants 需包含 `git.<slug>`）。列表、读取与 UI 状态均经通用提供方路径，不在 Builder、运行时或组件中按 Git 特判。
+- 隐私：新指标只含计数、日期、时区、分支与口径，不携带仓库磁盘路径、远端凭据、作者邮箱或提交正文。
+- 兼容：旧上报仍可读取（缺少 `commits_today` 时不可用而非 0）；重复上报按服务端快照幂等覆盖，不累加。`tests/test_r3_c1_git_tracker.py` 使用隔离临时仓库提供昨日/今日、零值、空仓库、跨午夜、失败、重复上报与旧快照夹具。
 
 ## 7. 用户接入步骤
 

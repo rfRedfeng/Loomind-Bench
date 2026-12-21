@@ -413,6 +413,10 @@ def _validate_schema_definition(raw: Dict[str, Any]) -> Dict[str, Any]:
             if type(item["required"]) is not bool:
                 raise DatasetError("validation_failed", 422, field=fid, message="required 必须是布尔值")
             normalized["required"] = item["required"]
+        if "unit" in item and item["unit"] is not None:
+            if not isinstance(item["unit"], str) or not item["unit"].strip() or len(item["unit"].strip()) > 24:
+                raise DatasetError("validation_failed", 422, field=fid, message="unit 必须是 1–24 字符的非空字符串")
+            normalized["unit"] = item["unit"].strip()
         if "maxLength" in item and item["maxLength"] is not None:
             if type(item["maxLength"]) is not int or item["maxLength"] < 1:
                 raise DatasetError("validation_failed", 422, field=fid, message="maxLength 必须是正整数")
@@ -1022,7 +1026,7 @@ class DatasetStore:
                     patch = dict(ch.get("patch") or {k: v for k, v in ch.items() if k not in ("op", "id")})
                     if "type" in patch and patch["type"] != cur["type"]:
                         raise DatasetError("immutable_field_type", 422, field=fid, message=f"字段 {fid!r} 不允许修改类型")
-                    allowed_patch = {"label", "options", "default", "required", "maxLength", "archived"}
+                    allowed_patch = {"label", "unit", "options", "default", "required", "maxLength", "archived"}
                     unknown = sorted(k for k in patch if k not in allowed_patch)
                     if unknown:
                         raise DatasetError("validation_failed", 422, fields=unknown, message=f"不支持更新字段属性 {unknown}")
@@ -1071,6 +1075,157 @@ class DatasetStore:
             raise DatasetError("path_escape", 403, path=str(doc_path))
         return doc_path.read_text(encoding="utf-8") if doc_path.is_file() else ""
 
+    # ── Reference title resolution (authorization-scoped, batched) ──────────
+    @staticmethod
+    def _active_ref_fields(schema: Dict[str, Any]) -> List[Dict[str, Any]]:
+        return [
+            f for f in schema.get("fields", [])
+            if not f.get("archived") and f.get("type") == "ref" and f.get("ref_target")
+        ]
+
+    @staticmethod
+    def _ref_context_text(target_schema: Dict[str, Any], record: Dict[str, Any]) -> str:
+        title_fid = _title_field_id(target_schema)
+        parts: List[str] = []
+        for fdef in target_schema.get("fields", []):
+            if fdef.get("archived") or fdef["id"] == title_fid:
+                continue
+            if fdef.get("type") in ("markdown", "ref") or fdef.get("role") in ("body", "title", "completed"):
+                continue
+            val = (record.get("fields") or {}).get(fdef["id"])
+            if val is None or val == "":
+                continue
+            if isinstance(val, list):
+                text = ", ".join(str(v) for v in val)
+            elif isinstance(val, bool):
+                text = "是" if val else "否"
+            else:
+                text = str(val)
+            if not text.strip():
+                continue
+            label = fdef.get("label")
+            parts.append(f"{label}：{text}" if label else text)
+            if len(parts) >= 2:
+                break
+        return " · ".join(parts)[:80]
+
+    def _resolve_ref_fields(
+        self,
+        schema: Dict[str, Any],
+        records: List[Dict[str, Any]],
+        principal: Optional[Principal],
+    ) -> Dict[str, Dict[str, Any]]:
+        ref_fields = self._active_ref_fields(schema)
+        resolved: Dict[str, Dict[str, Any]] = {}
+        if not ref_fields:
+            return resolved
+        for fdef in ref_fields:
+            fid = fdef["id"]
+            target = str(fdef["ref_target"])
+            info: Dict[str, Any] = {"authorized": False, "items": {}}
+            resolved[fid] = info
+            if principal is None or not principal.allows("read", target):
+                continue
+            info["authorized"] = True
+            if not is_dataset_resource(target):
+                continue
+            needed = {
+                str((rec.get("fields") or {}).get(fid))
+                for rec in records
+                if (rec.get("fields") or {}).get(fid) not in (None, "")
+            }
+            if not needed:
+                continue
+            try:
+                target_id = parse_dataset_id(target)
+                target_dir = self._existing_dir(target_id)
+                with self._locked(target_dir, exclusive=False):
+                    t_schema = _validate_schema_definition(_read_json_file(target_dir / "schema.json", target))
+                    if t_schema["storage_kind"] == "append_log":
+                        t_rows = self._load_entries(target_dir, target)
+                    else:
+                        t_doc = _read_json_file(target_dir / "records.json", target)
+                        t_rows = t_doc.get("records") or []
+            except DatasetError:
+                continue
+            by_id = {r.get("id"): r for r in t_rows if isinstance(r, dict)}
+            title_fid = _title_field_id(t_schema)
+            for rid in needed:
+                t_rec = by_id.get(rid)
+                if t_rec is None:
+                    continue
+                title = (t_rec.get("fields") or {}).get(title_fid) if title_fid else None
+                if title in (None, ""):
+                    title = rid
+                item: Dict[str, Any] = {"title": str(title)}
+                ctx = self._ref_context_text(t_schema, t_rec)
+                if ctx:
+                    item["context"] = ctx
+                info["items"][rid] = item
+        return resolved
+
+    @staticmethod
+    def _sanitize_ref_record(record: Dict[str, Any], resolved: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
+        fields = dict(record.get("fields") or {})
+        changed = False
+        for fid, info in resolved.items():
+            if not info.get("authorized") and fields.get(fid) not in (None, ""):
+                fields[fid] = None
+                changed = True
+        if not changed:
+            return record
+        out = dict(record)
+        out["fields"] = fields
+        return out
+
+    @staticmethod
+    def _ref_metadata_for_record(
+        record: Dict[str, Any],
+        resolved: Dict[str, Dict[str, Any]],
+        selected_fields: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        refs: Dict[str, Any] = {}
+        fields = record.get("fields") or {}
+        allow = set(selected_fields) if selected_fields is not None else None
+        for fid, info in resolved.items():
+            if allow is not None and fid not in allow:
+                continue
+            val = fields.get(fid)
+            if val in (None, ""):
+                continue
+            if not info.get("authorized"):
+                refs[fid] = {"status": "unauthorized"}
+                continue
+            item = (info.get("items") or {}).get(str(val))
+            if item is None:
+                refs[fid] = {"status": "missing"}
+            else:
+                entry: Dict[str, Any] = {"status": "ok", "title": item.get("title", "")}
+                if item.get("context"):
+                    entry["context"] = item["context"]
+                refs[fid] = entry
+        return refs
+
+    def _decorate_ref_records(
+        self,
+        schema: Dict[str, Any],
+        records: List[Dict[str, Any]],
+        principal: Optional[Principal],
+        selected_fields: Optional[List[str]] = None,
+    ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        """Clear unauthorized ref values and build per-record safe display metadata."""
+        if principal is None:
+            return records, [{} for _ in records]
+        resolved = self._resolve_ref_fields(schema, records, principal)
+        if not resolved:
+            return records, [{} for _ in records]
+        sanitized: List[Dict[str, Any]] = []
+        refs_list: List[Dict[str, Any]] = []
+        for rec in records:
+            refs_list.append(self._ref_metadata_for_record(rec, resolved, selected_fields))
+            sanitized.append(self._sanitize_ref_record(rec, resolved))
+        return sanitized, refs_list
+
     def read(
         self,
         dataset_id: str,
@@ -1088,6 +1243,7 @@ class DatasetStore:
         fields: Optional[List[str]] = None,
         after_id: Optional[str] = None,
         expected_dataset_revision: Optional[int] = None,
+        principal: Optional[Principal] = None,
     ) -> Dict[str, Any]:
         if view not in ("full", "compact"):
             raise DatasetError("validation_failed", 422, field="view", message="view 必须为 full 或 compact")
@@ -1156,15 +1312,18 @@ class DatasetStore:
                     }
                 if view == "compact":
                     body_text = self._read_doc_body_text(ds_dir, record) if schema["storage_kind"] == "documents" else None
+                    sanitized, refs_list = self._decorate_ref_records(schema, [record], principal, fields)
                     compact = _compact_dataset_record(
                         resource,
                         schema,
-                        record,
+                        sanitized[0],
                         body_text=body_text,
                         query=q,
                         snippet_chars=snippet_chars,
                         selected_fields=fields,
                     )
+                    if refs_list and refs_list[0]:
+                        compact["refs"] = refs_list[0]
                     return {
                         "ok": True,
                         "resource": resource,
@@ -1180,6 +1339,11 @@ class DatasetStore:
                 if fields is not None:
                     record = json.loads(json.dumps(record))
                     record["fields"] = {k: v for k, v in (record.get("fields") or {}).items() if k in fields}
+                if principal is not None:
+                    sanitized, refs_list = self._decorate_ref_records(schema, [record], principal, fields)
+                    record = dict(sanitized[0])
+                    if refs_list and refs_list[0]:
+                        record["refs"] = refs_list[0]
                 return {
                     "ok": True,
                     "resource": resource,
@@ -1231,6 +1395,7 @@ class DatasetStore:
 
         eff_limit = max(1, min(500, int(limit))) if limit is not None else total or 50
         window = filtered[start_idx: start_idx + eff_limit]
+        sanitized_window, refs_list = self._decorate_ref_records(schema, window, principal, fields)
 
         if view == "compact":
             projected = [
@@ -1243,65 +1408,73 @@ class DatasetStore:
                     snippet_chars=snippet_chars,
                     selected_fields=fields,
                 )
-                for r in window
+                for r in sanitized_window
             ]
         elif fields is not None:
             projected = []
-            for r in window:
+            for r in sanitized_window:
                 rc = json.loads(json.dumps(r))
                 rc["fields"] = {k: v for k, v in (rc.get("fields") or {}).items() if k in fields}
                 projected.append(rc)
         else:
-            projected = window
+            projected = list(sanitized_window)
+        for idx, rc in enumerate(projected):
+            if refs_list[idx]:
+                projected[idx] = {**rc, "refs": refs_list[idx]}
 
         eff_max_bytes = max_bytes if max_bytes is not None else (8192 if view == "compact" else None)
-        byte_truncated = False
-        if eff_max_bytes is not None:
-            budgeted: List[Dict[str, Any]] = []
-            used_bytes = 0
-            for item in projected:
-                ib = _utf8_bytes(item)
-                if budgeted and used_bytes + ib > eff_max_bytes:
-                    byte_truncated = True
-                    break
-                if not budgeted and ib > eff_max_bytes:
-                    byte_truncated = True
-                    break
-                budgeted.append(item)
-                used_bytes += ib
-            page = budgeted
-        else:
-            page = projected
+        def response(page: List[Dict[str, Any]]) -> Dict[str, Any]:
+            has_more = start_idx + len(page) < total
+            data_out: Dict[str, Any] = {
+                "records": page, "total": total, "offset": start_idx, "limit": eff_limit,
+                "has_more": has_more, "truncated": has_more,
+            }
+            if view == "compact" or has_more:
+                data_out["continuation"] = {
+                    "offset": start_idx + len(page), "after_id": page[-1]["id"],
+                    "limit": eff_limit, "dataset_revision": dataset_revision,
+                } if has_more else None
+            return {
+                "ok": True, "resource": resource, "dataset_revision": dataset_revision,
+                **({"view": view} if view != "full" else {}), **rev_meta, "data": data_out,
+            }
 
-        has_more = (start_idx + len(page)) < total
-        truncated = byte_truncated or has_more
-        data_out: Dict[str, Any] = {
-            "records": page,
-            "total": total,
-            "offset": start_idx,
-            "limit": eff_limit,
-            "has_more": has_more,
-            "truncated": truncated,
-        }
-        if view == "compact" or truncated:
-            data_out["continuation"] = (
-                {
-                    "offset": start_idx + len(page),
-                    "after_id": page[-1]["id"] if page else after_id,
-                    "limit": eff_limit,
-                    "dataset_revision": dataset_revision,
-                }
-                if truncated
-                else None
+        if eff_max_bytes is None:
+            return response(projected)
+
+        # Account for the entire page including its cursor, without serializing
+        # all preceding records again for every candidate.
+        used = 0
+        count = 0
+        for item in projected:
+            used += _utf8_bytes(item) + int(count > 0)
+            if used > eff_max_bytes:
+                break
+            count += 1
+        while count:
+            result = response(projected[:count])
+            if _utf8_bytes(result) <= eff_max_bytes:
+                return result
+            count -= 1
+
+        if projected and view == "compact":
+            # Recenter on the match and omit the heading index before giving up.
+            first = window[0]
+            compact = _compact_dataset_record(
+                resource, schema, first, body_text=doc_bodies.get(first["id"]),
+                query=q, snippet_chars=min(snippet_chars, max(40, len(q or ""))), selected_fields=fields,
             )
-        return {
-            "ok": True,
-            "resource": resource,
-            "dataset_revision": dataset_revision,
-            **({"view": view} if view != "full" else {}),
-            **rev_meta,
-            "data": data_out,
-        }
+            if compact["headings"]:
+                compact["headings"] = []
+                compact["truncated"] = True
+            result = response([compact])
+        else:
+            result = response(projected[:1])
+        minimum = _utf8_bytes(result)
+        if minimum > eff_max_bytes:
+            raise DatasetError("budget_too_small", 422, field="max_bytes", min_bytes=minimum,
+                               message="记录超过预算，请增加预算或减少字段和片段长度")
+        return result
 
     def relations(
         self,
@@ -1419,9 +1592,9 @@ class DatasetStore:
                         ),
                     }
                 eb = _utf8_bytes(entry)
-                if remaining_bytes - eb < 0 and forward_items:
-                    global_truncated = True
-                    break
+                if eb > remaining_bytes:
+                    raise DatasetError("budget_too_small", 422, field="max_bytes",
+                                       message="正向引用超过预算，请增加预算或指定 target_resources")
                 remaining_bytes = max(0, remaining_bytes - eb)
                 forward_items.append(entry)
 
@@ -1494,7 +1667,10 @@ class DatasetStore:
                         snippet_chars=snippet_chars,
                     )
                     cb = _utf8_bytes(comp)
-                    if items_out and remaining_bytes - cb < 0:
+                    if not items_out and cb > remaining_bytes:
+                        raise DatasetError("budget_too_small", 422, field="max_bytes",
+                                           message="关联记录超过预算，请限制目标集合、条数或片段长度")
+                    if cb > remaining_bytes:
                         rel_byte_truncated = True
                         global_truncated = True
                         break
@@ -1542,6 +1718,20 @@ class DatasetStore:
         }
         if expected_dataset_revision is not None:
             out["revision_changed"] = int(expected_dataset_revision) != source_ds_rev
+        # Include source metadata, aggregates and cursors in the response budget.
+        while _utf8_bytes(out) > max_bytes:
+            group = max(reverse_items, key=lambda g: g["returned_count"], default=None)
+            if group is None or group["returned_count"] < 2:
+                raise DatasetError("budget_too_small", 422, field="max_bytes", min_bytes=_utf8_bytes(out),
+                                   message="关联摘要超过预算，请增加预算或缩小关联范围")
+            group["records"].pop()
+            group["returned_count"] -= 1
+            group["has_more"] = group["truncated"] = out["truncated"] = True
+            group["continuation"] = {
+                "offset": (group["continuation"] or {}).get("offset", group["total_count"]) - 1,
+                "after_id": group["records"][-1]["id"], "limit": limit_per_relation,
+                "dataset_revision": group["dataset_revision"],
+            }
         return out
 
     def aggregate(

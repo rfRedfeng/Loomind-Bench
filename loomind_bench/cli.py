@@ -107,7 +107,7 @@ def cmd_doctor(args: argparse.Namespace) -> int:
 def cmd_export_oss(args: argparse.Namespace) -> int:
     src_root = _repo_root()
     out_dir = Path(args.out).expanduser().resolve()
-    folders = ("loomind_bench", "plugins", "skills", "examples", "tests")
+    folders = ("loomind_bench", "plugins", "skills", "examples", "tests", "web")
     if out_dir == src_root or src_root.is_relative_to(out_dir) or any(out_dir.is_relative_to(src_root / name) for name in folders):
         print("ERROR: export target must not overwrite source directories.", file=sys.stderr)
         return 1
@@ -148,7 +148,15 @@ def cmd_export_oss(args: argparse.Namespace) -> int:
         "semantic-discovery.md",
         "p0-r1-spec.md",
         "p0-r1-plan.md",
+        "p1-core-plan.md",
+        "r2-development-plan.md",
+        "r3-development-plan.md",
+        "r3-a0-baseline.md",
+        "r3-c1-integration-diff.md",
+        "r3-d1-overview-instances.md",
+        "r3-e1-acceptance.md",
         "requirements-page-system.md",
+        "audits/2026-12-16-r2a-matching-and-host-record.md",
     ):
         src = src_root / "docs" / name
         if src.is_file():

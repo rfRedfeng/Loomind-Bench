@@ -107,7 +107,7 @@ def get_mcp_runtime_info() -> Dict[str, Any]:
     }
 
 
-def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) -> Any:
+def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, provider_registry: Any = None) -> Any:
     """Build an MCPServer (v2) or FastMCP (v1 fallback) bound to LoomindDB and SiteConfig."""
     instructions = (
         "Use existing records for one-off requests. Recommend a panel for recurring work. "
@@ -454,6 +454,9 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
         expected_revision: Optional[int] = None,
         request_id: Optional[str] = None,
         data: Optional[Dict[str, Any]] = None,
+        capability_id: Optional[str] = None,
+        local_id: Optional[str] = None,
+        params: Optional[Dict[str, Any]] = None,
         slug: Optional[str] = None,
         status: Optional[str] = None,
         project_slug: Optional[str] = None,
@@ -466,11 +469,22 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
         loomind_app(action="discover", view="catalog") to inspect self-describing capabilities and
         read_entrypoint contracts. Use operation="describe" for schema, "read" to fetch records or
         projections (for datasets, pass data={"view": "compact", "q": ...} for bounded snippets or
-        id=... with data={"section": ...} for on-demand section readback; usage returns
-        data.projections.today_tokens / total_tokens / today_cost), "relations" with id=... to
-        expand authorized one-hop forward/reverse relations, and resource-specific write operations
-        for changes. Writes return revision and idempotent receipt.
+        id=... with data={"section": ...} for on-demand section readback; for a provider-backed
+        capability pass capability_id/local_id and optional params to read only that metric,
+        e.g. capability_id="usage:projection:today_tokens"), "relations" with id=... to expand
+        authorized one-hop forward/reverse relations, and resource-specific write operations for
+        changes. Writes return revision and idempotent receipt. When a capability is in an
+        unavailable/denied state, report its status and reason instead of substituting another source.
         """
+        if capability_id is not None or local_id is not None or params is not None:
+            merged_data = dict(data or {})
+            if capability_id is not None:
+                merged_data["capability_id"] = capability_id
+            if local_id is not None:
+                merged_data["local_id"] = local_id
+            if params is not None:
+                merged_data["params"] = params
+            data = merged_data
         request = {
             "operation": operation, "collection": collection, "id": id,
             "expected_revision": expected_revision, "request_id": request_id,
@@ -478,7 +492,8 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
             "text": text, "next_step": next_step,
         }
         principal = _current_principal(config)
-        service = OperationService(db, _page_store())
+        eff_registry = provider_registry if provider_registry is not None else getattr(builder, "provider_registry", None)
+        service = OperationService(db, _page_store(), provider_registry=eff_registry)
         if resource_id == "*" and operation == "list":
             if "write_only" in principal.permissions:
                 return {"ok": False, "reason": "forbidden", "status": 403}
@@ -493,7 +508,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
     def _builder():
         if _builder_holder["instance"] is None:
             from loomind_bench.core.builder import BuilderService
-            _builder_holder["instance"] = BuilderService(db, _page_store())
+            _builder_holder["instance"] = BuilderService(db, _page_store(), provider_registry=provider_registry)
         return _builder_holder["instance"]
 
     @mcp.tool()
@@ -506,6 +521,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
         app_id: Optional[str] = None,
         expected_revision: Optional[str] = None,
         operations: Optional[List[Dict[str, Any]]] = None,
+        source_patch: Optional[Dict[str, Any]] = None,
         target_revision: Optional[str] = None,
         delete_datasets: StrictBool = False,
         confirm_delete_datasets: Optional[List[str]] = None,
@@ -528,11 +544,18 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
         For action="discover":
         - Pass view="catalog" (plus optional structured filters: plugin_id, kind, object_type,
           component, required_action, required_roles, unit, time_window, limit, offset, max_bytes)
-          to get a compact, self-describing list of authorized capabilities (each includes
-          content_summary, field_roles, read_entrypoint, allowed_actions, and availability).
+          to get authorized capabilities. Keep filters when advancing continuation.offset.
+          On budget_too_small retry with min_bytes or narrower filters. For detail_required
+          fetch the selected capability_id before binding. Never auto-pick ambiguous matches.
         - Pass capability_id="..." (or view="detail", capability_id="...") to inspect one full contract.
         - Pass app_id="..." to inspect an existing published app's views and config_revision.
         - Omit all optional parameters for the legacy full discovery payload.
+        - Pass view="overview" to inspect overview card instances, legacy cards and authorized views.
+
+        For overview card instances: preview with mode="overview" and operations for add/update/remove/move/
+        reorder/migrate_legacy; optional source_patch atomically combines an app view patch. Publishing uses
+        the returned plan_id and request_id. Instances arrange by semantic order and width (third/half/full), not
+        coordinates. Remove only drops the overview instance, never source views or data.
 
         Deletion preserves data by default. For permanent deletion ask the user to confirm
         the exact datasets_to_delete, then pass that list as confirm_delete_datasets on publish.
@@ -560,6 +583,13 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None) ->
                     max_bytes=max_bytes,
                 )
             if action == "preview":
+                if mode == "overview":
+                    return svc.preview_overview(
+                        operations,
+                        principal,
+                        expected_revision=expected_revision,
+                        source_patch=source_patch,
+                    )
                 if mode == "patch":
                     return svc.preview_patch(app_id, expected_revision, operations, principal)
                 if mode == "rollback":

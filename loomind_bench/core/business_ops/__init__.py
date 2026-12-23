@@ -31,6 +31,11 @@ def execute(service, resource_id: str, operation: str, request: dict[str, Any], 
         elif resource_id == "associations":
             from loomind_bench.core.business_ops import associations
             handler = associations
+        elif resource_id == "annotations":
+            # ``from __future__ import annotations`` binds the module global
+            # ``annotations`` to a _Feature; import the submodule explicitly.
+            import importlib
+            handler = importlib.import_module("loomind_bench.core.business_ops.annotations")
         else:
             return _error("resource_not_found", 404, resource=resource_id)
         return handler.execute(service, operation, request, principal, source, actor_label)

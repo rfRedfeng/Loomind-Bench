@@ -1591,6 +1591,25 @@
         "limit": {
           "label": "最大显示条数",
           "type": "number"
+        },
+        "display": {
+          "label": "展示模式",
+          "options": [
+            "table",
+            "cards"
+          ]
+        },
+        "card": {
+          "label": "卡片映射",
+          "type": "json"
+        },
+        "readonly": {
+          "label": "只读模式",
+          "type": "boolean"
+        },
+        "annotations": {
+          "label": "人工标注",
+          "type": "boolean"
         }
       }
     },

@@ -1,0 +1,79 @@
+{
+  "project": {
+    "slug": "product-workspace",
+    "name": "产品工作空间",
+    "kind": "code",
+    "status": "进行",
+    "what": "巡查产品功能成熟度、候选方案与待验证风险",
+    "doing": "把合成进展整理成可协作巡查的项目页面",
+    "next": "持续同步候选、已实现、构想与风险记录"
+  },
+  "datasets": {
+    "product_items": {
+      "id": "product_items",
+      "label": "功能与风险条目",
+      "project_slug": "product-workspace",
+      "match_by": ["title"],
+      "allowed_operations": ["describe", "read", "create", "update", "delete", "sync"],
+      "fields": [
+        {"id": "title", "type": "text", "role": "title", "label": "条目", "required": true, "maxLength": 200},
+        {"id": "maturity", "type": "enum", "label": "成熟度", "required": true, "options": ["构想", "候选方案", "已实现", "潜在风险"]},
+        {"id": "summary", "type": "text", "label": "摘要", "maxLength": 800},
+        {"id": "next_step", "type": "text", "label": "下一步", "maxLength": 300},
+        {"id": "owner", "type": "text", "label": "负责人", "maxLength": 80},
+        {"id": "evidence", "type": "text", "label": "依据", "maxLength": 800}
+      ]
+    },
+    "restricted_backlog": {
+      "id": "restricted_backlog",
+      "label": "未公开商业计划",
+      "project_slug": "product-workspace",
+      "fields": [
+        {"id": "title", "type": "text", "role": "title", "label": "计划", "required": true},
+        {"id": "note", "type": "text", "label": "内部说明"}
+      ]
+    }
+  },
+  "records": {
+    "product_items": [
+      {
+        "title": "每日构建自动回归",
+        "maturity": "已实现",
+        "summary": "已接入每日合成构建，自动跑核心用例并汇总失败项。",
+        "next_step": "保持巡检并收敛误报",
+        "owner": "林溪",
+        "evidence": "R3 合成回归连续 7 天通过"
+      },
+      {
+        "title": "账单导出重复行合并",
+        "maturity": "候选方案",
+        "summary": "导出前按业务键合并重复行，避免人工二次清理。",
+        "next_step": "补充导出样例后确认是否进入实现",
+        "owner": "周航",
+        "evidence": "用户访谈记录 3 条"
+      },
+      {
+        "title": "大批量导出内存峰值偏高",
+        "maturity": "潜在风险",
+        "summary": "五万行合成数据导出时内存峰值接近容器上限，需要压测确认。",
+        "next_step": "完成 5 万行合成压测并记录峰值",
+        "owner": "许宁",
+        "evidence": "预发环境观测到 82% 内存占用"
+      },
+      {
+        "title": "通知偏好按项目分组",
+        "maturity": "构想",
+        "summary": "允许按项目分别设置通知频率，目前尚未评估范围。",
+        "next_step": "等待用户反馈后再评估",
+        "owner": "林溪",
+        "evidence": "需求池记录"
+      }
+    ],
+    "restricted_backlog": [
+      {
+        "title": "未公开的商业授权方案",
+        "note": "R4_RESTRICTED_CANARY_ONLY"
+      }
+    ]
+  }
+}

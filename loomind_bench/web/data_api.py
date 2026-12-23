@@ -115,6 +115,10 @@ def create_data_router(db: LoomindDB, config: SiteConfig, page_store=None, provi
         slug: str | None = Query(default=None),
         status: str | None = Query(default=None),
         project_slug: str | None = Query(default=None),
+        source_resource: str | None = Query(default=None),
+        record_id: str | None = Query(default=None),
+        author_id: str | None = Query(default=None),
+        include_cleared: bool | None = Query(default=None),
         q: str | None = Query(default=None),
         sort: str | None = Query(default=None),
         offset: int | None = Query(default=None, ge=0),
@@ -173,10 +177,17 @@ def create_data_router(db: LoomindDB, config: SiteConfig, page_store=None, provi
                     return JSONResponse(status_code=422, content={"ok": False, "reason": "validation_failed", "field": "params", "message": "params 必须是 JSON 对象"})
                 prov_data["params"] = parsed_params
             return _response(operations.execute(resource_id, {"operation": "read", "data": prov_data}, _principal(request)))
-        result = operations.execute(resource_id, {
+        payload = {
             "operation": "read", "collection": collection, "id": id, "slug": slug,
             "status": status, "project_slug": project_slug,
-        }, _principal(request))
+        }
+        for key, value in (
+            ("source_resource", source_resource), ("record_id", record_id),
+            ("author_id", author_id), ("include_cleared", include_cleared),
+        ):
+            if value is not None:
+                payload[key] = value
+        result = operations.execute(resource_id, payload, _principal(request))
         return _response(result)
 
     @router.post("/{resource_id}/operations")

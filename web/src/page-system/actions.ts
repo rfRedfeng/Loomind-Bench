@@ -16,6 +16,7 @@ export type DatasetRecord = {
 export type DatasetDefinition = {
   id: string;
   dataset_id: string;
+  project_slug?: string;
   label: string;
   storage_kind: string;
   fields: Array<{
@@ -114,7 +115,7 @@ export function newRequestId(): string {
   return `req-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-async function parseJsonOrThrow<T>(response: Response): Promise<T> {
+export async function parseJsonOrThrow<T>(response: Response): Promise<T> {
   const payload = await response.json().catch(() => ({}));
   if (!response.ok || payload?.ok === false) {
     const reason = String(payload?.reason || `http_${response.status}`);

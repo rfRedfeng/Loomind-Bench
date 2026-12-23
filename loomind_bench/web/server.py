@@ -237,10 +237,27 @@ def create_app(
     @app.get("/api/v1/session")
     async def api_session(request: Request):
         """Tell the SPA whether the current visitor may write."""
-        role = "write" if not cfg.auth.enabled or session_expiry(request, cfg.auth) is not None else None
-        return {"authenticated": role is not None or not cfg.auth.enabled,
+        principal = None
+        try:
+            principal = principal_from_request(request, cfg)
+        except HTTPException:
+            principal = None
+        if not cfg.auth.enabled or session_expiry(request, cfg.auth) is not None:
+            role = "write"
+        elif principal is not None and "write" in principal.permissions:
+            role = "write"
+        else:
+            role = None
+        can_write = role == "write"
+        return {"authenticated": principal is not None,
                 "role": role or ("write" if not cfg.auth.enabled else "read"),
                 "auth_enabled": cfg.auth.enabled,
+                "principal_id": principal.principal_id if principal else "",
+                "principal_kind": principal.kind if principal else "anonymous",
+                "actor_label": principal.actor_label if principal else "",
+                "can_read_annotations": bool(principal and principal.allows("read", "annotations")),
+                "can_write_annotations": bool(can_write and principal and
+                                              principal.allows("write", "annotations")),
                 "site_title": cfg.site_title,
                 "site_subtitle": cfg.site_subtitle}
 

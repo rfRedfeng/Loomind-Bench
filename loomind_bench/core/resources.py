@@ -76,7 +76,7 @@ _RESOURCES: dict[str, dict[str, Any]] = {
             },
             "additionalProperties": False,
         },
-        "operations": ["describe", "read", "progress", "update", "detail_update", "detail_delete", "archive", "restore"],
+        "operations": ["describe", "read", "progress", "update", "organization_update", "detail_update", "detail_delete", "archive", "restore"],
         "operationSchemas": {
             "progress": {
                 "required": ["slug", "text", "expected_revision", "request_id"],
@@ -84,6 +84,10 @@ _RESOURCES: dict[str, dict[str, Any]] = {
             },
             "update": {"required": ["slug", "expected_revision", "request_id", "data"],
                        "fields": ["name", "status", "deadline", "what", "note", "brief", "goal", "focus", "extra"]},
+            "organization_update": {
+                "required": ["slug", "expected_revision", "request_id", "data"],
+                "fields": ["version", "purpose", "areas", "sync_rules"],
+            },
             "detail_update": {"required": ["slug", "expected_revision", "request_id", "data"],
                               "fields": ["blocks", "issues", "resources", "next"]},
             "detail_delete": {"required": ["slug", "expected_revision", "request_id", "data.collection", "data.id"],
@@ -141,6 +145,37 @@ _RESOURCES: dict[str, dict[str, Any]] = {
             "delete": {"required": ["id", "expected_revision", "request_id"], "fields": []},
         },
         "context": {"include": True, "mode": "summary"}, "storage": "site_kv:schedule",
+    },
+    "annotations": {
+        "id": "annotations",
+        "description": "结构化人工反馈（标记与备注），独立于来源记录和页面定义存储；读取只返回有界源摘要、版本差异和失效状态。",
+        "when": "需要查询、标记、备注或更新人工反馈时；写入同时校验 annotations 写权限、项目可见性与来源读取权限。",
+        "operations": ["describe", "read", "flag", "unflag", "note", "update"],
+        "operationSchemas": {
+            "read": {
+                "fields": ["project_slug", "resource", "source_resource", "record_id",
+                           "author_id", "include_inactive", "include_cleared", "sources"],
+            },
+            "flag": {
+                "required": ["request_id", "expected_revision", "data.source_resource", "data.record_id"],
+                "fields": ["project_slug", "note"],
+            },
+            "unflag": {
+                "required": ["request_id", "expected_revision", "data.source_resource", "data.record_id"],
+                "fields": ["project_slug"],
+            },
+            "note": {
+                "required": ["request_id", "expected_revision", "data.source_resource",
+                             "data.record_id", "data.note"],
+                "fields": ["project_slug"],
+            },
+            "update": {
+                "required": ["request_id", "expected_revision", "data.source_resource",
+                             "data.record_id", "data"],
+                "fields": ["project_slug", "flagged", "note"],
+            },
+        },
+        "context": {"include": False}, "storage": "annotations",
     },
     "associations": {
         "id": "associations",

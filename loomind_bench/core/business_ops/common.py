@@ -24,7 +24,8 @@ class Mutation:
 
 def mutate(service, resource_id: str, operation: str, request: dict[str, Any], principal,
            source: str, actor_label: str, revision_loader: Callable,
-           apply: Callable, *, create: bool = False, event_kind: str = "resource",
+           apply: Callable, *, create: bool = False, upsert: bool = False,
+           event_kind: str = "resource",
            preflight: Callable | None = None) -> dict[str, Any]:
     """Run a record mutation, event, revision and idempotency receipt atomically."""
     request_id = service._require_request_id(request)
@@ -44,7 +45,15 @@ def mutate(service, resource_id: str, operation: str, request: dict[str, Any], p
                 return prior
             current_revision = revision_loader(conn)
             expected = request.get("expected_revision")
-            if not create:
+            if upsert:
+                if type(expected) is not int:
+                    raise OperationFailure("revision_required", 422,
+                                           current_revision=current_revision or 0)
+                actual = current_revision if current_revision is not None else 0
+                if expected != actual:
+                    raise OperationFailure("revision_conflict", 409,
+                                           current_revision=actual)
+            elif not create:
                 if type(expected) is not int:
                     raise OperationFailure("revision_required", 422,
                                            current_revision=current_revision)

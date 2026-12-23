@@ -1,0 +1,27 @@
+{
+  "version": 1,
+  "project_slug": "product-workspace",
+  "purpose": "产品功能成熟度、候选方案与待验证风险的日常巡查与协作",
+  "areas": [
+    {
+      "id": "inspection",
+      "label": "功能与风险巡查",
+      "purpose": "集中记录已实现功能、候选方案、构想和待验证风险，供 Agent 同步与人工标注",
+      "app": "product-workspace",
+      "view": "inspection-cards",
+      "resource": "dataset.product_items",
+      "match_by": ["title"],
+      "sync": {
+        "create": true,
+        "update": true,
+        "delete": true,
+        "conflict": "server_wins"
+      }
+    }
+  ],
+  "sync_rules": {
+    "default": "explicit",
+    "on_ambiguous": "needs_decision",
+    "preserve_human_notes": true
+  }
+}

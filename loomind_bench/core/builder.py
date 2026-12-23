@@ -304,6 +304,9 @@ class BuilderService:
         app_id: Optional[str] = None,
         *,
         view: Optional[str] = None,
+        project_slug: Optional[str] = None,
+        known_revision: Optional[int] = None,
+        known_authorization: Optional[str] = None,
         capability_id: Optional[str] = None,
         plugin_id: Optional[str] = None,
         kind: Optional[str] = None,
@@ -320,6 +323,49 @@ class BuilderService:
     ) -> Dict[str, Any]:
         if "write_only" in principal.permissions:
             raise BuilderError("forbidden", 403, message="只写凭据禁止调用发现接口")
+        if view == "project":
+            from loomind_bench.core.project_organization import (
+                OrganizationError,
+                discover_project,
+                resolve_project_slug,
+            )
+            try:
+                projects = self.db.list_projects(include_children=True)
+                if project_slug is not None:
+                    if not isinstance(project_slug, str) or not project_slug.strip():
+                        raise OrganizationError(
+                            "validation_failed", 422,
+                            errors=[{"path": "/project_slug", "message": "必须是非空字符串"}],
+                            message="project_slug 必须是非空字符串",
+                        )
+                    slug = project_slug.strip()
+                    project = next((p for p in projects if p.get("slug") == slug), None)
+                    if project is None:
+                        raise OrganizationError(
+                            "project_not_found", 404,
+                            project_slug=slug,
+                            message=f"项目 {slug!r} 不存在",
+                        )
+                else:
+                    slug = resolve_project_slug(
+                        principal,
+                        projects,
+                        pages_dir=self.pages_dir,
+                        datasets_dir=self.datasets_dir,
+                    )
+                    project = next(p for p in projects if p.get("slug") == slug)
+                return discover_project(
+                    project,
+                    principal,
+                    pages_dir=self.pages_dir,
+                    datasets_dir=self.datasets_dir,
+                    known_revision=known_revision,
+                    known_authorization=known_authorization,
+                )
+            except OrganizationError as exc:
+                raise BuilderError(
+                    exc.reason, exc.status, **exc.details, message=exc.message,
+                ) from exc
         if app_id is not None:
             if not isinstance(app_id, str) or not APP_ID_RE.fullmatch(app_id):
                 raise BuilderError("invalid_app_id", 422)
@@ -530,14 +576,33 @@ class BuilderService:
             message=f"数据源缺少 {role}（{expected_type}）字段",
         )
 
+    def _assert_dataset_owner(
+        self,
+        resource_id: str,
+        desc: Dict[str, Any],
+        project_slug: Optional[str],
+    ) -> None:
+        owner = desc.get("project_slug")
+        if owner and owner != project_slug:
+            target = f"项目 {project_slug!r}" if project_slug else "未归属项目的应用"
+            raise BuilderError(
+                "cross_project_binding", 409,
+                resource=resource_id, project_slug=project_slug, owner=owner,
+                message=f"数据集 {resource_id} 归属项目 {owner!r}，不能绑定到{target}",
+            )
+
     def _compile_views(
         self,
         raw_views: List[Dict[str, Any]],
         resolved_schemas: Dict[str, Dict[str, Any]],
         principal: Principal,
         label: str,
+        *,
+        project_slug: Optional[str] = None,
     ) -> tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], set[str], List[str], List[Dict[str, Any]]]:
         ds_store = self._dataset_store()
+        for rid, desc in resolved_schemas.items():
+            self._assert_dataset_owner(rid, desc, project_slug)
         seen_view_ids: set[str] = set()
         compiled_components: List[Dict[str, Any]] = []
         app_views: List[Dict[str, Any]] = []
@@ -727,7 +792,9 @@ class BuilderService:
                 if is_dataset_resource(source_rid) and (self.datasets_dir / source_rid[len(RESOURCE_PREFIX):] / "schema.json").exists():
                     if not principal.allows("read", source_rid):
                         raise BuilderError("forbidden", 403, resource=source_rid)
-                    resolved_schemas[source_rid] = ds_store.describe(source_rid[len(RESOURCE_PREFIX):])
+                    desc = ds_store.describe(source_rid[len(RESOURCE_PREFIX):])
+                    self._assert_dataset_owner(source_rid, desc, project_slug)
+                    resolved_schemas[source_rid] = desc
                     datasets_reused.append(source_rid)
                 else:
                     raise BuilderError("unknown_source", 422, field=f"views[{idx}].source", source=raw_source, message=f"未知数据源: {raw_source!r}")
@@ -742,6 +809,11 @@ class BuilderService:
                     message=f"{vtype} 仅支持操作 {list(comp_meta['allowed_actions'])}",
                 )
             actions = list(dict.fromkeys(actions))
+            readonly = raw_view.get("readonly", raw_view.get("read_only"))
+            if readonly is not None and type(readonly) is not bool:
+                raise BuilderError("validation_failed", 422, field=f"views[{idx}].readonly", message="readonly 必须是布尔值")
+            if readonly is True:
+                actions = []
             permissions_required.add(f"{source_rid}:read")
             if any(a in ("create", "update", "delete") for a in actions):
                 if not principal.allows("write", source_rid):
@@ -862,6 +934,78 @@ class BuilderService:
                 limit = raw_view.get("limit")
                 if limit is not None and (type(limit) is not int or not 1 <= limit <= 100):
                     raise BuilderError("validation_failed", 422, field=f"views[{idx}].limit", message="limit 必须是 1–100 之间的整数")
+
+                # Optional read-only card presentation.  The existing table
+                # shape stays unchanged unless display/card is declared.
+                display_raw = raw_view.get("display", raw_view.get("presentation"))
+                if display_raw is None and raw_view.get("card_mode") is True:
+                    display_raw = "cards"
+                card_raw = raw_view.get("card")
+                if card_raw is None:
+                    card_raw = raw_view.get("card_config", raw_view.get("cardConfig"))
+                if card_raw is None and raw_view.get("card_mode") is True:
+                    card_raw = {}
+                if card_raw is not None and display_raw is None:
+                    display_raw = "cards"
+                display = str(display_raw or "table").strip().lower()
+                if display not in ("table", "cards"):
+                    raise BuilderError("validation_failed", 422, field=f"views[{idx}].display", message="display 仅支持 table 或 cards")
+                card_cfg: Optional[Dict[str, Any]] = None
+                if display == "cards":
+                    if card_raw is None:
+                        card_raw = {}
+                    if not isinstance(card_raw, dict):
+                        raise BuilderError("validation_failed", 422, field=f"views[{idx}].card", message="card 必须是对象")
+                    aliases = {
+                        "link_to": "linkTo", "linkTo": "linkTo",
+                        "link_prefix": "linkPrefix", "linkPrefix": "linkPrefix",
+                    }
+                    normalized_card: Dict[str, Any] = {}
+                    allowed_card_keys = {
+                        "title", "subtitle", "tags", "meta", "suffix", "linkTo", "linkPrefix",
+                        "footer", "metadata", "columns", "searchable", "view",
+                    }
+                    for raw_key, val in card_raw.items():
+                        key = aliases.get(raw_key, raw_key)
+                        if key not in allowed_card_keys:
+                            raise BuilderError("validation_failed", 422, field=f"views[{idx}].card", message=f"未知卡片配置 {raw_key}")
+                        normalized_card[key] = copy.deepcopy(val)
+                    displayable_ids = {f["id"] for f in schema_fields if not f.get("archived")}
+                    displayable_ids.update({"id", "created_at", "updated_at"})
+                    for key in ("title", "subtitle", "meta", "footer", "metadata", "linkTo"):
+                        if key in normalized_card and normalized_card[key] is not None:
+                            val = normalized_card[key]
+                            if not isinstance(val, str) or val not in displayable_ids:
+                                raise BuilderError("unknown_field", 422, field=f"views[{idx}].card.{key}",
+                                                   message=f"卡片字段 {val!r} 不存在或不可展示")
+                    tags_val = normalized_card.get("tags")
+                    if tags_val is not None:
+                        tags_list = [tags_val] if isinstance(tags_val, str) else tags_val
+                        if not isinstance(tags_list, list) or any(not isinstance(t, str) or t not in displayable_ids for t in tags_list):
+                            raise BuilderError("unknown_field", 422, field=f"views[{idx}].card.tags",
+                                               message="卡片 tags 字段不存在或格式无效")
+                        normalized_card["tags"] = tags_list
+                    for key in ("suffix", "linkPrefix"):
+                        if key in normalized_card and normalized_card[key] is not None and not isinstance(normalized_card[key], str):
+                            raise BuilderError("validation_failed", 422, field=f"views[{idx}].card.{key}", message=f"{key} 必须是字符串")
+                    if "meta" in normalized_card and isinstance(normalized_card.get("meta"), str) and "suffix" in normalized_card and normalized_card["suffix"] is None:
+                        normalized_card["suffix"] = ""
+                    cols = normalized_card.get("columns", 2)
+                    if type(cols) is not int or not 1 <= cols <= 4:
+                        raise BuilderError("validation_failed", 422, field=f"views[{idx}].card.columns", message="card.columns 必须是 1–4 的整数")
+                    normalized_card["columns"] = cols
+                    # Deterministic defaults using only declared non-archived fields.
+                    active_defs = [f for f in schema_fields if not f.get("archived")]
+                    if not normalized_card.get("title"):
+                        title_candidates = [f["id"] for f in active_defs if f.get("role") == "title"]
+                        title_candidates += [f["id"] for f in active_defs if f["type"] == "text"]
+                        normalized_card["title"] = title_candidates[0] if title_candidates else (active_defs[0]["id"] if active_defs else "id")
+                    if "tags" not in normalized_card:
+                        normalized_card["tags"] = [f["id"] for f in active_defs if f["type"] == "enum"][:2]
+                    if not normalized_card.get("meta") and not normalized_card.get("metadata"):
+                        normalized_card["meta"] = "updated_at"
+                    card_cfg = normalized_card
+
                 props = {
                     "heading": heading,
                     "source": source_rid,
@@ -879,6 +1023,14 @@ class BuilderService:
                     **({"default_sort": default_sort} if default_sort else {}),
                     **({"limit": limit} if limit is not None else {}),
                 }
+                if card_cfg is not None:
+                    props["display"] = "cards"
+                    props["card"] = card_cfg
+                    view_extra["display"] = "cards"
+                    view_extra["card"] = card_cfg
+                if readonly is True:
+                    props["readonly"] = True
+                    view_extra["readonly"] = True
             elif vtype == "KanbanBoard":
                 group_field = raw_view.get("group_field") or self._resolve_field_role(
                     schema_fields, "group", "enum", explicit_roles, vid
@@ -1061,6 +1213,22 @@ class BuilderService:
             raise BuilderError("validation_failed", 422, field="label", message="应用必须提供非空名称 label")
         label = label.strip()
         purpose = str(spec.get("purpose") or label).strip()
+        project_slug = spec.get("project_slug")
+        if project_slug is not None:
+            from loomind_bench.core.project_organization import PROJECT_SLUG_RE
+            if not isinstance(project_slug, str) or not PROJECT_SLUG_RE.fullmatch(project_slug):
+                raise BuilderError("validation_failed", 422, field="project_slug", message="无效项目 slug")
+            projects = self.db.list_projects(include_children=True)
+            if not any(p.get("slug") == project_slug for p in projects):
+                raise BuilderError("project_not_found", 404, project_slug=project_slug, message=f"项目 {project_slug!r} 不存在")
+            if not (
+                principal.allows("write", "projects")
+                or principal.allows("write", f"project:{project_slug}")
+            ):
+                raise BuilderError(
+                    "forbidden", 403, resource=f"project:{project_slug}",
+                    project_slug=project_slug, message="当前凭据无权将应用归属到该项目",
+                )
 
         route = spec.get("route") or f"/{app_id}"
         if (
@@ -1111,6 +1279,7 @@ class BuilderService:
                 if not principal.allows("read", resource_id):
                     raise BuilderError("forbidden", 403, resource=resource_id, message=f"无权读取数据集 {resource_id}")
                 existing_desc = ds_store.describe(cid)
+                self._assert_dataset_owner(resource_id, existing_desc, project_slug)
                 resolved_schemas[resource_id] = existing_desc
                 datasets_reused.append(resource_id)
                 app_datasets[cid] = {"mode": "reused", "resource": resource_id}
@@ -1125,7 +1294,9 @@ class BuilderService:
                         "label": cspec.get("label") or label,
                         "version": 1,
                         "storage_kind": cspec.get("storage_kind", "records"),
+                        **({"allowed_operations": cspec["allowed_operations"]} if cspec.get("allowed_operations") is not None else {}),
                         "fields": fields,
+                        **({"project_slug": project_slug} if project_slug is not None else {}),
                     })
                 except DatasetError as exc:
                     raise BuilderError(exc.reason, exc.status, **exc.details) from exc
@@ -1153,7 +1324,7 @@ class BuilderService:
                     view.setdefault("source", next(iter(raw_datasets)))
 
         compiled_components, app_views, layout_items, permissions_required, extra_reused, provider_bindings = self._compile_views(
-            raw_views, resolved_schemas, principal, label
+            raw_views, resolved_schemas, principal, label, project_slug=project_slug
         )
         datasets_reused.extend(extra_reused)
 
@@ -1163,6 +1334,7 @@ class BuilderService:
             "label": label,
             "route": route,
             "purpose": purpose,
+            **({"project_slug": project_slug} if project_slug is not None else {}),
             "datasets": app_datasets,
             "views": app_views,
             "user_layout_overrides": {},
@@ -2019,7 +2191,7 @@ class BuilderService:
                     t_idx = next((i for i, v in enumerate(views) if v["id"] == target), None)
                     if t_idx is None:
                         raise BuilderError("unknown_target", 404, target=target, message=f"目标视图 {target!r} 不存在")
-                    allowed_update = {"heading", "actions", "roles", "frame", "metric", "chart", "columns", "default_sort", "default_filter", "limit", "group_field", "title_field", "meta_fields", "child_view", "params"}
+                    allowed_update = {"heading", "actions", "roles", "frame", "metric", "chart", "columns", "default_sort", "default_filter", "limit", "group_field", "title_field", "meta_fields", "child_view", "params", "display", "card", "readonly"}
                     patch_fields = op_item.get("patch") if isinstance(op_item.get("patch"), dict) else {
                         k: v for k, v in op_item.items() if k not in ("action", "target")
                     }
@@ -2179,7 +2351,8 @@ class BuilderService:
 
         try:
             compiled_components, app_views, layout_items, permissions_required, _, provider_bindings = self._compile_views(
-                views, resolved_schemas, principal, app_doc["label"]
+                views, resolved_schemas, principal, app_doc["label"],
+                project_slug=app_doc.get("project_slug"),
             )
             for ev in dataset_evolutions:
                 permissions_required.add(f"{ev['resource']}:write")
@@ -2410,7 +2583,8 @@ class BuilderService:
                 resolved_schemas[rid] = ds_store.describe(cid)
 
         compiled_components, app_views, layout_items, permissions_required, _, provider_bindings = self._compile_views(
-            prev_app.get("views") or [], resolved_schemas, principal, prev_app.get("label") or app_id
+            prev_app.get("views") or [], resolved_schemas, principal, prev_app.get("label") or app_id,
+            project_slug=prev_app.get("project_slug"),
         )
         next_app = {**prev_app, "views": app_views}
         self._sync_schemas(next_app, resolved_schemas)

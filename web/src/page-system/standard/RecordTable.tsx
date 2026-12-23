@@ -10,7 +10,12 @@ import {
   type DatasetRecord,
 } from '../actions';
 import { Empty } from '../../components/States';
+import { AnnotationControls } from '../../components/AnnotationControls';
+import { useAnnotations } from '../../hooks/useAnnotations';
+import { useSessionActor } from '../../hooks/useSessionActor';
+import { annotationKey } from '../annotations';
 import { fieldDisplayLabel, recordFieldText } from './fields';
+import RecordCard, { type RecordConfig } from './RecordCard';
 
 type FieldDef = DatasetDefinition['fields'][number];
 
@@ -41,7 +46,24 @@ function formatCellValue(field: FieldDef, val: unknown, record?: DatasetRecord):
 
 export default function RecordTable({ config }: ComponentProps) {
   const source = String(config.source || '');
-  const actions = Array.isArray(config.actions) ? config.actions.map(String) : [];
+  const cardMode = config.display === 'cards' || (config.card !== null && typeof config.card === 'object');
+  const cardConfig = useMemo<RecordConfig>(() => (
+    config.card && typeof config.card === 'object' ? (config.card as RecordConfig) : {}
+  ), [config.card]);
+  const cardFieldIds = useMemo(() => {
+    if (!cardMode) return [] as string[];
+    const values: unknown[] = [
+      cardConfig.title, cardConfig.subtitle, cardConfig.meta, cardConfig.suffix,
+      cardConfig.footer, cardConfig.metadata, cardConfig.linkTo,
+    ];
+    if (Array.isArray(cardConfig.tags)) values.push(...cardConfig.tags);
+    else if (typeof cardConfig.tags === 'string') values.push(cardConfig.tags);
+    return Array.from(new Set(values.filter((v): v is string => typeof v === 'string' && Boolean(v))));
+  }, [cardMode, cardConfig]);
+  const cardColumns = Math.min(4, Math.max(1, Number(cardConfig.columns) || 2));
+  const actions = config.readonly === true
+    ? []
+    : Array.isArray(config.actions) ? config.actions.map(String) : [];
   const configuredCols = Array.isArray(config.columns) ? config.columns.map(String) : null;
   const configuredSort = useMemo(() => {
     const raw = Array.isArray(config.defaultSort) ? config.defaultSort : [];
@@ -84,6 +106,22 @@ export default function RecordTable({ config }: ComponentProps) {
 
   const seqRef = useRef(0);
 
+  const { session } = useSessionActor();
+  const annotationsEnabled = cardMode && config.annotations !== false;
+  const annotationsProjectSlug = useMemo(() => {
+    if (def && typeof def.project_slug === 'string' && def.project_slug) return def.project_slug;
+    return typeof config.project_slug === 'string' ? config.project_slug : '';
+  }, [def, config.project_slug]);
+  const annotationRecordIds = useMemo(() => records.map((record) => record.id), [records]);
+  const annotationState = useAnnotations({
+    enabled: annotationsEnabled && Boolean(session?.principal_id),
+    projectSlug: annotationsProjectSlug,
+    sourceResource: source,
+    recordIds: annotationRecordIds,
+    authorId: session?.principal_id,
+    canWrite: Boolean(session?.can_write_annotations),
+  });
+
   useEffect(() => {
     setSortField(configuredSort.field);
     setSortDir(configuredSort.dir);
@@ -99,7 +137,14 @@ export default function RecordTable({ config }: ComponentProps) {
       const queryFields = (configuredCols
         ? configuredCols.map((cid) => active.find((f) => f.id === cid)).filter((f): f is FieldDef => Boolean(f))
         : active
-      ).map((f) => f.id);
+      );
+      if (cardMode) {
+        for (const cid of cardFieldIds) {
+          const field = active.find((f) => f.id === cid);
+          if (field && !queryFields.some((f) => f.id === field.id)) queryFields.push(field);
+        }
+      }
+      const fieldIds = queryFields.map((f) => f.id);
       const filterObj: Record<string, unknown> = {};
       for (const [k, v] of Object.entries(filters)) {
         if (v) filterObj[k] = v;
@@ -110,7 +155,7 @@ export default function RecordTable({ config }: ComponentProps) {
         sort: [{ field: sortField, dir: sortDir }],
         offset,
         limit,
-        ...(queryFields.length ? { fields: queryFields } : {}),
+        ...(fieldIds.length ? { fields: fieldIds } : {}),
       });
       if (seq !== seqRef.current) return;
       setDef(d);
@@ -132,7 +177,7 @@ export default function RecordTable({ config }: ComponentProps) {
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
-  }, [source, q, filters, sortField, sortDir, offset, limit]);
+  }, [source, q, filters, sortField, sortDir, offset, limit, cardMode, cardFieldIds]);
 
   useEffect(() => {
     void load();
@@ -306,12 +351,74 @@ export default function RecordTable({ config }: ComponentProps) {
     );
   };
 
+  const buildCardRow = (rec: DatasetRecord): Record<string, unknown> => {
+    const row: Record<string, unknown> = {
+      id: rec.id,
+      created_at: rec.created_at,
+      updated_at: rec.updated_at,
+    };
+    for (const field of def?.fields || []) {
+      row[field.id] = field.type === 'ref' ? recordFieldText(field, rec) : rec.fields[field.id];
+    }
+    return row;
+  };
+
+  const renderCardEditActions = (rec: DatasetRecord) => {
+    const isEdit = editingId === rec.id;
+    if (isEdit) {
+      const hasFields = fields.length > 0;
+      return (
+        <form className="p1-card-edit" onSubmit={(e) => void saveEdit(e)}>
+          {hasFields && (
+            <div className="p1-create-fields">
+              {fields.map((f) => (
+                <label key={f.id} className="p1-field-label">
+                  <span>{fieldDisplayLabel(f)}</span>
+                  {renderInput(
+                    f,
+                    editForm[f.id],
+                    (next) => setEditForm((prev) => ({ ...prev, [f.id]: next })),
+                    `编辑 ${fieldDisplayLabel(f)}`,
+                  )}
+                </label>
+              ))}
+            </div>
+          )}
+          <div className="p1-form-actions">
+            <button type="submit" className="btn-primary p1-btn-sm" disabled={busy || Boolean(conflict)}>保存</button>
+            <button
+              type="button"
+              className="btn p1-btn-sm"
+              disabled={busy}
+              onClick={() => {
+                if (conflict) {
+                  setRecords((prev) => prev.map((r) => (r.id === conflict.id ? conflict : r)));
+                }
+                setEditingId(null);
+                setConflict(null);
+              }}
+            >
+              取消
+            </button>
+          </div>
+        </form>
+      );
+    }
+    if (!canUpdate && !canDelete) return null;
+    return (
+      <div className="p1-card-actions">
+        {canUpdate && <button type="button" className="btn p1-btn-sm" disabled={busy || !!editingId} onClick={() => startEdit(rec)}>编辑</button>}
+        {canDelete && <button type="button" className="btn p1-btn-sm text-bad" disabled={busy} onClick={() => void removeRecord(rec)}>删除</button>}
+      </div>
+    );
+  };
+
   if (loading && !def) {
     return <p className="text-sm text-dim">正在加载数据表…</p>;
   }
 
   return (
-    <div className="p1-table-shell">
+    <div className="p1-table-shell record-collection">
       <div className="p1-toolbar">
         <input
           type="search"
@@ -366,6 +473,9 @@ export default function RecordTable({ config }: ComponentProps) {
       </div>
 
       {error && <p role="alert" className="text-xs text-bad">{error}</p>}
+      {annotationsEnabled && annotationState.error && (
+        <p role="alert" className="text-xs text-bad">{annotationState.error}</p>
+      )}
 
       {conflict && editingId === conflict.id && canUpdate && (
         <section role="alert" className="p1-inline-create">
@@ -425,6 +535,33 @@ export default function RecordTable({ config }: ComponentProps) {
 
       {!records.length ? (
         <Empty>暂无匹配记录。</Empty>
+      ) : cardMode ? (
+        <div
+          className="record-cards p1-record-cards"
+          data-cols={String(cardColumns)}
+          style={{ gridTemplateColumns: `repeat(${cardColumns}, minmax(0, 1fr))` }}
+        >
+          {records.map((rec) => {
+            const key = annotationKey(source, rec.id);
+            const annotation = annotationsEnabled ? annotationState.getAnnotation(rec.id) : undefined;
+            return (
+              <div className="p1-record-card-item" key={rec.id}>
+                <RecordCard row={buildCardRow(rec)} config={cardConfig} />
+                {annotationsEnabled && (
+                  <AnnotationControls
+                    annotation={annotation}
+                    canEdit={annotationState.canEdit}
+                    saving={Boolean(annotationState.saving[key])}
+                    error={annotationState.errors[key] || ''}
+                    onToggleFlag={(nextFlagged) => annotationState.toggleFlag(rec.id, nextFlagged)}
+                    onSaveNote={(note) => annotationState.saveNote(rec.id, note)}
+                  />
+                )}
+                {renderCardEditActions(rec)}
+              </div>
+            );
+          })}
+        </div>
       ) : (
         <div className="p1-table-scroll">
           <table className="p1-data-table">

@@ -1,20 +1,31 @@
-# Loomind-Bench 指南索引
+# Loomind-Bench 文档索引
 
-当前按 [R3 分步计划](r3-development-plan.md) 分工，保留 [R1 三项验收](p0-r1-plan.md)和 [P1 引擎回归](p1-core-plan.md)。产品定位与目标以[统一架构稿](architecture-2026-12-09/README.md)为准。当前实例可调用能力以实际发现结果和权限为准。
+**下一阶段已确定为 [R4 · 项目级信息组织与人机协作](r4-development-plan.md)**。方案已确认，尚未开发。先独立验证最小能力，再完成用户巡查、标注和新会话接续，之后用第二个项目验证复用。
 
-| 任务 | 操作入口 | 核验依据 |
+| 当前任务 | 阅读入口 |
+|---|---|
+| 理解产品边界与规则 | [统一架构 R4](architecture-2026-12-09/README.md#r4) · [规则建立与信息同步](r4-development-plan.md#rules) |
+| 开始开发 | [交接](HANDOFF.md) · [涉及文件](r4-development-plan.md#units) · [分阶段顺序](r4-development-plan.md#delivery) |
+| 检查交付结果 | [R4 验收标准](r4-development-plan.md#acceptance) · [R3 现状与系统框图](panel-review-2026-12-23.md) · [R3 验收结果](r3-e1-acceptance.md) |
+
+## 使用与开发
+
+| 要做的事 | 操作指南 | 进一步核对 |
 |---|---|---|
-| R3 接单与验收 | [通用能力接入与应用产品化](r3-development-plan.md) | [开发交接](HANDOFF.md) |
-| R3 A0 基线度量 | [A0 基线与成本度量记录](r3-a0-baseline.md) | [复跑脚本](../examples/r3/measure_a0.py) · [双端验证](../examples/r3/verify_browser.py) |
-| R3 C1 / D1 / E1 | [Git 接入差异](r3-c1-integration-diff.md) · [总览实例说明](r3-d1-overview-instances.md) · [E1 验收报告](r3-e1-acceptance.md) | [Git 验收](../tests/test_r3_c1_git_tracker.py) · [总览验收](../tests/test_r3_d1_overview_instances.py) · [E1 验收](../tests/test_r3_e1_acceptance.py) |
-| R2 复验 | [收尾记录与验收范围](r2-development-plan.md#closeout) | [统一架构 R2](architecture-2026-12-09/README.md#r2) |
-| P0 规格与工程核验 | [P0 设计规格](p0-r1-spec.md) | [分步计划](p0-r1-plan.md) · [R1 三项黑盒验收](architecture-2026-12-09/README.md#acceptance) |
-| 初次使用或接入 MCP | [安装](../install.md) | [安装 Skill](../skills/loomind-setup/SKILL.md) |
-| 维护记录 | [数据操作](../skills/loomind-content-ops/SKILL.md) | [业务范围](requirements-business-system.md) |
-| 选择页面或组件 | [页面 Skill](../skills/loomind-page/SKILL.md) | [页面协议](page-system.md) |
-| 开发扩展 | [开发 Skill](../skills/loomind-dev-spec/SKILL.md) | [采集协议](../plugins/PROTOCOL.md) |
-| 页面运行现状 | [React 运行说明](page-system-current.md) | [交付标准](requirements-page-system.md) |
-| 可选语义检索 | [启用与验证](semantic-discovery.md) | [检索与关系边界](architecture-2026-12-09/README.md#e) |
-| 接手开发 | [交接](HANDOFF.md) | [迁移验收](architecture-2026-12-09/README.md#g) |
+| 安装、连接或恢复 | [安装指南](../install.md) | [Agent 安装入口](../agent_install.md) · [安装 Skill](../skills/loomind-setup/SKILL.md) |
+| 管理项目和记录 | [数据操作 Skill](../skills/loomind-content-ops/SKILL.md) | [业务与授权边界](requirements-business-system.md) |
+| 创建或调整工作台 | [Agent 页面入口](../agent_pages.md) · [页面 Skill](../skills/loomind-page/SKILL.md) | [页面接口](page-system.md) · [交付标准](requirements-page-system.md) |
+| 维护 React 界面 | [运行方式](page-system-current.md) | [开发 Skill](../skills/loomind-dev-spec/SKILL.md) |
+| 接入外部数据 | [采集器指南](../plugins/README.md) | [采集协议](../plugins/PROTOCOL.md) |
+| 开启可选检索 | [语义检索](semantic-discovery.md) | [检索与关系边界](architecture-2026-12-09/README.md#e) |
 
-早期带日期的审计、旧实施计划与历史归档已从工作树清理（保留于 Git 历史）。新页面唯一开发路径为 React，低代码配置、Agent 和手写 TSX 共用同一宿主。
+## 版本记录与验收证据
+
+以下按阶段倒序排列。计划保留当时的目标和任务拆分，工程进度以对应验收记录与版本为准。
+
+| 阶段 | 实施范围 | 证据 |
+|---|---|---|
+| R3 | [通用提供方与应用交互](r3-development-plan.md) | [A0 基线](r3-a0-baseline.md) · [C1 Git 接入](r3-c1-integration-diff.md) · [D1 总览实例](r3-d1-overview-instances.md) · [E1 验收](r3-e1-acceptance.md) |
+| R2 | [跨来源组合与检索](r2-development-plan.md#closeout) | [R2a 宿主实测与匹配审计](audits/2026-12-16-r2a-matching-and-host-record.md) |
+| P1 | [文件数据集与通用组件](p1-core-plan.md) | [引擎验收用例](../tests/test_p1_e2e_acceptance.py) |
+| P0 / R1 | [初版设计规格](p0-r1-spec.md) | [三项场景与回放步骤](p0-r1-plan.md) |

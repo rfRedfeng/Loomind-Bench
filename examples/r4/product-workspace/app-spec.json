@@ -1,0 +1,34 @@
+{
+  "id": "product-workspace",
+  "label": "产品工作空间",
+  "purpose": "巡查已经实现的功能、还没确认的方案和值得关注的风险",
+  "route": "/product-workspace",
+  "project_slug": "product-workspace",
+  "views": [
+    {
+      "id": "inspection-cards",
+      "type": "RecordTable",
+      "heading": "功能与风险巡查",
+      "source": "dataset.product_items",
+      "display": "cards",
+      "card": {
+        "title": "title",
+        "tags": ["maturity", "owner"],
+        "subtitle": "summary",
+        "footer": "next_step",
+        "meta": "updated_at",
+        "columns": 2
+      },
+      "default_sort": [{"field": "updated_at", "dir": "desc"}],
+      "actions": ["update"]
+    },
+    {
+      "id": "inspection-table",
+      "type": "RecordTable",
+      "heading": "完整记录表",
+      "source": "dataset.product_items",
+      "columns": ["title", "maturity", "owner", "next_step"],
+      "actions": ["update"]
+    }
+  ]
+}

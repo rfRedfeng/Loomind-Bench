@@ -453,6 +453,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
         id: Optional[str] = None,
         expected_revision: Optional[int] = None,
         request_id: Optional[str] = None,
+        match_by: Optional[Any] = None,
         data: Optional[Dict[str, Any]] = None,
         capability_id: Optional[str] = None,
         local_id: Optional[str] = None,
@@ -488,6 +489,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
         request = {
             "operation": operation, "collection": collection, "id": id,
             "expected_revision": expected_revision, "request_id": request_id,
+            "match_by": match_by,
             "data": data, "slug": slug, "status": status, "project_slug": project_slug,
             "text": text, "next_step": next_step,
         }
@@ -526,6 +528,9 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
         delete_datasets: StrictBool = False,
         confirm_delete_datasets: Optional[List[str]] = None,
         view: Optional[str] = None,
+        project_slug: Optional[str] = None,
+        known_revision: Optional[int] = None,
+        known_authorization: Optional[str] = None,
         capability_id: Optional[str] = None,
         plugin_id: Optional[str] = None,
         kind: Optional[str] = None,
@@ -551,6 +556,9 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
         - Pass app_id="..." to inspect an existing published app's views and config_revision.
         - Omit all optional parameters for the legacy full discovery payload.
         - Pass view="overview" to inspect overview card instances, legacy cards and authorized views.
+        - Pass view="project" (plus optional project_slug, known_revision, known_authorization)
+          to inspect one project's rules for the current identity. Areas the caller cannot read are
+          omitted; an organization_missing result guides rule setup through projects.organization_update.
 
         For overview card instances: preview with mode="overview" and operations for add/update/remove/move/
         reorder/migrate_legacy; optional source_patch atomically combines an app view patch. Publishing uses
@@ -569,6 +577,9 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
                     principal,
                     app_id,
                     view=view,
+                    project_slug=project_slug,
+                    known_revision=known_revision,
+                    known_authorization=known_authorization,
                     capability_id=capability_id,
                     plugin_id=plugin_id,
                     kind=kind,

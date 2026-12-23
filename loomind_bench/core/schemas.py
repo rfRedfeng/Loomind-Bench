@@ -49,10 +49,17 @@ class DataOperationRequest(BaseModel):
     id: Optional[str] = Field(default=None, min_length=1, max_length=128)
     expected_revision: Optional[int] = Field(default=None, ge=0)
     request_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    match_by: Optional[Any] = None
     data: Optional[Dict[str, Any]] = None
     slug: Optional[str] = Field(default=None, min_length=1, max_length=128)
     status: Optional[str] = Field(default=None, max_length=64)
     project_slug: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    source_resource: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    record_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    author_id: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    include_cleared: Optional[bool] = None
+    flagged: Optional[bool] = None
+    note: Optional[str] = None
     text: Optional[str] = None
     next_step: Optional[str] = Field(default=None, alias="next")
 

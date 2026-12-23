@@ -1,6 +1,6 @@
 # React 页面接口与操作指南
 
-按[页面 Skill](../skills/loomind-page/SKILL.md)先选最小方案。新页面唯一开发路径为 PageHost 与 React 组件。旧 Dashboard 的 HTML 页面只用于迁移对照，详见[页面迁移](page-system-current.md)。
+按[页面 Skill](../skills/loomind-page/SKILL.md)先选最小方案。新页面唯一开发路径为 PageHost 与 React 组件。在线与静态模式见[运行说明](page-system-current.md)。
 
 页面配置由 page.json、binding.json 和 layout.json 组成。新增、移除或修改组件前读取 config_revision，MCP loomind_page_component 使用 revision 参数。HTTP 新增使用请求体 revision，删除使用查询参数 revision。布局单独更新使用 layout_revision，业务数据使用数据 revision。保留已有用户布局，冲突返回草稿重新核对。
 
@@ -8,19 +8,19 @@
 
 | 内容 | 位置 |
 |---|---|
-| 六个内置业务页定义及初始布局 | `loomind_bench/page_system/pages/<id>/` |
+| 七个内置面板定义及初始布局 | `loomind_bench/page_system/pages/<id>/` |
 | 自定义页面定义 | `instance/pages/<id>/page.json` |
 | 文件业务数据 | 同目录 `data.json` |
 | 数据绑定 | 同目录 `binding.json`，输入名到 JSON Pointer |
 | 用户布局 | 同目录 `layout.json`，Grid / Columns 区域 |
-| 可安装主题 | `page_system/themes/*.json`、工作空间 `theme.json` |
+| 可安装主题 | `loomind_bench/page_system/themes/*.json`、工作空间 `theme.json` |
 | 自定义组件 | `instance/components/<Type>/{component.json,index.tsx,index.js}` |
 | 页面宿主、组件、绑定与传输适配器 | `web/src/page-system/` |
-| 动态读写及版本检查 | `core/page_store.py` |
-| 内置数据适配器 | `core/page_runtime.py` |
-| HTTP SDK | `page_system/sdk.py` |
+| 动态读写及版本检查 | `loomind_bench/core/page_store.py` |
+| 内置数据适配器 | `loomind_bench/core/page_runtime.py` |
+| HTTP SDK | `loomind_bench/page_system/sdk.py` |
 
-总览、项目列表、想法、日程、动态、用量均由相同宿主渲染。项目详情保留原入口，连接和设置保留系统管理布局。后端注册表同时驱动路由和导航，不重复维护内置业务页菜单。旧单文件 JSON、JSX 整页仍作为过渡兼容，新增页面使用目录格式。已有用户文件和数据不会因启动服务而被迁移、覆盖或删除。
+总览、项目列表、实验室、想法、日程、动态、用量均由相同宿主渲染。项目详情保留原入口，连接和设置保留系统管理布局。后端注册表同时驱动路由和导航，不重复维护内置业务页菜单。旧单文件 JSON、JSX 整页仍作为过渡兼容，新增页面使用目录格式。已有用户文件和数据不会因启动服务而被迁移、覆盖或删除。
 
 ## 页面格式
 
@@ -81,7 +81,9 @@ export default function MyWidget({ data, config, refresh, writeData }: Component
 
 写操作沿用服务端 write token 和 CSRF 校验，版本冲突返回 409，无 revision 或无效 Schema/布局返回 422。首次创建传 revision 0。数据在 SQLite `BEGIN IMMEDIATE` 事务内校验版本与替换；布局在文件锁内检查 revision 并原子替换。直接 `set_kv('page:...')` 被拒绝。
 
-内置页面通过适配已有业务表读取数据，通用数据 PUT 为只读；业务更新优先使用 loomind_data 或 HTTP data 操作，专用旧接口用于兼容。自定义页面优先读取 SQLite，没有记录时以 `data.json` 初始化读取，不在读操作中隐式入库。宿主每 30 秒、窗口重新获得焦点时刷新，也提供手动刷新；数据刷新不重置布局草稿。
+总览、项目列表、想法、日程、动态、用量从业务表读取，通用数据 PUT 对这六页只读。业务更新优先使用 `loomind_data` 或 HTTP data 操作。实验室和普通自定义页优先读取 SQLite，缺少记录时读取 `data.json` 初值，读取不会隐式入库。
+
+在线宿主监听 SSE，可见页面每 30 秒及窗口重新获得焦点时刷新。数据刷新保留布局草稿。
 
 MCP 的 `loomind_pages`、`loomind_page`、`loomind_page_write`、`loomind_page_layout` 使用相同底层服务。
 

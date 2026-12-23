@@ -1,6 +1,6 @@
 # Loomind-Bench R2 开发与验收计划
 
-2026-12-17 · R2 实现基线 `4d9e81e` 加本轮收尾修复 · [下一阶段按 R3 接单](r3-development-plan.md)
+2026-12-17 · R2 实现基线 `4d9e81e` 加本轮收尾修复 · [后续 R3 实施记录](r3-development-plan.md)
 
 <a id="closeout"></a>
 ## R2 收尾记录
@@ -14,7 +14,7 @@
 | C 构建 | [跨来源测试](../tests/test_r2_cross_source_app.py)覆盖任务写回、用量、预览、引用、幂等和撤权。局部修改预览沿用指标契约的单位与时间窗口。 |
 | D1 生命周期 | [生命周期测试](../tests/test_r2_lifecycle.py)覆盖多实例、停用、升级和回退。卸载通过隔离库移除注册信息模拟，不代表已有面向用户的安装卸载管理器。 |
 | D2 浏览器 | [R2 双端脚本](../examples/r2/verify_browser.py)验证 1280/390 像素，勾选、刷新后 1200 → 1500、重启、仅有昨日样本、停用降级。两处均区分暂无样本与采集失败。未以此证明双标签页无刷新同步。 |
-| D2 宿主 | [历史 agy 实测](audits/2026-12-16-r2a-matching-and-host-record.md)第 7 节覆盖三次查询。下述本轮交互为独立 MCP 客户端核验。仅凭原话、Skills 和公开接口的新会话盲测仍待补证，纳入 R3 A0/E1。 |
+| D2 宿主 | [历史 agy 实测](audits/2026-12-16-r2a-matching-and-host-record.md)第 7 节覆盖三次查询。下述本轮交互为独立 MCP 客户端核验。仅凭原话、Skills 和公开接口的新会话盲测在 R2 收尾时仍待补证，后续见 [R3 E1 盲测](r3-e1-acceptance.md)。 |
 
 ### 预算和续读约定
 

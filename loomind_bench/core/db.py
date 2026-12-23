@@ -263,6 +263,28 @@ class LoomindDB(ConnectionsMixin):
                     UNIQUE(source_resource,source_id,source_revision,target_resource,target_id,target_revision)
                 );
 
+                CREATE TABLE IF NOT EXISTS annotations (
+                    project_slug TEXT NOT NULL DEFAULT '',
+                    source_resource TEXT NOT NULL,
+                    record_id TEXT NOT NULL,
+                    author_id TEXT NOT NULL,
+                    author_label TEXT NOT NULL DEFAULT '',
+                    flagged INTEGER NOT NULL DEFAULT 0,
+                    note TEXT NOT NULL DEFAULT '',
+                    source_revision INTEGER NOT NULL DEFAULT 0,
+                    source_created_at TEXT NOT NULL DEFAULT '',
+                    source_fingerprint TEXT NOT NULL DEFAULT '',
+                    source_title TEXT NOT NULL DEFAULT '',
+                    revision INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL,
+                    PRIMARY KEY (project_slug, source_resource, record_id, author_id)
+                );
+                CREATE INDEX IF NOT EXISTS idx_annotations_source
+                    ON annotations(source_resource, record_id);
+                CREATE INDEX IF NOT EXISTS idx_annotations_project
+                    ON annotations(project_slug, updated_at DESC);
+
                 CREATE TABLE IF NOT EXISTS plugin_data (
                     plugin_id TEXT PRIMARY KEY,
                     payload_json TEXT NOT NULL,

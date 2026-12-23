@@ -37,7 +37,7 @@ RECORD_ID_RE = re.compile(r"^(?:rec|ent)-[0-9]{4,}$")
 FIELD_ID_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 
 READ_OPERATIONS = frozenset({"describe", "read", "aggregate", "relations"})
-WRITE_OPERATIONS = frozenset({"create", "update", "delete"})
+WRITE_OPERATIONS = frozenset({"create", "update", "delete", "sync"})
 ALL_OPERATIONS = READ_OPERATIONS | WRITE_OPERATIONS
 
 SUPPORTED_STORAGE_KINDS = frozenset({"records", "documents", "append_log"})
@@ -444,9 +444,16 @@ def _validate_schema_definition(raw: Dict[str, Any]) -> Dict[str, Any]:
         if field["id"] in protected and field.get("archived"):
             raise DatasetError("protected_field", 422, field=field["id"], message="正文及父引用字段不可归档")
 
-    allowed_ops = raw.get("allowed_operations", ["describe", "read", "aggregate", "create", "update", "delete"])
+    default_ops = ["describe", "read", "aggregate", "create", "update", "delete"]
+    if storage_kind == "records":
+        default_ops.append("sync")
+    allowed_ops = raw.get("allowed_operations", default_ops)
     if not isinstance(allowed_ops, list) or any(op not in ALL_OPERATIONS for op in allowed_ops):
         raise DatasetError("validation_failed", 422, message="allowed_operations 包含未知操作")
+    if "sync" in allowed_ops and storage_kind != "records":
+        raise DatasetError("validation_failed", 422, field="allowed_operations", message="sync 仅支持 records 形态数据集")
+    if "sync" in allowed_ops and "create" not in allowed_ops and "update" not in allowed_ops:
+        raise DatasetError("validation_failed", 422, field="allowed_operations", message="sync 需要同时允许 create 或 update")
 
     if storage_kind == "documents":
         body_fields = [f for f in fields if f.get("role") == "body"] or [f for f in fields if f["type"] == "markdown"]
@@ -458,7 +465,7 @@ def _validate_schema_definition(raw: Dict[str, Any]) -> Dict[str, Any]:
                 message="documents 形态必须明确声明唯一一个正文 markdown 字段",
             )
 
-    return {
+    normalized = {
         "id": dataset_id,
         "label": label.strip(),
         "version": int(raw.get("version") or 1),
@@ -466,6 +473,12 @@ def _validate_schema_definition(raw: Dict[str, Any]) -> Dict[str, Any]:
         "fields": fields,
         "allowed_operations": list(dict.fromkeys(allowed_ops)),
     }
+    if raw.get("project_slug") is not None:
+        project_slug = raw["project_slug"]
+        if not isinstance(project_slug, str) or not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", project_slug):
+            raise DatasetError("validation_failed", 422, field="project_slug", message="无效的项目归属 slug")
+        normalized["project_slug"] = project_slug
+    return normalized
 
 
 def _body_field_id(schema: Dict[str, Any]) -> str:
@@ -761,7 +774,7 @@ class DatasetStore:
         resource = RESOURCE_PREFIX + dataset_id
         with self._locked(ds_dir, exclusive=False):
             schema = _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
-        return {
+        description = {
             "id": resource,
             "dataset_id": dataset_id,
             "label": schema["label"],
@@ -773,6 +786,9 @@ class DatasetStore:
             "operations": [op for op in schema["allowed_operations"]
                            if schema["storage_kind"] != "append_log" or op not in ("update", "delete")],
         }
+        if schema.get("project_slug"):
+            description["project_slug"] = schema["project_slug"]
+        return description
 
     @staticmethod
     def _match_filter_value(actual: Any, expected: Any) -> bool:
@@ -2218,6 +2234,225 @@ class DatasetStore:
                 doc_updates=doc_updates,
                 fault_hook=fault_hook,
             )
+            return response
+
+    def sync(
+        self,
+        dataset_id: str,
+        data: Any,
+        *,
+        match_by: Any,
+        principal_id: str,
+        request_id: Optional[str],
+        expected_revision: Optional[int] = None,
+        principal: Optional[Principal] = None,
+        fault_hook: Optional[Callable[[str], None]] = None,
+    ) -> Dict[str, Any]:
+        """Exact-match upsert by business keys: 0 matches creates, 1 updates in place, >1 stops.
+
+        Matching is deliberately exact and does not claim a database uniqueness
+        constraint; concurrent writers are serialized by the dataset lock.
+        """
+        req_id = self._require_request_id(request_id)
+        if isinstance(match_by, str):
+            raw_match = [match_by]
+        elif isinstance(match_by, list):
+            raw_match = match_by
+        else:
+            raise DatasetError("validation_failed", 422, field="match_by", message="sync 必须提供 match_by 字段列表")
+        if not raw_match or any(not isinstance(k, str) or not k.strip() for k in raw_match):
+            raise DatasetError("validation_failed", 422, field="match_by", message="match_by 必须是非空字段名数组")
+        match_fields = [k.strip() for k in raw_match]
+        if len(set(match_fields)) != len(match_fields):
+            raise DatasetError("validation_failed", 422, field="match_by", message="match_by 字段不能重复")
+        if expected_revision is not None and (type(expected_revision) is not int or expected_revision < 1):
+            raise DatasetError("revision_required", 422, field="expected_revision")
+
+        ds_dir = self._existing_dir(dataset_id)
+        resource = RESOURCE_PREFIX + dataset_id
+        req_hash = _sha256_text(_canonical_json({
+            "op": "sync", "match_by": match_fields, "data": data,
+            "expected_revision": expected_revision,
+        }))
+
+        with self._locked(ds_dir, exclusive=True):
+            schema = _validate_schema_definition(_read_json_file(ds_dir / "schema.json", resource))
+            if schema["storage_kind"] != "records":
+                raise DatasetError("invalid_operation", 422, resource=resource, operation="sync",
+                                   message="sync 仅支持 records 形态数据集")
+            if "sync" not in schema["allowed_operations"]:
+                raise DatasetError("invalid_operation", 422, resource=resource, operation="sync")
+            by_id = {f["id"]: f for f in schema["fields"]}
+            unknown_match = [k for k in match_fields if k not in by_id or by_id[k].get("archived")]
+            if unknown_match:
+                raise DatasetError("validation_failed", 422, field="match_by",
+                                   errors=[{"path": f"/match_by/{k}", "message": "字段不存在或已归档"} for k in unknown_match])
+            rec_doc = _read_json_file(ds_dir / "records.json", resource)
+            receipts_doc = _read_json_file(ds_dir / "receipts.json", resource)
+            now_ts = time.time()
+            prior = self._check_and_prune_receipts(receipts_doc, principal_id, req_id, req_hash, now_ts)
+            if prior is not None:
+                return prior
+
+            fields = _validate_record_fields(schema, data, partial=True)
+            missing_match = [k for k in match_fields if k not in fields]
+            if missing_match:
+                raise DatasetError(
+                    "validation_failed", 422, field="match_by",
+                    errors=[{"path": f"/data/{k}", "message": "sync 必须提供匹配键字段"} for k in missing_match],
+                )
+
+            records = list(rec_doc.get("records") or [])
+            matched: List[tuple[int, Dict[str, Any]]] = []
+            for idx, rec in enumerate(records):
+                rec_fields = rec.get("fields") or {}
+                if all(
+                    k in rec_fields
+                    and _canonical_json(rec_fields.get(k)) == _canonical_json(fields[k])
+                    for k in match_fields
+                ):
+                    matched.append((idx, rec))
+
+            if len(matched) > 1:
+                candidates = [rec for _, rec in matched]
+                raise DatasetError(
+                    "ambiguous_match", 409, resource=resource,
+                    match_by=match_fields, match_count=len(candidates), matches=candidates,
+                    message="匹配到多条记录，请补充匹配键后重试；未写入任何更改",
+                )
+
+            now_iso = _iso_now(now_ts)
+            doc_updates: Optional[Dict[str, Optional[str]]] = None
+            if not matched:
+                full_fields = _validate_record_fields(schema, data, partial=False)
+                self._validate_refs(schema, full_fields, principal)
+                seq = int(rec_doc.get("seq") or 0) + 1
+                dataset_rev = int(rec_doc.get("dataset_revision") or 0) + 1
+                rec_id = f"rec-{seq:04d}"
+                record = {
+                    "id": rec_id,
+                    "revision": 1,
+                    "created_at": now_iso,
+                    "updated_at": now_iso,
+                    "fields": full_fields,
+                }
+                records.append(record)
+                new_rec_doc = {
+                    "schema_version": 1,
+                    "seq": seq,
+                    "dataset_revision": dataset_rev,
+                    "records": records,
+                }
+                response = {
+                    "ok": True,
+                    "resource": resource,
+                    "operation": "sync",
+                    "action": "created",
+                    "created": True,
+                    "updated": False,
+                    "id": rec_id,
+                    "revision": 1,
+                    "dataset_revision": dataset_rev,
+                    "request_id": req_id,
+                    "match_by": match_fields,
+                    "matches": 0,
+                    "changed_fields": [fid for fid in fields if fid in full_fields],
+                    "data": record,
+                }
+                file_updates: Dict[str, Optional[str]] = {
+                    "records.json": json.dumps(new_rec_doc, ensure_ascii=False, indent=2) + "\n",
+                }
+            else:
+                idx, current = matched[0]
+                cur_rev = int(current["revision"])
+                if expected_revision is not None and cur_rev != expected_revision:
+                    raise DatasetError(
+                        "revision_conflict",
+                        409,
+                        resource=resource,
+                        id=current.get("id"),
+                        current_revision=cur_rev,
+                        current_record=current,
+                    )
+                changed_fields = [
+                    fid for fid in fields
+                    if _canonical_json(fields[fid]) != _canonical_json((current.get("fields") or {}).get(fid))
+                ]
+                if not changed_fields:
+                    response = {
+                        "ok": True,
+                        "resource": resource,
+                        "operation": "sync",
+                        "action": "unchanged",
+                        "created": False,
+                        "updated": False,
+                        "id": current.get("id"),
+                        "revision": cur_rev,
+                        "dataset_revision": int(rec_doc.get("dataset_revision") or 0),
+                        "request_id": req_id,
+                        "match_by": match_fields,
+                        "matches": 1,
+                        "changed_fields": [],
+                        "data": current,
+                    }
+                    receipts_doc["receipts"][f"{principal_id}:{req_id}"] = {
+                        "request_hash": req_hash,
+                        "expires_at": now_ts + RECEIPT_TTL_SECONDS,
+                        "response": response,
+                    }
+                    self._commit_files_locked(
+                        ds_dir,
+                        {"receipts.json": json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n"},
+                        fault_hook=fault_hook,
+                    )
+                    return response
+
+                merged_fields = dict(current.get("fields") or {})
+                for fid in changed_fields:
+                    merged_fields[fid] = fields[fid]
+                merged_fields = _validate_record_fields(schema, merged_fields, partial=False)
+                new_rev = cur_rev + 1
+                dataset_rev = int(rec_doc.get("dataset_revision") or 0) + 1
+                updated_record = {
+                    **current,
+                    "revision": new_rev,
+                    "updated_at": now_iso,
+                    "fields": merged_fields,
+                }
+                records[idx] = updated_record
+                new_rec_doc = {
+                    "schema_version": 1,
+                    "seq": int(rec_doc.get("seq") or 0),
+                    "dataset_revision": dataset_rev,
+                    "records": records,
+                }
+                response = {
+                    "ok": True,
+                    "resource": resource,
+                    "operation": "sync",
+                    "action": "updated",
+                    "created": False,
+                    "updated": True,
+                    "id": updated_record.get("id"),
+                    "revision": new_rev,
+                    "dataset_revision": dataset_rev,
+                    "request_id": req_id,
+                    "match_by": match_fields,
+                    "matches": 1,
+                    "changed_fields": changed_fields,
+                    "data": updated_record,
+                }
+                file_updates = {
+                    "records.json": json.dumps(new_rec_doc, ensure_ascii=False, indent=2) + "\n",
+                }
+
+            receipts_doc["receipts"][f"{principal_id}:{req_id}"] = {
+                "request_hash": req_hash,
+                "expires_at": now_ts + RECEIPT_TTL_SECONDS,
+                "response": response,
+            }
+            file_updates["receipts.json"] = json.dumps(receipts_doc, ensure_ascii=False, indent=2) + "\n"
+            self._commit_files_locked(ds_dir, file_updates, doc_updates=doc_updates, fault_hook=fault_hook)
             return response
 
     def delete(

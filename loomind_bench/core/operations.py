@@ -92,7 +92,7 @@ class OperationService:
         ):
             return _error("forbidden", 403, resource=resource_id, operation=operation)
         try:
-            self._check_fields(request, {"operation", "id", "expected_revision", "request_id", "data"})
+            self._check_fields(request, {"operation", "id", "expected_revision", "request_id", "data", "match_by"})
             dataset_id = parse_dataset_id(resource_id)
             store = self._dataset_store()
             if operation == "describe":
@@ -178,7 +178,19 @@ class OperationService:
                     metric_op=str(params.get("metric_op") or "count"),
                     metric_field=params.get("metric_field"),
                 )
-            if operation == "create":
+            if operation == "sync":
+                if request.get("id") is not None:
+                    return _error("invalid_operation", 422, message="sync 不接受 id，请通过 match_by 匹配记录")
+                result = store.sync(
+                    dataset_id,
+                    request.get("data"),
+                    match_by=request.get("match_by"),
+                    principal_id=principal.principal_id,
+                    request_id=request.get("request_id"),
+                    expected_revision=request.get("expected_revision"),
+                    principal=principal,
+                )
+            elif operation == "create":
                 if request.get("id") is not None:
                     return _error("invalid_operation", 422, message="create ids are assigned by the server")
                 result = store.create(
@@ -211,7 +223,8 @@ class OperationService:
             return _error(exc.reason, exc.status, **exc.details)
 
         replayed = bool(result.pop("_replayed", False))
-        if not replayed and getattr(self.db, "event_bus", None) is not None:
+        unchanged = result.get("action") == "unchanged"
+        if not replayed and not unchanged and getattr(self.db, "event_bus", None) is not None:
             self.db._publish("dataset_changed", {
                 "resource": resource_id,
                 "dataset_id": dataset_id,
@@ -324,7 +337,14 @@ class OperationService:
         if operation not in spec["operations"]:
             return _error("invalid_operation", 422, resource=resource_id, operation=operation)
         permission = "read" if operation in ("read", "describe") else "write"
-        if not principal.allows(permission, resource_id):
+        if resource_id == "projects" and operation == "organization_update":
+            # Project organization maintenance may be granted either globally
+            # ("projects") or for one explicit project ("project:<slug>").
+            slug = request.get("slug") or request.get("id")
+            scoped = isinstance(slug, str) and slug.strip() and principal.allows("write", f"project:{slug.strip()}")
+            if not (principal.allows("write", "projects") or scoped):
+                return _error("forbidden", 403, resource=resource_id, operation=operation)
+        elif not principal.allows(permission, resource_id):
             return _error("forbidden", 403, resource=resource_id, operation=operation)
         if resource_id == "decisions" and operation == "resolve" and not can_confirm(principal):
             return _error("human_confirmation_required", 403, resource=resource_id)
@@ -364,7 +384,8 @@ class OperationService:
                 return read(self, resource_id, request)
             except OperationFailure as exc:
                 return _error(exc.reason, exc.status, **exc.details)
-        if resource_id in {"projects", "claims", "ideas", "decisions", "schedules", "actions", "associations"}:
+        if resource_id in {"projects", "claims", "ideas", "decisions", "schedules", "actions",
+                           "associations", "annotations"}:
             from loomind_bench.core import business_ops as business_operations
             return business_operations.execute(
                 self, resource_id, operation, request, principal,
@@ -740,6 +761,12 @@ class OperationService:
             "text": request.get("text"),
             "next_step": request.get("next_step"),
         }
+        target = {key: request[key] for key in (
+            "project_slug", "source_resource", "record_id", "author_id",
+            "include_cleared", "note", "flagged",
+        ) if key in request}
+        if target:
+            canonical["target"] = target
         return hashlib.sha256(_json(canonical).encode("utf-8")).hexdigest()
 
     def _receipt(self, conn, principal_id: str, request_id: str, request_hash: str) -> dict[str, Any] | None:

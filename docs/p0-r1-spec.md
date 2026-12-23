@@ -1,6 +1,6 @@
 # Loomind-Bench P0 · R1 设计规格与核验
 
-`LB-P0-R1-SPEC-2026-12-14` · 状态：**产品范围冻结，工程方案有条件通过，尚未实现** · 基线：[统一架构](architecture-2026-12-09/README.md) · [页面交付标准](requirements-page-system.md)
+`LB-P0-R1-SPEC-2026-12-14` · **R1 历史设计规格** · 基线：[统一架构](architecture-2026-12-09/README.md) · [页面交付标准](requirements-page-system.md)
 
 [分步实施计划与验收证据](p0-r1-plan.md) · 下文接口为目标契约。当前实现以源码和已运行测试为准。
 

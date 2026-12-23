@@ -28,6 +28,11 @@
 @media (prefers-reduced-motion: reduce) { .react-grid-layout, .react-grid-item { transition: none !important; } }
 
 .record-cards { display: grid; gap: 16px; align-items: stretch; }
+.p1-record-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.p1-record-card-item { display: flex; flex-direction: column; min-width: 0; }
+.p1-record-card-item > .record-card { flex: 1; }
+.p1-card-actions { display: flex; justify-content: flex-end; gap: 8px; padding-top: 8px; }
+.p1-card-edit { display: grid; gap: 10px; margin-top: 10px; padding: 14px; border: 1px solid rgb(var(--c-line)); border-radius: var(--radius-card); background: rgb(var(--c-panel2)); }
 .record-card { display: flex; flex-direction: column; min-width: 0; padding: 22px; background: rgb(var(--c-panel)); border: 1px solid rgb(var(--c-line)); border-radius: var(--radius-card); box-shadow: 0 1px 2px rgb(0 0 0 / .05); transition: border-color .16s, box-shadow .16s; }
 .record-card:hover { border-color: rgb(var(--c-accent) / .5); box-shadow: 0 3px 12px rgb(0 0 0 / .07); }
 .record-card-head { display: flex; align-items: start; gap: 10px; }
@@ -91,7 +96,7 @@
   .record-cards:is([data-cols="3"], [data-cols="4"]) { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
 }
 @container records (max-width: 480px) {
-  .record-cards { grid-template-columns: minmax(0, 1fr) !important; }
+  .record-cards, .p1-record-cards { grid-template-columns: minmax(0, 1fr) !important; }
   .record-card { padding: 18px; }
 }
 .calendar-day-detail { min-inline-size: 0; flex-shrink: 0; margin-block-start: 12px; border-top: 1px solid rgb(var(--c-line)); padding-block-start: 8px; font-size: 12px; line-height: 1.6; }
@@ -118,3 +123,14 @@
 .calendar-agenda > li { display: grid; grid-template-columns: 90px minmax(0, 1fr); gap: 8px; padding-block: 8px; }
 .calendar-agenda > li + li { border-top: 1px solid rgb(var(--c-line)); }
 .dataset-doc-editor { field-sizing: content; min-height: 180px; max-height: 60dvh; font-family: var(--font-mono); line-height: 1.6; }
+.annotation-controls { display: flex; flex-direction: column; gap: 8px; margin-top: 8px; padding: 10px 12px; border: 1px solid rgb(var(--c-line)); border-radius: var(--radius-card); background: rgb(var(--c-panel2)); }
+.annotation-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.annotation-flag[aria-pressed="true"] { border-color: rgb(var(--c-accent) / .55); background: rgb(var(--c-accent) / .12); color: rgb(var(--c-ink)); }
+.annotation-flag-state { font-size: 12px; color: rgb(var(--c-dim)); }
+.annotation-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+.annotation-badge.is-stale { background: rgb(var(--c-bad) / .12); color: rgb(var(--c-bad)); }
+.annotation-note { font-size: 13px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.annotation-editor { display: grid; gap: 8px; }
+.annotation-textarea { width: 100%; min-height: 70px; resize: vertical; }
+.annotation-error { color: rgb(var(--c-bad)); font-size: 12px; line-height: 1.5; }
+.annotation-hint { color: rgb(var(--c-dim)); font-size: 11px; }

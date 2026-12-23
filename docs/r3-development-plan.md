@@ -1,6 +1,6 @@
 # Loomind-Bench R3 开发计划 · 通用能力接入与应用产品化
 
-2026-12-17 · 待开发 · 基于 R2d `4d9e81e` 及本轮收尾改动。接手时记录实际提交与工作树差异。
+2026-12-17 制定，基于 R2d `4d9e81e`。R3 实现已纳入 `0a84dff`，实际验收范围和未测项见 [E1 记录](r3-e1-acceptance.md)。
 
 产品与安全边界以[统一架构](architecture-2026-12-09/README.md)为准。前置证据见 [R2 收尾记录](r2-development-plan.md#closeout)。以下任务、接口形状和验收数字均为开发目标。
 
@@ -113,15 +113,17 @@
 从仓库根目录执行，Python 环境需安装开发依赖，浏览器脚本需 Playwright Chromium。CI 另加各批次新增专项测试及 Git 临时仓库用例。
 
 ```bash
-python -m pytest -q tests/test_r2_*.py
+python -m pytest -q tests/test_r2_*.py tests/test_r3_*.py
 python -m pytest -q --ignore=tests/test_loomind.py
 (cd web && npm run check:theme && npm run build)
 PYTHONPATH=. python examples/r1/verify_browser.py
 PYTHONPATH=. python examples/p1/verify_browser.py
 PYTHONPATH=. python examples/r2/verify_browser.py
+PYTHONPATH=. python examples/r3/verify_browser.py
+PYTHONPATH=. python examples/r3/e1_offline_check.py
 git diff --check
 ```
 
 每个 PR 写明任务号、依赖提交、文件范围、协议变化、旧数据兼容、脱敏复现、失败与未测项、回退办法。提交前用干净检出校验构建及安装包资源。历史遗留测试单列，不扩大排除范围。
 
-**可直接转发的首批任务**：验收负责人接 A0，后端负责人根据现有双适配器拟 A1 契约和失败样例，组件负责人盘点 B1 字段及显示缺口。先交一个合成指标在授权目录中出现、被读取、撤权后彻底不可见的演示。通过后再迁移 Usage。独立 Model、向量服务、外部工程控制、插件商店和存储重写均留到后续评审。
+独立 Model、向量服务、外部工程控制、插件商店和存储重写留待后续评审。

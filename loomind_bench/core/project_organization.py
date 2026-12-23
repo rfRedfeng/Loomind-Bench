@@ -680,6 +680,44 @@ def _signature(payload: dict[str, Any]) -> str:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
+def project_claim_blocker(principal: Principal, claim: Optional[dict[str, Any]]) -> Optional[str]:
+    """Report the blocker for project mutations using the current active claim."""
+    if principal.kind == "agent" and (claim is None or claim["principal_id"] != principal.principal_id):
+        return "claim_required"
+    if claim and claim["principal_id"] and claim["principal_id"] != principal.principal_id:
+        return "held_by_other"
+    if (claim and not claim["principal_id"] and principal.kind == "human"
+            and claim["claimed_by"] not in {"web", "workspace-user"}):
+        return "held_by_other"
+    return None
+
+
+def _setup(
+    project: dict[str, Any], principal: Principal, active_claim: Optional[dict[str, Any]],
+    *, complete: bool,
+) -> dict[str, Any]:
+    slug = str(project["slug"])
+    extra = project.get("extra")
+    if not (principal.allows("write", "projects") or principal.allows("write", f"project:{slug}")):
+        reason = "project_write_required"
+    elif isinstance(extra, dict) and extra.get("archived"):
+        reason = "project_archived"
+    elif not complete:
+        reason = "incomplete_visibility"
+    else:
+        reason = project_claim_blocker(principal, active_claim)
+        if reason == "claim_required" and not principal.allows("write", "claims"):
+            reason = "claim_permission_required"
+    return {
+        "resource": "projects",
+        "operation": "organization_update",
+        "slug": slug,
+        "expected_revision": project.get("revision"),
+        "can_update": reason is None,
+        "blocked_reason": reason,
+    }
+
+
 def discover_project(
     project: dict[str, Any],
     principal: Principal,
@@ -688,6 +726,8 @@ def discover_project(
     datasets_dir: Path,
     known_revision: Optional[int] = None,
     known_authorization: Optional[str] = None,
+    compact: bool = False,
+    active_claim: Optional[dict[str, Any]] = None,
 ) -> dict[str, Any]:
     """Build the authorized project view for an existing project record."""
     slug = str(project.get("slug") or "")
@@ -721,10 +761,11 @@ def discover_project(
         )
 
     project_summary = _project_summary(project)
+    view = "project_compact" if compact else "project"
     if raw_org is None:
         return {
             "ok": True,
-            "view": "project",
+            "view": view,
             "status": "organization_missing",
             "reason": "organization_missing",
             "organization_missing": True,
@@ -745,16 +786,7 @@ def discover_project(
                 "available": False,
                 "agent_can_read": bool(principal.allows("read", "annotations")),
             },
-            "setup": {
-                "resource": "projects",
-                "operation": "organization_update",
-                "slug": slug,
-                "expected_revision": project.get("revision"),
-                "can_update": bool(
-                    principal.allows("write", "projects")
-                    or principal.allows("write", f"project:{slug}")
-                ),
-            },
+            "setup": _setup(project, principal, active_claim, complete=True),
             "authorization_signature": None,
         }
 
@@ -776,17 +808,21 @@ def discover_project(
             if op not in operations_union:
                 operations_union.append(op)
 
+    setup = None
+    if compact:
+        setup = _setup(project, principal, active_claim, complete=len(visible_areas) == len(org["areas"]))
     auth_sig = _signature({
         "project": slug,
         "organization_revision": org["revision"],
         "areas": visible_areas,
         "feedback": {"resource": "annotations", "read": bool(principal.allows("read", "annotations"))},
+        **({"view": view, "setup_blocker": setup["blocked_reason"]} if setup is not None else {}),
     })
 
     if known_revision == org["revision"] and known_authorization == auth_sig:
         return {
             "ok": True,
-            "view": "project",
+            "view": view,
             "status": "organization_ready",
             "reason": "not_modified",
             "changed": False,
@@ -804,6 +840,37 @@ def discover_project(
             "organization_revision": org["revision"],
             "purpose": org["purpose"],
             "sync_rules": org["sync_rules"],
+            "authorization_signature": auth_sig,
+            **({"setup": setup} if setup is not None else {}),
+        }
+
+    if compact:
+        visible_ids = {area["id"] for area in visible_areas}
+        return {
+            "ok": True,
+            "view": view,
+            "status": "organization_ready",
+            "reason": "ok",
+            "changed": bool(known_revision is not None and known_revision != org["revision"]),
+            "unchanged": False,
+            "project": project_summary,
+            "organization": {**org, "areas": [area for area in org["areas"] if area["id"] in visible_ids]},
+            "rules_version": org["revision"],
+            "area_access": {
+                area["id"]: {
+                    "available": area["available"],
+                    "status": area["status"],
+                    "operations": area["operations"],
+                    **({"problems": area["problems"]} if not area["available"] else {}),
+                }
+                for area in visible_areas
+            },
+            "feedback": {
+                "resource": "annotations",
+                "agent_can_read": bool(principal.allows("read", "annotations")),
+                "agent_can_write": bool(principal.allows("write", "annotations")),
+            },
+            "setup": setup,
             "authorization_signature": auth_sig,
         }
 

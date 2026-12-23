@@ -13,6 +13,7 @@ from loomind_bench.core.operations import OperationFailure
 from loomind_bench.core.project_organization import (
     OrganizationError,
     merge_organization,
+    project_claim_blocker,
     validate_definition_targets,
 )
 from loomind_bench.core.validator import validate_progress_text
@@ -387,14 +388,10 @@ def _organization_update(service, request: dict[str, Any], principal, source: st
 def _check_claim(conn, principal, slug: str, now_ts: float) -> None:
     conn.execute("DELETE FROM claims WHERE expires_at<=?", (now_ts,))
     claim = conn.execute("SELECT principal_id,claimed_by FROM claims WHERE slug=?", (slug,)).fetchone()
-    if principal.kind == "agent" and (claim is None or claim["principal_id"] != principal.principal_id):
+    blocker = project_claim_blocker(principal, dict(claim) if claim is not None else None)
+    if blocker == "claim_required":
         raise OperationFailure("claim_required", 403, resource="projects", id=slug)
-    if claim and claim["principal_id"] and claim["principal_id"] != principal.principal_id:
-        raise OperationFailure("held_by_other", 409, resource="projects", id=slug)
-    if claim and not claim["principal_id"] and principal.kind == "agent":
-        raise OperationFailure("claim_required", 403, resource="projects", id=slug)
-    if (claim and not claim["principal_id"] and principal.kind == "human"
-            and claim["claimed_by"] not in {"web", "workspace-user"}):
+    if blocker == "held_by_other":
         raise OperationFailure("held_by_other", 409, resource="projects", id=slug)
 
 

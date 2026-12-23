@@ -35,7 +35,7 @@ description: 判断需求是否适合 Bench，按最小改动组合 React 面板
   - `MasterDetail`：主从集合，`child_view` 指定子集合 `source`、`ref_field`、`text_field` 与 `actions`。
   - `KanbanBoard`：需枚举分栏字段（`group_field`）和标题字段；`ChartCard`：只读分组聚合（`chart` 或 `group_by`/`metric_op`）。
 - 修改 `mode="patch"` 时传 `app_id`、`expected_revision` 与 `operations`：`add`（`view` + `position`）、`move`（`target` + `position`）、`update`（`target` + 允许字段，如 `heading`/`actions`/`columns`/`default_sort`/`default_filter`/`limit`/`params`/`display`/`card`/`readonly`/`annotations`）、`remove`（`target`）。`position` 为 `first`、`last`、整数或 `{"before"|"after": "视图ID"}`。修改只改声明指定字段，保留其他视图、来源、记录与 ID。
-- 项目归属与规则：创建或修改项目应用/数据时沿用已确认的 `project_slug` 归属，不能把来源绑定到别的项目。先用 `loomind_app(action="discover", view="project", project_slug=…)`（HTTP `GET /api/v1/builder/discover?view=project&project_slug=…`，SDK `builder.discover(principal, view="project", project_slug=…)`）读取项目规则与当前主体可见区域；可带 `known_revision` 与上次响应顶层的 `authorization_signature`（`known_authorization`）以减少重复内容，但权限变化后不得继续信任旧缓存。缺规则时返回 `organization_missing`，按项目维护流程保存经校验的 `version`/`purpose`/`areas`/`sync_rules` 后再发现；无权或跨项目绑定必须拒绝，不能当作空项目重建。
+- 创建或修改项目应用时沿用已确认的 `project_slug`。用 `loomind_app(action="discover", view="project_compact", project_slug=…)` 获取规则和 `area_access`。HTTP 和 SDK 可传相同的 `view`。建规前检查 `setup.blocked_reason`，用户确认后完成认领、发布与规则保存。授权规则变更直接用完整发现结果中的 `organization` 和 `setup.expected_revision`。旧 `view="project"` 仍提供详细区域元数据。维护步骤见[记录操作](../loomind-content-ops/SKILL.md)。
 - 发布前检查预览返回的差异、`affected_pages`、`reused_capabilities`、`permissions_required` 与 `warnings`；发布返回 `request_id`、配置版本与新 `config_revision`。失败或冲突时重新读取后再预览，不能绕过校验。
 
 ## 建之前

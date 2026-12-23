@@ -556,9 +556,10 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
         - Pass app_id="..." to inspect an existing published app's views and config_revision.
         - Omit all optional parameters for the legacy full discovery payload.
         - Pass view="overview" to inspect overview card instances, legacy cards and authorized views.
-        - Pass view="project" (plus optional project_slug, known_revision, known_authorization)
-          to inspect one project's rules for the current identity. Areas the caller cannot read are
-          omitted; an organization_missing result guides rule setup through projects.organization_update.
+        - Pass view="project_compact" (plus optional project_slug, known_revision, known_authorization)
+          for authorized organization rules and area_access. Use describe for a source's fields.
+          Check setup.can_update and setup.blocked_reason before a confirmed organization write.
+          view="project" returns the legacy detailed shape. Both omit inaccessible areas.
 
         For overview card instances: preview with mode="overview" and operations for add/update/remove/move/
         reorder/migrate_legacy; optional source_patch atomically combines an app view patch. Publishing uses

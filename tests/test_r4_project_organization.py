@@ -415,6 +415,12 @@ def test_a2_mcp_http_sdk_project_discovery_parity(tmp_path: Path):
                 )).json()
                 assert http_res["ok"] is True
                 assert [a["id"] for a in http_res["visible_areas"]] == ["orders"]
+                compact_http = await client.get(
+                    "/api/v1/builder/discover",
+                    params={"view": "project_compact", "project_slug": "demo-proj"},
+                    headers=headers,
+                )
+                assert compact_http.status_code == 200
                 denied = await client.get(
                     "/api/v1/builder/discover",
                     params={"view": "project", "project_slug": "demo-proj"},
@@ -432,11 +438,18 @@ def test_a2_mcp_http_sdk_project_discovery_parity(tmp_path: Path):
                 "loomind_app",
                 {"action": "discover", "view": "project", "project_slug": "demo-proj"},
             ))
+            compact_mcp = _unwrap_mcp(await env.mcp.call_tool(
+                "loomind_app",
+                {"action": "discover", "view": "project_compact", "project_slug": "demo-proj"},
+            ))
         finally:
             auth_principal_var.reset(token)
         assert mcp_res["ok"] is True
         assert [a["id"] for a in mcp_res["visible_areas"]] == ["orders"]
         assert mcp_res["organization"]["revision"] == http_res["organization"]["revision"]
+        assert compact_mcp == compact_http.json()
+        assert set(compact_mcp["area_access"]) == {"orders"}
+        assert "dataset.archive_demo" not in json.dumps(compact_mcp)
 
         token_none = auth_principal_var.set(Principal(
             "agent:r4_none", "agent", frozenset({"read"}),
@@ -478,6 +491,9 @@ def test_a2_mcp_http_sdk_project_discovery_parity(tmp_path: Path):
         sdk_res = sdk.builder.discover(view="project", project_slug="demo-proj")
         assert sdk_res["ok"] is True
         assert [a["id"] for a in sdk_res["visible_areas"]] == ["orders"]
+        compact_sdk = sdk.builder.discover(view="project_compact", project_slug="demo-proj")
+        assert [a["id"] for a in compact_sdk["organization"]["areas"]] == ["orders"]
+        assert compact_sdk["setup"]["blocked_reason"] == "project_write_required"
         with pytest.raises(OperationError) as err:
             Client("http://localhost", "r4-none-tok").builder.discover(view="project", project_slug="demo-proj")
         assert err.value.status == 403

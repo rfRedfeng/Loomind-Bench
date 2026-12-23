@@ -323,7 +323,7 @@ class BuilderService:
     ) -> Dict[str, Any]:
         if "write_only" in principal.permissions:
             raise BuilderError("forbidden", 403, message="只写凭据禁止调用发现接口")
-        if view == "project":
+        if view in ("project", "project_compact"):
             from loomind_bench.core.project_organization import (
                 OrganizationError,
                 discover_project,
@@ -354,6 +354,18 @@ class BuilderService:
                         datasets_dir=self.datasets_dir,
                     )
                     project = next(p for p in projects if p.get("slug") == slug)
+                active_claim = None
+                extra = project.get("extra")
+                has_rules = isinstance(extra, dict) and extra.get("organization") is not None
+                if (view == "project_compact" or not has_rules) and (
+                    principal.allows("write", "projects") or principal.allows("write", f"project:{slug}")
+                ):
+                    with self.db._connect() as conn:
+                        claim = conn.execute(
+                            "SELECT principal_id, claimed_by FROM claims WHERE slug=? AND expires_at>?",
+                            (slug, time.time()),
+                        ).fetchone()
+                    active_claim = dict(claim) if claim is not None else None
                 return discover_project(
                     project,
                     principal,
@@ -361,6 +373,8 @@ class BuilderService:
                     datasets_dir=self.datasets_dir,
                     known_revision=known_revision,
                     known_authorization=known_authorization,
+                    compact=view == "project_compact",
+                    active_claim=active_claim,
                 )
             except OrganizationError as exc:
                 raise BuilderError(

@@ -107,7 +107,7 @@ export default function RecordTable({ config }: ComponentProps) {
   const seqRef = useRef(0);
 
   const { session } = useSessionActor();
-  const annotationsEnabled = cardMode && config.annotations !== false;
+  const annotationsEnabled = config.annotations === true || (cardMode && config.annotations !== false);
   const annotationsProjectSlug = useMemo(() => {
     if (def && typeof def.project_slug === 'string' && def.project_slug) return def.project_slug;
     return typeof config.project_slug === 'string' ? config.project_slug : '';
@@ -417,6 +417,21 @@ export default function RecordTable({ config }: ComponentProps) {
     return <p className="text-sm text-dim">正在加载数据表…</p>;
   }
 
+  const renderAnnotationControls = (record: DatasetRecord) => {
+    if (!annotationsEnabled) return null;
+    const key = annotationKey(source, record.id);
+    return (
+      <AnnotationControls
+        annotation={annotationState.getAnnotation(record.id)}
+        canEdit={annotationState.canEdit}
+        saving={Boolean(annotationState.saving[key])}
+        error={annotationState.errors[key] || ''}
+        onToggleFlag={(flagged) => annotationState.toggleFlag(record.id, flagged)}
+        onSaveNote={(note) => annotationState.saveNote(record.id, note)}
+      />
+    );
+  };
+
   return (
     <div className="p1-table-shell record-collection">
       <div className="p1-toolbar">
@@ -541,36 +556,24 @@ export default function RecordTable({ config }: ComponentProps) {
           data-cols={String(cardColumns)}
           style={{ gridTemplateColumns: `repeat(${cardColumns}, minmax(0, 1fr))` }}
         >
-          {records.map((rec) => {
-            const key = annotationKey(source, rec.id);
-            const annotation = annotationsEnabled ? annotationState.getAnnotation(rec.id) : undefined;
-            return (
-              <div className="p1-record-card-item" key={rec.id}>
-                <RecordCard row={buildCardRow(rec)} config={cardConfig} />
-                {annotationsEnabled && (
-                  <AnnotationControls
-                    annotation={annotation}
-                    canEdit={annotationState.canEdit}
-                    saving={Boolean(annotationState.saving[key])}
-                    error={annotationState.errors[key] || ''}
-                    onToggleFlag={(nextFlagged) => annotationState.toggleFlag(rec.id, nextFlagged)}
-                    onSaveNote={(note) => annotationState.saveNote(rec.id, note)}
-                  />
-                )}
-                {renderCardEditActions(rec)}
-              </div>
-            );
-          })}
+          {records.map((rec) => (
+            <div className="p1-record-card-item" key={rec.id}>
+              <RecordCard row={buildCardRow(rec)} config={cardConfig} />
+              {renderAnnotationControls(rec)}
+              {renderCardEditActions(rec)}
+            </div>
+          ))}
         </div>
       ) : (
-        <div className="p1-table-scroll">
+        <div className="p1-table-scroll" tabIndex={0} role="region" aria-label={String(config.heading || '记录表')}>
           <table className="p1-data-table">
             <thead>
               <tr>
                 {fields.map((f) => (
-                  <th key={f.id}>{fieldDisplayLabel(f)}</th>
+                  <th scope="col" key={f.id}>{fieldDisplayLabel(f)}</th>
                 ))}
-                {(canUpdate || canDelete) && <th className="p1-col-actions">操作</th>}
+                {annotationsEnabled && <th scope="col">人工反馈</th>}
+                {(canUpdate || canDelete) && <th scope="col" className="p1-col-actions">操作</th>}
               </tr>
             </thead>
             <tbody>
@@ -600,6 +603,7 @@ export default function RecordTable({ config }: ComponentProps) {
                         )}
                       </td>
                     ))}
+                    {annotationsEnabled && <td>{renderAnnotationControls(rec)}</td>}
                     {(canUpdate || canDelete) && (
                       <td className="p1-col-actions">
                         {isEdit ? (

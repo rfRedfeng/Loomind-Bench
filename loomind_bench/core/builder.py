@@ -1023,6 +1023,15 @@ class BuilderService:
                     **({"default_sort": default_sort} if default_sort else {}),
                     **({"limit": limit} if limit is not None else {}),
                 }
+                if "annotations" in raw_view:
+                    annotations = raw_view["annotations"]
+                    if not isinstance(annotations, bool):
+                        raise BuilderError(
+                            "validation_failed", 422, field=f"views[{idx}].annotations",
+                            message="annotations 必须为布尔值",
+                        )
+                    props["annotations"] = annotations
+                    view_extra["annotations"] = annotations
                 if card_cfg is not None:
                     props["display"] = "cards"
                     props["card"] = card_cfg
@@ -2191,7 +2200,11 @@ class BuilderService:
                     t_idx = next((i for i, v in enumerate(views) if v["id"] == target), None)
                     if t_idx is None:
                         raise BuilderError("unknown_target", 404, target=target, message=f"目标视图 {target!r} 不存在")
-                    allowed_update = {"heading", "actions", "roles", "frame", "metric", "chart", "columns", "default_sort", "default_filter", "limit", "group_field", "title_field", "meta_fields", "child_view", "params", "display", "card", "readonly"}
+                    allowed_update = {
+                        "heading", "actions", "roles", "frame", "metric", "chart", "columns",
+                        "default_sort", "default_filter", "limit", "group_field", "title_field",
+                        "meta_fields", "child_view", "params", "display", "card", "readonly", "annotations",
+                    }
                     patch_fields = op_item.get("patch") if isinstance(op_item.get("patch"), dict) else {
                         k: v for k, v in op_item.items() if k not in ("action", "target")
                     }

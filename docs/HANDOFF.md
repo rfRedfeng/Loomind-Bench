@@ -2,11 +2,16 @@
 
 ## 当前基线
 
-本地 `main` 的 `0a84dff` 已包含 R3 通用提供方、Git 指标、总览实例和 [E1 验收记录](r3-e1-acceptance.md)。发布与部署需分别核对。接手前先查看当前提交、工作树和目标实例的授权能力。
+R4.1 基线为 `5792b42`，已独立复跑 13 项回归及 34 次公开 HTTP 调用的确定性回放。R4.2 已完成产品与研究项目的双项目验收。表格与卡片共用标注控件，独立数据和反馈通过双向隔离验证，授权总览引用经复核。
 
-**当前任务为 [R4.1 单项目人机协作](r4-development-plan.md#delivery)。R4.1-A/B/C 已在当前工作树实现并验收；R4.1-D 的公开 Skills、合成示例、确定性公开 HTTP 双会话回放与真实浏览器闭环已通过，但计划要求的两个真实外部会话（V7）尚未执行，因此不进入 R4.2。** 完整证据、命令与未测项见 [R4.1 验收记录](acceptance/r4/acceptance.md)。先读[架构边界](r4-development-plan.md#architecture)和[最小能力清单](r4-development-plan.md#units)。[面板审查](panel-review-2026-12-23.md)中的三项建议保留为历史候选。
+- [R4.2 验收记录与复验命令](acceptance/r4/r4.2.md)
+- [R4.1 验收记录](acceptance/r4/acceptance.md)
+- [R4 架构与分阶段计划](r4-development-plan.md)
+- [研究工作空间示例](../examples/r4/research-workspace/README.md)
 
-## R4.1-D 交付记录（2026-12-23）
+R4.3 按使用中可复现的问题安排。交接时记录实际提交、目标实例、未测项与数据恢复方式。
+
+## 历史记录 · R4.1-D 交付（2026-12-23）
 
 - **基线 / 提交**：同下，基于 `0a84dff` 的未提交工作树；更新 `skills/loomind-page/SKILL.md`（只读卡片 `annotations` 开关、项目规则发现与维护参数、验收项）与 `skills/loomind-content-ops/SKILL.md`（项目发现与建规、`dataset.sync`、`annotations` 读取/写入、会话接续）；新增 `examples/r4/product-workspace/`（`README.md`、`organization.json`、`app-spec.json`、`records.json`）、`examples/r4/r4_workspace.py`、`examples/r4/dual_session.py`、`examples/r4/verify_browser.py`、`examples/r4/dual-session-sample.json`；新增 `docs/acceptance/r4/acceptance.md`、`docs/acceptance/r4/dual_session_report.json` 与 4 张浏览器截图。
 - **已通过能力**：
@@ -20,9 +25,9 @@
 - **未测项 / 范围外**：**V7 真实外部双会话未执行**（没有可用外部模型宿主；脚本回放不能替代，需在宿主中仅凭用户原话、正常项目入口与公开 Skills 完成并补记脱敏轨迹）；多人并发写入、生产部署未验证；R4.2/R4.3 未开始。
 - **数据影响与恢复**：回归重建 `loomind_bench/webdist/`；示例与测试使用临时/合成工作区，无真实数据写入。恢复可回退本次工作树改动并重新构建前端。
 
-**下一步**：在真实宿主执行 V7 第 1–3 步（会话一建页并调整、用户独立标注、会话二按公开入口继续并只更新同意条目），把脱敏轨迹、失败/重试、人工介入、调用数与可获得的 Token 数据补进 `docs/acceptance/r4/acceptance.md`。V1–V7 全部签收后再进入 R4.2；不要用 `dual_session.py` 回放代替外部会话，也不要在 V7 完成前开始第二项目。
+**当时的下一步**：在真实宿主执行 V7 第 1–3 步（会话一建页并调整、用户独立标注、会话二按公开入口继续并只更新同意条目），把脱敏轨迹、失败/重试、人工介入、调用数与可获得的 Token 数据补进 `docs/acceptance/r4/acceptance.md`。V1–V7 全部签收后再进入 R4.2；不要用 `dual_session.py` 回放代替外部会话，也不要在 V7 完成前开始第二项目。
 
-## R4.1-C 交付记录（2026-12-23）
+## 历史记录 · R4.1-C 交付（2026-12-23）
 
 - **基线 / 提交**：基于 `0a84dff` 的未提交工作树；代码改动 `loomind_bench/core/business_ops/annotations.py`（新）、`db.py`（独立 `annotations` 表与索引）、`resources.py`（`annotations` 资源与 `flag`/`unflag`/`note`/`update`/`read` 契约）、`business_ops/__init__.py`、`common.py`、`operations.py`、`web/data_api.py`、`web/server.py`、`agent/mcp.py`；前端新增 `web/src/hooks/useAnnotations.ts`、`web/src/hooks/useSessionActor.ts`、`web/src/page-system/annotations.ts`、`web/src/components/AnnotationControls.tsx`，修改 `web/src/page-system/standard/RecordTable.tsx`、`actions.ts`、`styles/records.css` 与两份组件清单；用例 `tests/test_r4_annotations.py`（新）。
 - **已通过能力**：
@@ -38,9 +43,9 @@
 - **未测项 / 范围外**：V7 真实外部会话、R4.2 第二项目隔离/复用、多人并发标注冲突未验证。
 - **数据影响与恢复**：DB 新增 `annotations` 表与相关事件/幂等记录，不迁移旧表；旧页面/API 行为保持。回退该表与相关代码并重跑既有回归即可恢复；测试均在 `tmp_path`。
 
-**下一步**：在真实宿主执行 V7 并补记验收记录；通过后再评估进入 R4.2。
+**当时的下一步**：在真实宿主执行 V7 并补记验收记录；通过后再评估进入 R4.2。
 
-## R4.1-B 交付记录（2026-12-23）
+## 历史记录 · R4.1-B 交付（2026-12-23）
 
 - **基线 / 提交**：基于 `0a84dff` 的未提交工作树；代码改动 `loomind_bench/core/builder.py`（RecordTable `display: "cards"`、`card` 映射、`readonly` 与 patch 允许字段）、`datasets.py`（`sync` 与 `match_by` 校验、records-only 及默认 `allowed_operations` 修正）、`operations.py`（sync 执行、冲突与重放事件语义）、`schemas.py`、`agent/mcp.py`、两份组件清单 `page_system/component-manifest.json` / `web/src/page-system/standard.manifest.json`；前端 `web/src/page-system/standard/RecordTable.tsx`、`web/src/page-system/styles/records.css`；用例 `tests/test_r4_collaboration.py`（新）。
 - **已通过能力**：
@@ -57,7 +62,7 @@
 
 **下一步（历史记录）**：B 阶段后已依次完成 R4.1-C 与 R4.1-D 实现；当前仅剩 V7 真实外部双会话待宿主执行，见本页顶部。
 
-## R4.1-A 交付记录（2026-12-23）
+## 历史记录 · R4.1-A 交付（2026-12-23）
 
 - **基线 / 提交**：基于 `0a84dff` 的未提交工作树；代码改动 `loomind_bench/core/project_organization.py`（新）、`business_ops/projects.py`、`builder.py`、`datasets.py`、`operations.py`、`resources.py`、`agent/mcp.py`、`web/builder_api.py`、`sdk.py`；用例 `tests/test_r4_project_organization.py`（新）。
 - **已通过能力**：A1 组织规则校验/归属检查/预期版本/请求 ID 幂等/普通更新保留规则且禁止直写 `extra.organization`，读回 `Project.extra.organization`；A2 `builder.discover(view="project", project_slug=…)` 的 MCP / HTTP / SDK 一致性，缺失规则返回 `organization_missing` 与建规入口，无权 403、未知项目 404，按主体 read 授权过滤区域与源操作，撤权即重算隐藏，规则版本冲突或授权变化使已知版本/签名缓存失效，普通项目进展不使规则版本及有效缓存失效，未归属旧资源沿用旧发现行为。App/Dataset 持久化可选 `project_slug` 归属，Builder 拒绝跨项目或未归属绑定。
@@ -71,15 +76,6 @@
 - **数据影响与恢复**：`Project.extra` 新增受管 `organization` 对象（仅规则用途/映射，版本从 1 起）；App `app.json` 与 Dataset `schema.json` 新增可选 `project_slug`（旧数据缺省为未归属，仍可读）。无数据库表结构迁移。恢复可回退上述工作树改动或删除对应 `extra.organization` / 可选字段后重跑既有回归；测试全部使用 `tmp_path` 隔离目录。
 
 **下一步（历史记录）**：A 阶段后已依次完成 B/C/D；当前仅剩 V7 真实外部双会话待宿主执行，见本页顶部。
-
-## 第一轮从哪里开始
-
-1. 准备一个启用鉴权的隔离项目、合成数据、受限 Agent、独立用户身份和一个无权访问的资源。先写 A1 规则维护与 A2 项目发现的独立用例。验证规则版本冲突、普通进展保留规则、错误归属与撤权，再接 MCP。
-2. （B 已完成）依次独测 B1 业务键匹配、B2 卡片表达。组合用户提案与确认、Builder 发布、保存规则及读回。发布成功但建规失败时验证可恢复，不重复创建。
-3. 分开验证 C1 标注存储与权限、C2 可见页批量读取、C3 标记与备注控件。接入只读卡片后，再做[两个独立外部会话验收](r4-development-plan.md#acceptance)。用户在两次会话之间独立巡查，第二次会话应读到原文和反馈。
-4. V1–V7 均有通过证据后再进入 R4.2，用另一种业务结构验证复用与隔离。R4.3 只处理实测问题。架构稿中的远期迁移不阻塞首版。
-
-每次交接记录已通过的能力编号、证据、失败与下一步。计划中的新文件和命令不能作为已交付依据。以下为已有回归入口。
 
 ## 按改动范围复验
 

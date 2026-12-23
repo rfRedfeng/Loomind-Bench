@@ -1,6 +1,6 @@
 # R4 · 项目级信息组织与人机协作
 
-2026-12-23 方案已确认 · 实现基线 `0a84dff`（R3） · **R4.1-A/B/C 已实现并验收；R4.1-D 的公开 Skills、示例、确定性公开 HTTP 回放与真实浏览器（V1–V6）已通过，V7 两个真实外部会话待宿主执行，因此暂不进入 R4.2（见[验收记录](acceptance/r4/acceptance.md)与[交接记录](HANDOFF.md)）**。文中的新增参数、文件和操作是设计约定。当前可用能力见 [R3 验收](r3-e1-acceptance.md)和[源码核查](panel-review-2026-12-23.md)。
+2026-12-23 · R4.1 基线 `5792b42` · 双项目实现与复验见 [R4.2 验收](acceptance/r4/r4.2.md)。单项目验收范围见 [R4.1 验收记录](acceptance/r4/acceptance.md)。下文保留架构、开发顺序和验收标准。
 
 **首版完成的标志**是用户在面板上给一条未定方案留下意见后，换一个没有聊天历史的外部 Agent，仍能找到正确项目、读到原文和意见、讨论后更新同一条信息。人不需要重复交代存放位置，人工备注始终保留。
 
@@ -154,7 +154,7 @@ R4.1 只做上述一条可用路径。遇到泄露、错误写入、确认缺失
 | V6 交互与回归 | 桌面和移动端可直接巡查、筛选、标注。每个来源按可见页批量查询，按钮不误跳转，失败保留草稿。基础操作零模型调用，原表格仍可用 | 两种视口操作记录、请求次数、旧功能回归结果 |
 | V7 独立会话 | 第二会话仅靠公开入口完成定位、回读、讨论与增量更新，无手工补充内部 ID | 脱敏会话轨迹、失败与重试、人工介入、调用数及可获得的 Token 数据 |
 
-已新增 `tests/test_r4_project_organization.py`、`tests/test_r4_annotations.py`、`tests/test_r4_collaboration.py` 和 `examples/r4/verify_browser.py`。分别记录独立测试、组合回放、浏览器与真实宿主结果，缺失项标为未验证。不能用脚本回放代替 V7。**当前执行结果与 V1–V7 逐项证据见 [R4.1 验收记录](acceptance/r4/acceptance.md)；V7 真实外部会话未完成，不进入 R4.2。**
+已新增 `tests/test_r4_project_organization.py`、`tests/test_r4_annotations.py`、`tests/test_r4_collaboration.py` 和 `examples/r4/verify_browser.py`。分别记录独立测试、组合回放、浏览器与真实宿主结果，缺失项标为未验证。不能用脚本回放代替 V7。当前执行结果与 V1–V7 逐项证据见 [R4.1 验收记录](acceptance/r4/acceptance.md)。
 
 ### R4.2 与 R4.3 退出条件
 

@@ -1,0 +1,38 @@
+{
+  "id": "research-workspace",
+  "project_slug": "research-workspace",
+  "label": "研究工作空间",
+  "purpose": "按研究问题巡查实验、证据与结论",
+  "datasets": {
+    "research_experiments": {
+      "label": "研究问题与实验",
+      "fields": [
+        {"id": "question", "type": "text", "role": "title", "label": "研究问题", "required": true},
+        {"id": "method", "type": "text", "label": "实验方法", "required": true},
+        {"id": "finding", "type": "enum", "label": "结论状态", "required": true,
+         "options": ["假设", "待复验", "证据支持", "证据不支持"]},
+        {"id": "runs", "type": "number", "label": "样本次数"},
+        {"id": "conclusion", "type": "text", "label": "结论"}
+      ]
+    }
+  },
+  "views": [
+    {
+      "id": "experiments",
+      "type": "RecordTable",
+      "heading": "研究问题与实验",
+      "source": "dataset.research_experiments",
+      "columns": ["question", "finding", "method", "runs", "conclusion"],
+      "readonly": true,
+      "annotations": true
+    },
+    {
+      "id": "experiment-count",
+      "type": "Metric",
+      "heading": "实验记录数",
+      "source": "dataset.research_experiments",
+      "metric": {"op": "count", "unit": "条"},
+      "actions": ["read"]
+    }
+  ]
+}

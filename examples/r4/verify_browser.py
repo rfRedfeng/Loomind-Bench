@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Human/Agent dual-session browser replay for the R4.1 example.
+"""Deterministic browser verification for the R4 product and research examples.
 
 Verifies on desktop (1280) and mobile (390) widths:
 
@@ -8,6 +8,8 @@ Verifies on desktop (1280) and mobile (390) widths:
   feedback survives a reload.
 * A read-only identity sees its own feedback in the same page but gets no
   editable annotation controls.
+* The research table reuses the controls and stores feedback separately from
+  a product card with the same record identifier.
 * Screenshots are written to ``docs/acceptance/r4/screenshots``.
 
 Run:
@@ -26,6 +28,7 @@ import time
 from pathlib import Path
 
 from examples.r4.r4_workspace import TOKENS, build_workspace
+from examples.r4.research_workspace import add_research_workspace
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_SHOTS = REPO_ROOT / "docs" / "acceptance" / "r4" / "screenshots"
@@ -257,12 +260,33 @@ def check(browser, out_dir: Path, port: int, width: int, shots_dir: Path) -> Non
         expect(readonly_page.locator("body")).not_to_contain_text("建议保持每日巡检")
         check_width(readonly_page)
         readonly_page.screenshot(path=str(shots_dir / f"readonly-{width}.png"), full_page=True)
+
+        # The research app renders the very same feedback controls in a table.
+        page.goto(base + "/research-workspace")
+        shared_question = page.get_by_role("row").filter(has_text="每日构建自动回归")
+        expect(shared_question).to_contain_text("待复验")
+        expect(page.get_by_role("columnheader", name="人工反馈")).to_be_visible()
+        expect(shared_question).not_to_contain_text("建议保持每日巡检")
+        shared_question.get_by_role("button", name="标记", exact=True).click()
+        expect(shared_question.get_by_role("button", name="取消标记")).to_be_visible()
+        shared_question.get_by_role("button", name="添加备注").click()
+        shared_question.get_by_role("textbox", name="备注").fill("补足研究样本")
+        shared_question.get_by_role("button", name="保存备注").click()
+        expect(shared_question).to_contain_text("补足研究样本")
+        page.reload()
+        expect(shared_question).to_contain_text("补足研究样本")
+        check_width(page)
+        shared_question.get_by_role("button", name="取消标记").scroll_into_view_if_needed()
+        page.screenshot(path=str(shots_dir / f"research-{width}.png"), full_page=True)
+        page.goto(base + "/product-workspace")
+        expect(card(page, "每日构建自动回归")).to_contain_text("建议保持每日巡检")
+        expect(page.locator("body")).not_to_contain_text("补足研究样本")
     finally:
         owner_ctx.close()
         readonly_ctx.close()
         _stop_server(server)
     assert not errors, errors
-    print(width, "R4 V1-V6 browser checks OK", flush=True)
+    print(width, "R4.1 product cards and R4.2 research table OK", flush=True)
 
 
 def main() -> None:
@@ -287,6 +311,7 @@ def main() -> None:
                 out_dir = Path(root) / "workspace"
                 out_dir.mkdir(parents=True, exist_ok=True)
                 build_workspace(out_dir, apply_organization=True, port=port)
+                add_research_workspace(out_dir)
                 _seed_readonly_feedback(out_dir)
                 browser = pw.chromium.launch()
                 try:

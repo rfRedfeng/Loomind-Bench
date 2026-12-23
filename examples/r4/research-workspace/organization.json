@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "project_slug": "research-workspace",
+  "purpose": "按研究问题维护实验方法、样本次数与可复验结论",
+  "areas": [
+    {
+      "id": "experiments",
+      "label": "研究问题与实验",
+      "purpose": "记录实验设计、复验状态和结论",
+      "app": "research-workspace",
+      "view": "experiments",
+      "resource": "dataset.research_experiments",
+      "match_by": ["question"],
+      "sync": {"create": true, "update": true, "delete": false, "conflict": "server_wins"}
+    }
+  ],
+  "sync_rules": {
+    "default": "explicit",
+    "on_ambiguous": "needs_decision",
+    "preserve_human_notes": true
+  }
+}

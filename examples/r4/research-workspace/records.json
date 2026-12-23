@@ -1,0 +1,23 @@
+{
+  "project": {
+    "slug": "research-workspace",
+    "name": "研究工作空间",
+    "kind": "research",
+    "status": "进行"
+  },
+  "records": [
+    {
+      "question": "每日构建自动回归",
+      "method": "对照不同样本批次的合成回归结果",
+      "finding": "待复验",
+      "runs": 2,
+      "conclusion": "批次样本不足"
+    },
+    {
+      "question": "并行采样对稳定性的影响",
+      "method": "等量重复串行与并行采样",
+      "finding": "假设",
+      "runs": 0
+    }
+  ]
+}

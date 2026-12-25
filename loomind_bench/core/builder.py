@@ -366,7 +366,7 @@ class BuilderService:
                             (slug, time.time()),
                         ).fetchone()
                     active_claim = dict(claim) if claim is not None else None
-                return discover_project(
+                res = discover_project(
                     project,
                     principal,
                     pages_dir=self.pages_dir,
@@ -376,6 +376,39 @@ class BuilderService:
                     compact=view == "project_compact",
                     active_claim=active_claim,
                 )
+                if view == "project_compact" and isinstance(res, dict):
+                    with self.db._connect() as conn:
+                        has_wf = conn.execute(
+                            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='r6_workflows'"
+                        ).fetchone()
+                        if has_wf:
+                            wfs = [
+                                {"id": r["workflow_id"], "rev": int(r["current_revision"]), "title": (r["title"] or "")[:80]}
+                                for r in conn.execute(
+                                    "SELECT workflow_id, current_revision, title FROM r6_workflows "
+                                    "WHERE project_slug=? ORDER BY updated_at DESC LIMIT 10",
+                                    (slug,),
+                                )
+                            ]
+                            caps = [
+                                {"id": r["id"], "name": (r["name"] or "")[:80], "artifact_id": r["artifact_id"], "version": r["artifact_version"]}
+                                for r in conn.execute(
+                                    "SELECT id, name, artifact_id, artifact_version FROM r6_capabilities "
+                                    "WHERE project_slug=? AND status='active' LIMIT 10",
+                                    (slug,),
+                                )
+                            ]
+                            if wfs or caps:
+                                av_row = conn.execute(
+                                    "SELECT value FROM r6_meta WHERE key='auth_version'"
+                                ).fetchone()
+                                res["r6"] = {
+                                    "workflows": wfs,
+                                    "capabilities": caps,
+                                    "auth_version": str(av_row["value"]) if av_row else "1",
+                                    "tools": ["loomind_workflow", "loomind_work"],
+                                }
+                return res
             except OrganizationError as exc:
                 raise BuilderError(
                     exc.reason, exc.status, **exc.details, message=exc.message,
@@ -949,8 +982,7 @@ class BuilderService:
                 if limit is not None and (type(limit) is not int or not 1 <= limit <= 100):
                     raise BuilderError("validation_failed", 422, field=f"views[{idx}].limit", message="limit 必须是 1–100 之间的整数")
 
-                # Optional read-only card presentation.  The existing table
-                # shape stays unchanged unless display/card is declared.
+                # Cards and inspection lists use the same field mapping.
                 display_raw = raw_view.get("display", raw_view.get("presentation"))
                 if display_raw is None and raw_view.get("card_mode") is True:
                     display_raw = "cards"
@@ -962,10 +994,10 @@ class BuilderService:
                 if card_raw is not None and display_raw is None:
                     display_raw = "cards"
                 display = str(display_raw or "table").strip().lower()
-                if display not in ("table", "cards"):
-                    raise BuilderError("validation_failed", 422, field=f"views[{idx}].display", message="display 仅支持 table 或 cards")
+                if display not in ("table", "cards", "list"):
+                    raise BuilderError("validation_failed", 422, field=f"views[{idx}].display", message="display 仅支持 table、cards 或 list")
                 card_cfg: Optional[Dict[str, Any]] = None
-                if display == "cards":
+                if display in ("cards", "list"):
                     if card_raw is None:
                         card_raw = {}
                     if not isinstance(card_raw, dict):
@@ -1047,9 +1079,9 @@ class BuilderService:
                     props["annotations"] = annotations
                     view_extra["annotations"] = annotations
                 if card_cfg is not None:
-                    props["display"] = "cards"
+                    props["display"] = display
                     props["card"] = card_cfg
-                    view_extra["display"] = "cards"
+                    view_extra["display"] = display
                     view_extra["card"] = card_cfg
                 if readonly is True:
                     props["readonly"] = True

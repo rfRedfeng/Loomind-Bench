@@ -3,7 +3,8 @@
 
 Verifies on desktop (1280) and mobile (390) widths:
 
-* RecordTable card mode renders the synthetic product workspace without overflow.
+* The product workspace defaults to a single inspection list and switches to a
+  table while keeping the shared search, maturity filter and sort.
 * The human owner flags/notes/unflags records through real UI controls and the
   feedback survives a reload.
 * A read-only identity sees its own feedback in the same page but gets no
@@ -155,34 +156,57 @@ def check(browser, out_dir: Path, port: int, width: int, shots_dir: Path) -> Non
         )
 
     def card(target, title: str):
-        return target.locator(".p1-record-card-item").filter(has_text=title)
+        return target.locator(".record-inspection-item").filter(has_text=title)
 
     try:
         _login(page, base, TOKENS["owner"], "功能与风险巡查", "/product-workspace")
-        expect(page.locator(".p1-record-card-item")).to_have_count(4)
+        expect(page.locator(".record-inspection-item")).to_have_count(4)
         expect(page.locator("body")).to_contain_text("下一步 ·")
         expect(page.locator("body")).to_contain_text("已实现")
         expect(page.locator("body")).to_contain_text("候选方案")
         check_width(page)
 
-        # Desktop card grid should use two columns; mobile collapses to one.
-        cols = page.locator(".p1-record-cards").evaluate(
-            "el => getComputedStyle(el).gridTemplateColumns.split(' ').length"
-        )
-        assert cols == (2 if width >= 900 else 1), f"unexpected card columns {cols} at {width}"
+        # Switching presentation preserves the same filters and query.
+        search = page.get_by_role("searchbox", name="搜索记录")
+        maturity = page.get_by_role("combobox", name="按成熟度筛选")
+        sort = page.get_by_role("combobox", name="排序字段")
+        expect(page.get_by_role("button", name="巡查列表")).to_have_attribute("aria-pressed", "true")
+        expect(page.get_by_role("table")).to_have_count(0)
+        search.fill("导出")
+        maturity.select_option("候选方案")
+        sort.select_option("title:asc")
+        expect(page.locator(".record-inspection-item")).to_have_count(1)
+        expect(page.locator(".record-inspection-item")).to_contain_text("账单导出重复行合并")
+        page.get_by_role("button", name="表格", exact=True).click()
+        expect(page.get_by_role("table")).to_be_visible()
+        expect(page.get_by_role("row").filter(has_text="账单导出重复行合并")).to_have_count(1)
+        expect(page.locator(".record-inspection-item")).to_have_count(0)
+        expect(search).to_have_value("导出")
+        expect(maturity).to_have_value("候选方案")
+        expect(sort).to_have_value("title:asc")
+        check_width(page)
+        page.get_by_role("button", name="巡查列表").click()
+        expect(page.locator(".record-inspection-item")).to_have_count(1)
+        expect(search).to_have_value("导出")
+        expect(maturity).to_have_value("候选方案")
+        expect(sort).to_have_value("title:asc")
+        search.clear()
+        maturity.select_option("")
+        expect(page.locator(".record-inspection-item")).to_have_count(4)
 
         # Human flags candidate with note.
         url_before = page.url
         candidate = card(page, "账单导出重复行合并")
         flag_button = candidate.locator("button.annotation-flag")
-        expect(flag_button).to_have_attribute("aria-label", "标记")
+        expect(flag_button).to_have_attribute("aria-pressed", "false")
         flag_button.click()
-        expect(flag_button).to_have_attribute("aria-label", "取消标记")
+        expect(flag_button).to_have_attribute("aria-pressed", "true")
         expect(flag_button).to_contain_text("已标记")
         candidate.locator("button.annotation-note-toggle").click()
         candidate.locator("textarea.annotation-textarea").fill("需要确认是否进入下个迭代")
         candidate.locator("button.annotation-save").click()
-        expect(candidate.locator(".annotation-note")).to_contain_text("需要确认是否进入下个迭代")
+        expect(candidate.locator("button.annotation-save")).to_be_disabled()
+        expect(candidate.locator("textarea.annotation-textarea")).to_have_value("需要确认是否进入下个迭代")
         assert page.url == url_before, "annotation controls must not navigate"
 
         # Human notes one implemented record only. Escape restores the saved
@@ -214,48 +238,62 @@ def check(browser, out_dir: Path, port: int, width: int, shots_dir: Path) -> Non
         expect(note_box).to_have_value("建议保持每日巡检")
         page.unroute("**/api/v1/data/annotations/operations", flaky_annotation)
         note_box.press("Control+Enter")
-        expect(implemented.locator(".annotation-note")).to_contain_text("建议保持每日巡检")
-        expect(implemented.locator("button.annotation-flag")).to_have_attribute("aria-label", "标记")
+        expect(implemented.locator("button.annotation-save")).to_be_disabled()
+        expect(implemented.locator("textarea.annotation-textarea")).to_have_value("建议保持每日巡检")
+        expect(implemented.locator("button.annotation-flag")).to_have_attribute("aria-pressed", "false")
         assert page.url == url_before, "annotation controls must not navigate"
 
         # Human flags + notes + unflags one risk; note must stay.
         risk = card(page, "大批量导出内存峰值偏高")
         risk.locator("button.annotation-flag").click()
-        expect(risk.locator("button.annotation-flag")).to_have_attribute("aria-label", "取消标记")
+        expect(risk.locator("button.annotation-flag")).to_have_attribute("aria-pressed", "true")
         risk.locator("button.annotation-note-toggle").click()
         risk.locator("textarea.annotation-textarea").fill("先完成合成压测")
         risk.locator("button.annotation-save").click()
-        expect(risk.locator(".annotation-note")).to_contain_text("先完成合成压测")
+        expect(risk.locator("button.annotation-save")).to_be_disabled()
+        expect(risk.locator("textarea.annotation-textarea")).to_have_value("先完成合成压测")
         risk.locator("button.annotation-flag").click()
-        expect(risk.locator("button.annotation-flag")).to_have_attribute("aria-label", "标记")
-        expect(risk.locator(".annotation-note")).to_contain_text("先完成合成压测")
+        expect(risk.locator("button.annotation-flag")).to_have_attribute("aria-pressed", "false")
+        expect(risk.locator("textarea.annotation-textarea")).to_have_value("先完成合成压测")
         assert page.url == url_before, "annotation controls must not navigate"
 
-        # Reload proves UI persisted feedback across page refresh.
+        # Notes collapse on reload, then reopen in place with saved values.
         page.reload()
-        expect(page.locator(".p1-record-card-item")).to_have_count(4)
+        expect(page.locator(".record-inspection-item")).to_have_count(4)
+        expect(page.locator("textarea.annotation-textarea")).to_have_count(0)
         candidate = card(page, "账单导出重复行合并")
-        expect(candidate.locator("button.annotation-flag")).to_have_attribute("aria-label", "取消标记")
-        expect(candidate.locator(".annotation-note")).to_contain_text("需要确认是否进入下个迭代")
-        expect(card(page, "每日构建自动回归").locator(".annotation-note")).to_contain_text("建议保持每日巡检")
+        expect(candidate.locator("button.annotation-flag")).to_have_attribute("aria-pressed", "true")
         risk = card(page, "大批量导出内存峰值偏高")
-        expect(risk.locator("button.annotation-flag")).to_have_attribute("aria-label", "标记")
-        expect(risk.locator(".annotation-note")).to_contain_text("先完成合成压测")
+        expect(risk.locator("button.annotation-flag")).to_have_attribute("aria-pressed", "false")
+        for title, saved_note in (
+            ("账单导出重复行合并", "需要确认是否进入下个迭代"),
+            ("每日构建自动回归", "建议保持每日巡检"),
+            ("大批量导出内存峰值偏高", "先完成合成压测"),
+        ):
+            record = card(page, title)
+            toggle = record.locator("button.annotation-note-toggle")
+            expect(toggle).to_have_attribute("aria-expanded", "false")
+            toggle.click()
+            expect(toggle).to_have_attribute("aria-expanded", "true")
+            expect(record.locator("textarea.annotation-textarea")).to_have_value(saved_note)
+            toggle.click()
         check_width(page)
         page.screenshot(path=str(shots_dir / f"workspace-{width}.png"), full_page=True)
 
         # Read-only identity reads back its own feedback without edit controls;
         # the human owner's per-author notes stay scoped to the owner.
         readonly_page.goto(base + "/product-workspace")
-        expect(readonly_page.locator(".p1-record-card-item")).to_have_count(4)
+        expect(readonly_page.locator(".record-inspection-item")).to_have_count(4)
         expect(readonly_page.locator("body")).to_contain_text("功能与风险巡查")
         expect(readonly_page.locator("button.annotation-flag")).to_have_count(0)
-        expect(readonly_page.locator("button.annotation-note-toggle")).to_have_count(0)
+        expect(readonly_page.locator("button.annotation-note-toggle")).to_have_count(1)
         ro_seeded = card(readonly_page, "通知偏好按项目分组")
         expect(ro_seeded.locator(".annotation-flag-state")).to_contain_text("已标记")
-        expect(ro_seeded.locator(".annotation-note")).to_contain_text("只读身份预置备注")
+        ro_seeded.locator("button.annotation-note-toggle").click()
+        expect(ro_seeded.locator(".annotation-note")).to_have_text("只读身份预置备注")
+        expect(readonly_page.locator("textarea.annotation-textarea")).to_have_count(0)
         ro_candidate = card(readonly_page, "账单导出重复行合并")
-        expect(ro_candidate.locator(".annotation-flag-state")).to_contain_text("未标记")
+        expect(ro_candidate.locator(".annotation-flag-state")).to_have_count(0)
         expect(readonly_page.locator("body")).not_to_contain_text("需要确认是否进入下个迭代")
         expect(readonly_page.locator("body")).not_to_contain_text("建议保持每日巡检")
         check_width(readonly_page)
@@ -279,14 +317,16 @@ def check(browser, out_dir: Path, port: int, width: int, shots_dir: Path) -> Non
         shared_question.get_by_role("button", name="取消标记").scroll_into_view_if_needed()
         page.screenshot(path=str(shots_dir / f"research-{width}.png"), full_page=True)
         page.goto(base + "/product-workspace")
-        expect(card(page, "每日构建自动回归")).to_contain_text("建议保持每日巡检")
+        implemented = card(page, "每日构建自动回归")
+        implemented.locator("button.annotation-note-toggle").click()
+        expect(implemented.locator("textarea.annotation-textarea")).to_have_value("建议保持每日巡检")
         expect(page.locator("body")).not_to_contain_text("补足研究样本")
     finally:
         owner_ctx.close()
         readonly_ctx.close()
         _stop_server(server)
     assert not errors, errors
-    print(width, "R4.1 product cards and R4.2 research table OK", flush=True)
+    print(width, "Product inspection and research table OK", flush=True)
 
 
 def main() -> None:

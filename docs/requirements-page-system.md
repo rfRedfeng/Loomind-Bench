@@ -22,4 +22,4 @@
 - **性能与时间格式**：长列表与长文分段使用 `content-visibility: auto` + `contain-intrinsic-size`，禁止在组件边界每次渲染序列化整页 `page.data`；关键交互满足 **INP ≤ 200ms**、**CLS ≤ 0.1**。时间与进度时间戳以 ISO-8601 + 显式时区存储，界面统一使用 `<time dateTime>` 与 `Intl.DateTimeFormat`。
 - **主题与跨端一致**：预览说明来源、用途、受影响范围和可恢复方式，普通用户无需写 SQL、JSON 或代码。主题适配深色、浅色与跟随系统（优先采用 `color-scheme` 与渐进 `light-dark()` / `color-mix()`，并通过 `check:theme` 对比度与 `forced-colors` 校验），切换主题不改变业务值。静态导出仍使用 React，浏览器本地布局不承诺多端同步。
 
-以上为验收要求。实际实现与测试范围见[页面接口](page-system.md)和 [R3 验收记录](r3-e1-acceptance.md)。后续设计见[分阶段计划](architecture-2026-12-09/README.md#g)。
+以上为验收要求。实际实现与测试范围见[页面接口](page-system.md)。后续设计见[分阶段计划](architecture-2026-12-09/README.md#g)。

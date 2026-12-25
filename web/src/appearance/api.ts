@@ -16,7 +16,7 @@ export async function readAppearance():Promise<Appearance>{
  const local=localStorage.getItem(LOCAL);if(local)return JSON.parse(local);
  const res=await fetch(assetUrl('workspace/theme.json'));
  if(res.ok){const raw=await res.json();if(raw.version===2)return raw;}
- return {version:2,active:'studio',mode:'system',packages:builtinThemes,revision:'initial'};
+ return {version:2,active:'warm',mode:'system',packages:builtinThemes,revision:'initial'};
 }
 export async function saveAppearance(state:Appearance):Promise<Appearance>{
  if(!isStatic){const saved=await request<Appearance>('/api/v1/theme',{method:'PUT',body:JSON.stringify(state)});writeLocalAppearance(null);return saved;}

@@ -1,0 +1,398 @@
+{
+  "projects": [
+    {
+      "slug": "ink-frame",
+      "name": "InkFrame · 彩色墨水屏",
+      "kind": "code",
+      "status": "进行",
+      "domain": "嵌入式应用 / 移动端",
+      "deadline": "2026-12-24",
+      "what": "彩色墨水屏投屏器 Android App：图片编辑、BLE 投送、轮播/名片/NFC 与 OTA。",
+      "goal": "让用户编辑一次图片，就能把同一份作品发到不同尺寸的彩色墨水屏。",
+      "brief": "双屏测试发现，铺满屏幕会裁掉原图边缘。今天 17:00 前需要决定是否默认保留全图、允许手动裁切。",
+      "doing": "对照目标稿 V3 与首台样机 R1，确认右侧太阳裁切差异。",
+      "next": "林溪补拍两种尺寸的效果 → 18:00 前交付演示包和实拍图",
+      "is_main": 1
+    },
+    {
+      "slug": "tempo-note",
+      "name": "节拍笔记 · TempoNote",
+      "kind": "code",
+      "status": "进行",
+      "domain": "效率工具 / Android 客户端",
+      "deadline": "2026-12-26",
+      "what": "课程同步、练习页联调与演示。",
+      "goal": "把课程练习做成低门槛的移动端学习入口。",
+      "brief": "练习页联调已完成首轮，12/26 交付演示。",
+      "doing": "联调练习页交互与演示数据",
+      "next": "练习页联调与演示",
+      "is_main": 0
+    },
+    {
+      "slug": "grid-pulse",
+      "name": "园区能耗看板 · GridPulse",
+      "kind": "code",
+      "status": "进行",
+      "domain": "可视化 / Web 全栈",
+      "deadline": "2026-12-30",
+      "what": "面向公众与值班人员的实时能耗监测与告警看板平台。",
+      "goal": "一套集成实时监测、多源融合预警与应急指挥的全栈平台。",
+      "brief": "风险图层验证进行中，12/30 交付。",
+      "doing": "验证风险图层叠加与图例遮挡",
+      "next": "风险图层验证与验收",
+      "is_main": 0
+    }
+  ],
+  "contents": {
+    "ink-frame": {
+      "owner": "林溪",
+      "tagline": "彩色墨水屏",
+      "overview_md": "InkFrame 希望让用户编辑一次图片，就能把同一份作品发到不同尺寸的彩色墨水屏。用户需要知道屏幕最终会显示哪些内容，尤其是合影边缘的人物和名片上的联系方式能否保留。\n\n为此，编辑器保存原图和用户确认的构图，输出时再按目标屏幕处理比例和色彩。预览与实际投屏共用同一份构图，减少用户为每款设备重新排版的工作。当前先验证两种尺寸，色彩还原和更广泛的设备兼容性仍需分别验证。",
+      "brief_md": "双屏测试发现，铺满屏幕会裁掉原图边缘。今天 17:00 前需要决定是否默认保留全图、允许手动裁切。林溪正在补拍两种尺寸的效果，明天 18:00 交付演示包和实拍图。",
+      "brief_as_of": "2026-12-23T09:00:00+08:00",
+      "weekly_title": "本周项目周讯",
+      "weekly_md": "本周把目标稿 V3 和首台样机 R1 放在一起后，我们发现样机右侧的太阳少了一截。单看样机，画面依然自然，但换成家庭合影，同样的处理可能裁掉站在边上的人。此前我们只检查画面是否铺满，忽略了用户选定的内容能否完整保留。\n\n因此，第 2 稿建议默认完整显示，由用户决定是否裁切照片。这样能保护文字和主体，代价是极窄竖图放在横屏上可能出现大幅留白。自动延展背景可能让人误把生成的边缘当作原画，这一期先保留固定留白。这个方向还在等审阅。\n\n接下来，林溪要用同一张极窄竖图在两块屏幕上实拍，记录左右留白宽度。拿到数据后，团队才能判断留白是否影响阅读，再决定是否调整默认策略。",
+      "weekly_period_start": "2026-12-21",
+      "weekly_period_end": "2026-12-27",
+      "weekly_as_of": "2026-12-23T09:00:00+08:00",
+      "weekly_status": "进行中",
+      "stage_title": "画面完整性",
+      "stage_detail": "目标是完整显示原画，样机裁掉了右侧的太阳。",
+      "timezone": "Asia/Shanghai",
+      "milestones": [
+        {
+          "date": "2026-12-20",
+          "label": "目标图确认",
+          "status": "done"
+        },
+        {
+          "date": "2026-12-22",
+          "label": "首次出样",
+          "status": "done"
+        },
+        {
+          "date": "2026-12-23",
+          "label": "效果复核",
+          "status": "active"
+        },
+        {
+          "date": "2026-12-24",
+          "label": "正式交付",
+          "status": "pending"
+        }
+      ]
+    },
+    "tempo-note": {
+      "owner": "许宁",
+      "tagline": "效率工具",
+      "overview_md": "面向 Android 的课程练习与演示应用，围绕练习页串联课程内容与课堂演示。",
+      "brief_md": "练习页联调与演示准备中，12/26 交付演示。",
+      "brief_as_of": "2026-12-23T09:00:00+08:00",
+      "stage_title": "练习页联调",
+      "stage_detail": "补齐演示数据并核对交互细节。",
+      "timezone": "Asia/Shanghai",
+      "milestones": [
+        {
+          "date": "2026-12-22",
+          "label": "练习页联调",
+          "status": "active"
+        },
+        {
+          "date": "2026-12-26",
+          "label": "演示交付",
+          "status": "pending"
+        }
+      ]
+    },
+    "grid-pulse": {
+      "owner": "陈远",
+      "tagline": "能耗监测",
+      "overview_md": "面向公众与应急值班人员的实时能耗监测平台，整合多源数据、风险图层与应急指挥流程。",
+      "brief_md": "风险图层验证进行中，重点核对图例与叠加结果，12/30 交付验收。",
+      "brief_as_of": "2026-12-23T09:00:00+08:00",
+      "stage_title": "风险图层验证",
+      "stage_detail": "检查图例遮挡、刷新与推送结果。",
+      "timezone": "Asia/Shanghai",
+      "milestones": [
+        {
+          "date": "2026-12-26",
+          "label": "风险图层验证",
+          "status": "active"
+        },
+        {
+          "date": "2026-12-30",
+          "label": "正式交付",
+          "status": "pending"
+        }
+      ]
+    }
+  },
+  "deliverables": [
+    {
+      "id": "inkframe-d1",
+      "project_slug": "ink-frame",
+      "title": "双屏演示包与真机照片",
+      "owner": "林溪",
+      "summary": "双屏演示包与真机照片，覆盖两种尺寸的实拍与取舍记录。",
+      "due_review": "2026-12-23T17:00:00+08:00",
+      "due_delivery": "2026-12-24T18:00:00+08:00",
+      "status": "待复核",
+      "current_step": "复核与交付",
+      "sort_order": 0
+    },
+    {
+      "id": "tempo-d1",
+      "project_slug": "tempo-note",
+      "title": "练习页联调与演示",
+      "owner": "许宁",
+      "summary": "课程练习页联调与课堂演示。",
+      "due_review": "",
+      "due_delivery": "2026-12-26T18:00:00+08:00",
+      "status": "进行",
+      "current_step": "练习页联调",
+      "sort_order": 0
+    },
+    {
+      "id": "grad-d1",
+      "project_slug": "grid-pulse",
+      "title": "风险图层验证与验收",
+      "owner": "陈远",
+      "summary": "风险图层验证、图例核对与最终验收。",
+      "due_review": "2026-12-26T17:00:00+08:00",
+      "due_delivery": "2026-12-30T18:00:00+08:00",
+      "status": "进行",
+      "current_step": "风险图层验证与验收",
+      "sort_order": 0
+    }
+  ],
+  "evidence": [
+    {
+      "id": "inkframe-v1",
+      "project_slug": "ink-frame",
+      "deliverable_id": "inkframe-d1",
+      "label": "设计 V1",
+      "kind": "design",
+      "version": "1",
+      "image_path": "design-v1.svg",
+      "caption": "12/16 · 初稿",
+      "date": "2026-12-16",
+      "status": "初稿",
+      "sort_order": 0
+    },
+    {
+      "id": "inkframe-v3",
+      "project_slug": "ink-frame",
+      "deliverable_id": "inkframe-d1",
+      "label": "目标 V3",
+      "kind": "target",
+      "version": "3",
+      "image_path": "target-v3.svg",
+      "caption": "12/20 · 已确认",
+      "date": "2026-12-20",
+      "status": "已确认",
+      "sort_order": 1
+    },
+    {
+      "id": "inkframe-r1",
+      "project_slug": "ink-frame",
+      "deliverable_id": "inkframe-d1",
+      "label": "样机 R1",
+      "kind": "actual",
+      "version": "1",
+      "image_path": "actual-r1.svg",
+      "caption": "12/22 · 待复核",
+      "note": "先保留完整构图，再对照两种尺寸的实拍。",
+      "date": "2026-12-22",
+      "status": "待复核",
+      "sort_order": 2
+    },
+    {
+      "id": "tempo-cover",
+      "project_slug": "tempo-note",
+      "deliverable_id": "tempo-d1",
+      "label": "练习页预览",
+      "kind": "target",
+      "version": "1",
+      "image_path": "cover-tempo.svg",
+      "caption": "12/22 · 联调中",
+      "date": "2026-12-22",
+      "status": "进行",
+      "sort_order": 0
+    },
+    {
+      "id": "grad-cover",
+      "project_slug": "grid-pulse",
+      "deliverable_id": "grad-d1",
+      "label": "风险图层",
+      "kind": "target",
+      "version": "1",
+      "image_path": "cover-grid.svg",
+      "caption": "12/23 · 验证中",
+      "date": "2026-12-23",
+      "status": "进行",
+      "sort_order": 0
+    }
+  ],
+  "documents": [
+    {
+      "id": "IF-07",
+      "meta": {
+        "project_slug": "ink-frame",
+        "title": "双屏适配时，应该优先保留完整构图吗？",
+        "kind": "proposal",
+        "summary": "建议默认保留完整画面，照片可手动裁切。首版先用固定留白，自动延展等实拍后再定。",
+        "status": "in_review",
+        "review_due": "2026-12-23T17:00:00+08:00"
+      },
+      "versions": [
+        {
+          "version": 1,
+          "summary": "初版：按屏幕比例铺满，减少留白。",
+          "author": "林溪",
+          "created_at": "2026-12-20T11:00:00+08:00",
+          "blocks": [
+            {
+              "id": "h1",
+              "kind": "heading",
+              "text": "为什么要重新看这个问题"
+            },
+            {
+              "id": "p1",
+              "kind": "paragraph",
+              "text": "上周看第一张样机照片时，我觉得画面很干净。直到把它放回设计稿旁边，才发现右侧的太阳少了一截。单看样机，很容易以为这是作者有意为之。对照原画才知道，我们替作者做了一次没有被确认的构图选择。"
+            },
+            {
+              "id": "p2",
+              "kind": "paragraph",
+              "text": "这件事关系到以后所有图片怎么上屏。换一张风景照，损失的可能只是一点天空。换成一张家庭合影，站在边上的人可能就不见了。名片上的联系方式、海报边缘的日期也存在同样的问题。"
+            },
+            {
+              "id": "h2",
+              "kind": "heading",
+              "text": "最初的做法"
+            },
+            {
+              "id": "p3",
+              "kind": "paragraph",
+              "text": "最初建议按屏幕比例铺满，让画面始终填满屏幕。这样预览整齐，也不用向用户解释留白。代价是边缘内容会被裁掉，而多数用户不会逐张检查。"
+            },
+            {
+              "id": "p4",
+              "kind": "paragraph",
+              "text": "居中裁切对风景照影响不大，但合影和带文字的海报可能损失关键信息。即使在裁切前提示，用户也很难判断舍弃的是哪一部分。"
+            },
+            {
+              "id": "h3",
+              "kind": "heading",
+              "text": "建议"
+            },
+            {
+              "id": "p5",
+              "kind": "paragraph",
+              "text": "建议首版默认完整显示，照片允许用户手动改为铺满。手动调整前显示将被舍弃的区域，确认之后，预览和投屏共用同一份构图。"
+            },
+            {
+              "id": "h4",
+              "kind": "heading",
+              "text": "验证方式"
+            },
+            {
+              "id": "p7",
+              "kind": "paragraph",
+              "text": "请用同一组风景照、合影和名片，在两种屏幕上分别验证，并保留目标图、预览图和实拍图。"
+            }
+          ]
+        },
+        {
+          "version": 2,
+          "summary": "建议默认保留完整画面，照片可手动裁切。首版先用固定留白，自动延展等实拍后再定。",
+          "author": "林溪",
+          "created_at": "2026-12-23T09:00:00+08:00",
+          "blocks": [
+            {
+              "id": "h1",
+              "kind": "heading",
+              "text": "为什么要重新看这个问题"
+            },
+            {
+              "id": "p1",
+              "kind": "paragraph",
+              "text": "上周看第一张样机照片时，我觉得画面很干净。直到把它放回设计稿旁边，才发现右侧的太阳少了一截。单看样机，很容易以为这是作者有意为之。对照原画才知道，我们替作者做了一次没有被确认的构图选择。"
+            },
+            {
+              "id": "p2",
+              "kind": "paragraph",
+              "text": "这件事关系到以后所有图片怎么上屏。换一张风景照，损失的可能只是一点天空。换成一张家庭合影，站在边上的人可能就不见了。名片上的联系方式、海报边缘的日期也存在同样的问题。"
+            },
+            {
+              "id": "h2",
+              "kind": "heading",
+              "text": "两种做法，各自牺牲什么"
+            },
+            {
+              "id": "p3",
+              "kind": "paragraph",
+              "text": "第一种做法是按屏幕比例铺满。它最容易做出整齐的展示效果，也符合部分照片的使用习惯。代价是，只要原图和屏幕的比例不同，就必须放弃一部分画面。居中裁切并不知道哪一部分可以舍弃。"
+            },
+            {
+              "id": "p4",
+              "kind": "paragraph",
+              "text": "第二种做法是保留原图的长宽比，把整张图放进屏幕，多出来的位置留白。这样能看到完整内容，但在竖图放到横屏时，两侧可能留下很宽的空白。我们还需要看真实屏幕上的效果，才能判断空白是否干扰阅读。"
+            },
+            {
+              "id": "h3",
+              "kind": "heading",
+              "text": "我的建议"
+            },
+            {
+              "id": "p5",
+              "kind": "paragraph",
+              "text": "建议首版默认完整显示，照片允许用户手动改为铺满。名片和带文字的海报默认保持完整，不自动裁切。手动调整前显示将被舍弃的区域，确认之后，预览和投屏共用同一份构图。"
+            },
+            {
+              "id": "p6",
+              "kind": "paragraph",
+              "text": "首版先使用固定的浅色留白。自动延展底色只保留为后续想法，等两种屏幕的实拍结果出来，再看有没有必要继续做。若浅色留白在某类画面上明显刺眼，也请把反例一并带回来。"
+            },
+            {
+              "id": "h4",
+              "kind": "heading",
+              "text": "交付之前，怎样判断做对了"
+            },
+            {
+              "id": "p7",
+              "kind": "paragraph",
+              "text": "请用同一组风景照、合影和名片，在两种屏幕上分别验证。先看原图四边的内容是否完整，再看用户主动裁切后，预览和实际显示的位置是否一致。每组都保留目标图、预览图和实拍图，连同当时的选择一起归档。"
+            }
+          ]
+        }
+      ],
+      "annotations": [
+        {
+          "version": 2,
+          "paragraph_id": "p4",
+          "quote": "两侧可能留下很宽的空白。",
+          "comment": "留白占多少可以接受？请把最窄的竖图也列为对照样例。",
+          "intent": "question",
+          "author_id": "seed:reviewer",
+          "author_label": "审阅人"
+        },
+        {
+          "version": 2,
+          "paragraph_id": "p5",
+          "quote": "手动调整前显示将被舍弃的区域",
+          "comment": "这点保留。用户确认之前要能回到完整原图。",
+          "intent": "comment",
+          "author_id": "seed:reviewer",
+          "author_label": "审阅人"
+        }
+      ],
+      "review": {
+        "status": "pending",
+        "version": 2,
+        "note": "",
+        "reviewer": ""
+      }
+    }
+  ]
+}

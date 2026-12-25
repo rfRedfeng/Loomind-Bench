@@ -19,6 +19,24 @@ _SOURCES = {
     "actions": ("id", "title", "substr(why,1,2800)", "status IN ('open','completed')"),
 }
 
+# Optional R6 read-only projections (used only when explicitly requested and tables exist).
+_OPTIONAL_R6_SOURCES = {
+    "r6_artifacts": (
+        "artifact_id", "label", "project_slug, substr(version,1,40), substr(note,1,800)",
+        "revoked = 0 AND status = 'verified'",
+    ),
+    "r6_tasks": (
+        "project_slug || '/' || workflow_id || '/' || task_id", "title",
+        "substr(description,1,800), substr(acceptance,1,600)",
+        "status != 'removed'",
+    ),
+    "r6_handoffs": (
+        "handoff_id", "source_task || ' -> ' || target_task",
+        "substr(summary,1,600), substr(limitations,1,400)",
+        "status IN ('available','accepted')",
+    ),
+}
+
 
 @dataclass(frozen=True)
 class Document:
@@ -91,4 +109,73 @@ def documents(conn, resources):
             doc = _from_row(resource, row)
             if doc.text:
                 found[(resource, doc.id)] = doc
+    return found, truncated
+
+
+def r6_documents(
+    conn,
+    allowed_projects,
+    resources=("r6_artifacts", "r6_tasks", "r6_handoffs"),
+):
+    """Controlled, authorized read-only projections for R6 artifacts, tasks, and handoffs.
+
+    Safely skips tables that do not exist yet (older R4/R5 databases).
+    Filters every row against ``allowed_projects`` and excludes revoked/removed records.
+    """
+    allowed = sorted({str(p).strip() for p in (allowed_projects or ()) if str(p).strip()})
+    if not allowed:
+        return {}, False
+
+    tables = {
+        row[0]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()
+    }
+    placeholders = ",".join("?" for _ in allowed)
+    found = {}
+    truncated = False
+
+    for resource in resources:
+        if resource not in _OPTIONAL_R6_SOURCES or resource not in tables:
+            continue
+        if resource == "r6_artifacts":
+            sql = (
+                f"SELECT artifact_id, version, label, project_slug, substr(note,1,800) "
+                f"FROM r6_artifacts WHERE revoked=0 AND status='verified' "
+                f"AND project_slug IN ({placeholders}) ORDER BY artifact_id LIMIT ?"
+            )
+            params = (*allowed, MAX_RECORDS_PER_RESOURCE + 1)
+        elif resource == "r6_tasks":
+            sql = (
+                f"SELECT project_slug || '/' || workflow_id || '/' || task_id, workflow_revision, "
+                f"title, substr(description,1,800), substr(acceptance,1,600) "
+                f"FROM r6_tasks WHERE status!='removed' "
+                f"AND project_slug IN ({placeholders}) ORDER BY project_slug, workflow_id, task_id LIMIT ?"
+            )
+            params = (*allowed, MAX_RECORDS_PER_RESOURCE + 1)
+        else:  # r6_handoffs: both source AND target projects must be readable
+            sql = (
+                f"SELECT handoff_id, source_version, source_task || ' -> ' || target_task, "
+                f"substr(summary,1,600), substr(limitations,1,400) "
+                f"FROM r6_handoffs WHERE status IN ('available','accepted') "
+                f"AND source_project IN ({placeholders}) AND target_project IN ({placeholders}) "
+                f"ORDER BY handoff_id LIMIT ?"
+            )
+            params = (*allowed, *allowed, MAX_RECORDS_PER_RESOURCE + 1)
+
+        rows = conn.execute(sql, params).fetchall()
+        truncated |= len(rows) > MAX_RECORDS_PER_RESOURCE
+        for row in rows[:MAX_RECORDS_PER_RESOURCE]:
+            rec_id = str(row[0])
+            raw_rev = row[1]
+            try:
+                rev = int(str(raw_rev).lstrip("vV") or "1")
+            except ValueError:
+                rev = 1
+            title = str(row[2] or "").strip()[:240]
+            body_parts = [str(part).strip() for part in row[3:] if part and str(part).strip()]
+            text = "\n".join([title, *body_parts])
+            if len(text) > 1600:
+                text = text[:1600]
+            if text:
+                found[(resource, rec_id)] = Document(resource, rec_id, rev, title, text)
     return found, truncated

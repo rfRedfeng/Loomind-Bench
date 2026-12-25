@@ -1,0 +1,52 @@
+{
+  "generated_at": "2026-12-25T19:32:03+08:00",
+  "mode": "isolated_dual_session_mcp_and_http",
+  "steps": [
+    {
+      "step": "1_propose_and_approve",
+      "revision": 1,
+      "ok": true
+    },
+    {
+      "step": "2_parallel_and_conflict",
+      "f04_state": "conflict",
+      "f02_state": "waiting_dependency",
+      "ok": true
+    },
+    {
+      "step": "3_message_and_manual_patch",
+      "revision": 2,
+      "preserved_runs": [
+        "F01",
+        "F03"
+      ],
+      "ok": true
+    },
+    {
+      "step": "4_submit_handoff_and_idempotent_ack",
+      "unlocked": [
+        "F02",
+        "F04"
+      ],
+      "ok": true
+    },
+    {
+      "step": "5_zero_hint_discovery_and_isolation",
+      "top_hit": "canvas-kit",
+      "ok": true
+    }
+  ],
+  "budgets_utf8_bytes": {
+    "discover_index": 1597,
+    "discover_limit": 4096,
+    "resume_pack": 1144,
+    "resume_pack_limit": 6144,
+    "delta_changes": 1064,
+    "delta_limit": 2048,
+    "unchanged_delta": 66,
+    "unchanged_limit": 512,
+    "legacy_status_plus_timeline": 5259
+  },
+  "ok": true,
+  "http_collaboration_ok": true
+}

@@ -134,3 +134,51 @@
 .annotation-textarea { width: 100%; min-height: 70px; resize: vertical; }
 .annotation-error { color: rgb(var(--c-bad)); font-size: 12px; line-height: 1.5; }
 .annotation-hint { color: rgb(var(--c-dim)); font-size: 11px; }
+
+.record-inspection .p1-toolbar {
+  gap: 8px;
+  padding-block: 4px 12px;
+  border-bottom: 1px solid rgb(var(--c-line));
+}
+.record-inspection .p1-toolbar > :is(input, select) {
+  width: auto;
+  max-width: 100%;
+}
+.record-inspection .p1-search-input { flex: 1 1 180px; }
+.record-view-switch { display: inline-flex; gap: 2px; padding: 3px; border-radius: 8px; background: rgb(var(--c-panel2)); }
+.record-view-switch button { min-height: 32px; padding-inline: 10px; border-radius: 5px; font-size: 13px; color: rgb(var(--c-dim)); }
+.record-view-switch button[aria-pressed="true"] { background: rgb(var(--c-accent) / .15); color: rgb(var(--c-ink)); font-weight: 600; }
+.record-view-switch button:hover { color: rgb(var(--c-ink)); }
+
+.record-inspection-list { margin: 0; padding: 0; list-style: none; }
+.record-inspection-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  column-gap: 16px;
+  padding-block: 16px;
+}
+.record-inspection-item + .record-inspection-item { border-top: 1px solid rgb(var(--c-line) / .65); }
+.record-card.record-card-compact { grid-area: 1 / 1; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; overflow-wrap: anywhere; }
+.record-card-compact .record-card-head { align-items: baseline; justify-content: flex-start; }
+.record-card-compact .record-card-head h3 { flex: 0 1 auto; }
+.record-card-compact .record-card-meta { margin-top: 3px; }
+.record-card-compact .record-card-description { margin-block: 6px 4px; }
+.record-card-compact .record-card-footer { margin-top: 0; padding-top: 0; border: 0; }
+.record-card-compact .record-card-footer p { color: rgb(var(--c-dim)); }
+
+.annotation-controls-compact { margin: 0; padding: 0; border: 0; background: transparent; }
+.annotation-controls-compact .annotation-row > .btn:not(.btn-primary) { border-color: transparent; background: transparent; min-height: 32px; }
+.annotation-controls-compact .annotation-row > .btn:hover { background: rgb(var(--c-panel2)); }
+.annotation-controls-compact .annotation-flag[aria-pressed="true"] { color: rgb(var(--c-accent)); background: rgb(var(--c-accent) / .1); }
+.record-inspection-item > .annotation-controls-compact { display: contents; }
+.record-inspection-item > .annotation-controls-compact > .annotation-row { grid-area: 1 / 2; max-width: 230px; justify-content: flex-end; }
+.record-inspection-item > .annotation-controls-compact > :is(.annotation-detail, .annotation-error) { grid-column: 1 / -1; margin-top: 8px; }
+.record-inspection-item .annotation-textarea { max-width: 680px; }
+
+@container records (max-width: 620px) {
+  .record-inspection .p1-toolbar > input { flex-basis: 100%; }
+  .record-inspection .p1-toolbar > select { min-width: 0; }
+  .record-inspection-item { grid-template-columns: minmax(0, 1fr); padding-block: 12px; }
+  .record-inspection-item > .annotation-controls-compact > .annotation-row { grid-area: 2 / 1; justify-content: flex-start; max-width: none; margin-top: 4px; }
+}

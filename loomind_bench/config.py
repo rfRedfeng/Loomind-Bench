@@ -101,6 +101,21 @@ class AgentCredential(BaseModel):
         return self
 
 
+class UserCredential(BaseModel):
+    """A distinct browser login identity (R5.5).
+
+    The legacy ``auth.user_token`` remains the workspace owner. Additional
+    users identify themselves by their own token and receive membership-based
+    R5 project permissions. ``is_admin`` grants the legacy workspace-owner
+    behaviour for migration/testing.
+    """
+
+    token: str = Field(min_length=1)
+    name: str = ""
+    role: Literal["read", "write"] = "write"
+    is_admin: bool = False
+
+
 class AuthConfig(BaseModel):
     enabled: bool = False
     user_token: str = ""
@@ -108,6 +123,7 @@ class AuthConfig(BaseModel):
     write_token: str = ""
     collector_tokens: Dict[str, str] = Field(default_factory=dict)
     agents: Dict[str, AgentCredential] = Field(default_factory=dict)
+    users: Dict[str, UserCredential] = Field(default_factory=dict)
     cookie_name: str = "loomind_k"
 
     @model_validator(mode="after")
@@ -119,8 +135,12 @@ class AuthConfig(BaseModel):
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", agent_id):
                 raise ValueError("invalid Agent credential ID")
             tokens.append(credential.token)
+        for user_id, credential in self.users.items():
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", user_id):
+                raise ValueError("invalid user credential ID")
+            tokens.append(credential.token)
         if len(tokens) != len(set(tokens)):
-            raise ValueError("workspace, Agent and collector credentials must be distinct")
+            raise ValueError("workspace, user, Agent and collector credentials must be distinct")
         return self
 
 

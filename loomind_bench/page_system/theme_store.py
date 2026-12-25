@@ -15,7 +15,7 @@ SCHEMA=json.loads((THEMES_DIR/'theme.schema.json').read_text(encoding='utf-8'))
 
 
 def builtins():
-    return [json.loads((THEMES_DIR/(name+'.json')).read_text(encoding='utf-8')) for name in ('studio','graphite','botanical')]
+    return [json.loads((THEMES_DIR/(name+'.json')).read_text(encoding='utf-8')) for name in ('warm','studio','graphite','botanical')]
 
 
 def _luminance(value):
@@ -49,7 +49,7 @@ def _read(path):
     raw=json.loads(path.read_text(encoding='utf-8')) if path.exists() else None
     themes=builtins()
     if raw is None:
-        result={'version':2,'active':'studio','mode':'system','packages':themes}
+        result={'version':2,'active':'warm','mode':'system','packages':themes}
     elif raw.get('version')==2:
         result=dict(raw)
     else:
@@ -63,7 +63,7 @@ def _read(path):
             if previous.get('accent'):
                 scheme['colors']['accent2']=previous['accent']
                 scheme['colors']['onAccent']='#000000' if _luminance(previous['accent'])>.179 else '#ffffff'
-        result={'version':2,'active':'legacy' if previous else 'studio','mode':'system','packages':themes+([legacy] if previous else [])}
+        result={'version':2,'active':'legacy' if previous else 'warm','mode':'system','packages':themes+([legacy] if previous else [])}
     if raw and raw.get('version')==2:
         for package in result.get('packages',[]):
             validate_package(package)

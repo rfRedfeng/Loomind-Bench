@@ -107,7 +107,8 @@ def get_mcp_runtime_info() -> Dict[str, Any]:
     }
 
 
-def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, provider_registry: Any = None) -> Any:
+def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, provider_registry: Any = None,
+                      r5_store: Any = None, r6_store: Any = None) -> Any:
     """Build an MCPServer (v2) or FastMCP (v1 fallback) bound to LoomindDB and SiteConfig."""
     instructions = (
         "Use existing records for one-off requests. Recommend a panel for recurring work. "
@@ -117,6 +118,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
         "Drill down with capability_id=... only when full schemas are needed. "
         "Use loomind_data to describe, read, aggregate, or mutate a specific resource_id (for usage, read returns data.projections). "
         "Before changing an existing record, read its exact revision and preserve request_id across retries. "
+        "For requests registered on the collaboration page, use loomind_requests to list, claim, and submit proposals for human confirmation. "
         "Use loomind://context only when broad workspace context is needed. "
         "Never bypass permissions or human review. Project claims apply only to project work."
     )
@@ -157,6 +159,45 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
                 "Scoped credentials cannot access legacy workspace page lists; "
                 "use loomind_app(action='discover', view='catalog') and loomind_data instead."
             )
+
+    @mcp.tool()
+    def loomind_requests(
+        action: str = "list",
+        project_slug: Optional[str] = None,
+        request_id: Optional[str] = None,
+        proposal: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """List open collaboration requests, claim one, or submit a structured proposal.
+
+        Use action="list" with an optional project_slug. Use action="claim" with request_id.
+        For action="propose", provide request_id and a proposal containing kind
+        (create_project, update_project, or reschedule), project_slug for existing projects,
+        fields, and optional sources and missing fields. A human confirms the proposal.
+        """
+        nonlocal r5_store
+        if action not in {"list", "claim", "propose"}:
+            raise ValueError("Unknown request action")
+        if action != "list":
+            _require_write()
+            if not request_id:
+                raise ValueError("request_id is required")
+        principal = _current_principal(config)
+        if r5_store is None:
+            from loomind_bench.core.r5_store import R5Store
+
+            r5_store = R5Store(db, _page_store().pages_dir.parent)
+        if action == "list":
+            return {"requests": r5_store.requests(slug=project_slug, principal=principal)}
+        if action == "claim":
+            result = {"request": r5_store.claim_request(request_id, principal)}
+        else:
+            if proposal is None:
+                raise ValueError("proposal is required")
+            result = {
+                "proposal": r5_store.create_proposal({**proposal, "request_id": request_id}, principal, source="agent")
+            }
+        db._publish("r5_requests", {})
+        return result
 
     @mcp.tool()
     def loomind_pages() -> Dict[str, Any]:
@@ -443,7 +484,29 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
     def loomind_status() -> Dict[str, Any]:
         """Get current workspace focus, available projects, active claims, blocked decisions, and recent events."""
         _require_workspace()
-        return present_result(db.get_status(), lc)
+        principal = _current_principal(config)
+        status = present_result(db.get_status(), lc)
+        svc = _r6()
+        collab = svc.collaboration_view(principal)
+        if collab.get("ok"):
+            existing_claimed = list(status.get("claimed") or [])
+            for run in collab.get("active_runs") or []:
+                timing = run.get("timing") or {}
+                existing_claimed.append({
+                    "slug": run["project_slug"],
+                    "task": run["task_id"],
+                    "workflow_id": run["workflow_id"],
+                    "run_id": run["run_id"],
+                    "name": run.get("project_name") or run["project_slug"],
+                    "by": run["actor_label"],
+                    "action": run.get("current_action") or run.get("goal") or "",
+                    "started_at": run.get("started_at") or "",
+                    "since_min": int(timing.get("claimed_elapsed_seconds", 0)) // 60,
+                    "expires_in_min": int(timing.get("lease_remaining_seconds", 0)) // 60,
+                    "liveness": run.get("liveness") or "unmonitored",
+                })
+            status["claimed"] = existing_claimed
+        return status
 
     @mcp.tool()
     async def loomind_data(
@@ -617,16 +680,46 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
         except BuilderError as exc:
             return exc.as_dict()
 
+    def _r6():
+        nonlocal r6_store, r5_store
+        if r6_store is None:
+            from loomind_bench.core.r6_collab import R6Service
+            if r5_store is None:
+                from loomind_bench.core.r5_store import R5Store
+                r5_store = R5Store(db, _page_store().pages_dir.parent)
+            r6_store = R6Service(db, _page_store().pages_dir.parent, r5_store=r5_store)
+        return r6_store
+
     @mcp.tool()
     def loomind_claim(
         slug: str,
         note: str = "",
         by: str = "",
         ttl_min: int = 30,
+        task: str = "",
+        workflow_id: str = "",
+        instance_id: str = "",
+        goal: str = "",
+        eta: str = "",
+        writes: Optional[List[str]] = None,
+        reads: Optional[List[str]] = None,
+        read_only: Optional[bool] = None,
+        instruction_id: str = "",
+        request_id: str = "",
+        heartbeat_enabled: bool = False,
     ) -> Dict[str, Any]:
-        """Claim a project slug atomically so concurrent agents do not collide."""
+        """Claim a project slug (exclusive) or a task inside it (parallel when scopes do not overlap)."""
         _require_write()
         principal = _current_principal(config)
+        if task.strip():
+            return _r6().claim_task(
+                slug, task.strip(), principal,
+                workflow_id=workflow_id, instance_id=instance_id, by=_resolve_actor(by),
+                note=note, goal=goal, eta=eta, ttl_min=ttl_min,
+                writes=writes, reads=reads, read_only=read_only,
+                instruction_id=instruction_id, heartbeat_enabled=heartbeat_enabled,
+                request_id=request_id,
+            )
         from loomind_bench.core.legacy_operations import execute_compat
         return execute_compat(db, principal, "claims", "claim", slug=slug,
                               data={"note": note, "ttl_min": ttl_min}, source="mcp",
@@ -637,10 +730,24 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
         slug: str,
         by: str = "",
         force: bool = False,
+        task: str = "",
+        workflow_id: str = "",
+        run_id: str = "",
+        instance_id: str = "",
+        lease_epoch: Optional[int] = None,
+        reason: str = "",
+        recovery_note: str = "",
     ) -> Dict[str, Any]:
-        """Release an active project claim."""
+        """Release an active project claim or task run."""
         _require_write()
         principal = _current_principal(config)
+        if task.strip() or run_id.strip():
+            return _r6().release_task(
+                slug, task.strip(), principal,
+                workflow_id=workflow_id, run_id=run_id, instance_id=instance_id,
+                lease_epoch=lease_epoch, force=force, reason=reason,
+                recovery_note=recovery_note, by=_resolve_actor(by),
+            )
         if force and "admin" not in principal.permissions:
             return {"ok": False, "reason": "forbidden", "status": 403}
         from loomind_bench.core.legacy_operations import execute_compat
@@ -656,10 +763,27 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
         release: bool = False,
         expected_revision: Optional[int] = None,
         request_id: Optional[str] = None,
+        task: str = "",
+        workflow_id: str = "",
+        run_id: str = "",
+        instance_id: str = "",
+        lease_epoch: Optional[int] = None,
+        eta: Optional[str] = None,
+        state: Optional[str] = None,
     ) -> Dict[str, Any]:
-        """Record validated project progress (updates projects.doing and appends an event)."""
+        """Record validated project progress or task-run progress (task progress never overwrites project brief)."""
         _require_write()
         principal = _current_principal(config)
+        if task.strip() or run_id.strip():
+            if release:
+                return {"ok": False, "reason": "invalid_operation", "status": 422,
+                        "message": "Release the task claim with loomind_release as a separate operation."}
+            return _r6().progress_task(
+                slug, task.strip(), text, principal,
+                workflow_id=workflow_id, run_id=run_id, instance_id=instance_id,
+                lease_epoch=lease_epoch, next_step=next, eta=eta,
+                by=_resolve_actor(by), state=state, request_id=request_id or "",
+            )
         if principal.kind == "agent":
             if release:
                 return {"ok": False, "reason": "invalid_operation", "status": 422,
@@ -672,6 +796,236 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
         return execute_progress_compat(db, principal, slug, text, next_step=next,
                                        release=release, source="mcp",
                                        actor_label=_resolve_actor(by))
+
+    @mcp.tool()
+    def loomind_workflow(
+        action: str,
+        project_slug: str = "",
+        workflow_id: str = "",
+        expected_revision: int = 0,
+        request_id: str = "",
+        format: str = "",
+        diagram: Optional[str] = None,
+        graph: Optional[Dict[str, Any]] = None,
+        task_fields: Optional[Dict[str, Dict[str, Any]]] = None,
+        edge_fields: Optional[Dict[str, Dict[str, Any]]] = None,
+        changes: Optional[List[Dict[str, Any]]] = None,
+        draft_id: str = "",
+        revision: Optional[int] = None,
+        title: str = "",
+        timezone: str = "Asia/Shanghai",
+        source_ref: Optional[Dict[str, Any]] = None,
+        instance_id: str = "",
+        note: str = "",
+        by: str = "",
+    ) -> Dict[str, Any]:
+        """Manage R6 versioned task DAG workflows (describe, validate, propose, get, patch, export, approve, reject)."""
+        svc = _r6()
+        principal = _current_principal(config)
+        if action == "describe":
+            return svc.describe_workflow_tool()
+        if action == "validate":
+            return svc.validate_workflow(
+                project_slug, principal, input_format=format, diagram=diagram, graph=graph,
+                task_fields=task_fields, edge_fields=edge_fields, title=title,
+                timezone_name=timezone, source_ref=source_ref,
+            )
+        if action in {"get", "export"}:
+            return svc.get_workflow(
+                project_slug, workflow_id, principal, revision=revision,
+                fmt="mermaid" if action == "export" or format == "mermaid" else "graph",
+            )
+        _require_write()
+        if action == "propose":
+            return svc.propose_workflow(
+                project_slug, workflow_id, principal,
+                expected_revision=expected_revision, request_id=request_id,
+                instance_id=instance_id, input_format=format, diagram=diagram, graph=graph,
+                task_fields=task_fields, edge_fields=edge_fields, title=title,
+                timezone_name=timezone, source_ref=source_ref, by=_resolve_actor(by),
+            )
+        if action == "patch":
+            return svc.patch_workflow(
+                project_slug, workflow_id, changes or [], principal,
+                expected_revision=expected_revision, request_id=request_id,
+                instance_id=instance_id, by=_resolve_actor(by),
+            )
+        if action == "approve":
+            return svc.approve_draft(draft_id, principal, note=note, by=_resolve_actor(by))
+        if action == "reject":
+            return svc.reject_draft(draft_id, principal, note=note, by=_resolve_actor(by))
+        return {"ok": False, "reason": "invalid_action", "status": 422, "message": f"未知 action: {action!r}"}
+
+    @mcp.tool()
+    def loomind_work(
+        action: str,
+        project_slug: str = "",
+        workflow_id: str = "",
+        task_id: str = "",
+        run_id: str = "",
+        instance_id: str = "",
+        lease_epoch: Optional[int] = None,
+        cursor: str = "",
+        request_id: str = "",
+        text: str = "",
+        note: str = "",
+        next_step: Optional[str] = None,
+        eta: Optional[str] = None,
+        state: Optional[str] = None,
+        ttl_min: int = 30,
+        writes: Optional[List[str]] = None,
+        reads: Optional[List[str]] = None,
+        read_only: Optional[bool] = None,
+        from_task: str = "",
+        kind: str = "info",
+        expected_action: str = "",
+        dependency_ref: str = "",
+        basis_version: str = "",
+        reply_to: str = "",
+        message_id: str = "",
+        message_status: str = "read",
+        submission_id: str = "",
+        handoff_id: str = "",
+        outputs: Optional[Dict[str, Any]] = None,
+        artifacts: Optional[List[Dict[str, Any]]] = None,
+        verification_evidence: str = "",
+        mark_verified: bool = False,
+        untested: Optional[List[str]] = None,
+        risks: Optional[List[str]] = None,
+        decision: str = "accepted",
+        query: str = "",
+        source_project: str = "",
+        source_artifact_id: str = "",
+        source_version: str = "",
+        relation_id: str = "",
+        rationale: str = "",
+        limitations: str = "",
+        verification: str = "",
+        scope: str = "",
+        capability_name: str = "",
+        tags: Optional[List[str]] = None,
+        artifact_label: str = "",
+        artifact_kind: str = "report",
+        artifact_version: str = "1",
+        ref_uri: str = "",
+        git_repo: str = "",
+        git_commit: str = "",
+        content_base64: str = "",
+        idea_slug: str = "",
+        due: str = "",
+        force: bool = False,
+        reason: str = "",
+        recovery_note: str = "",
+        max_bytes: int = 2048,
+        heartbeat_enabled: bool = False,
+        by: str = "",
+    ) -> Dict[str, Any]:
+        """R6 collaboration tool: inbox, preflight, claim, renew, progress, message, submit, verify, accept, acknowledge, release, changes, resume_pack, discover, reuse, artifacts."""
+        svc = _r6()
+        principal = _current_principal(config)
+        actor = _resolve_actor(by)
+
+        if action == "inbox":
+            return svc.collaboration_view(principal, project_slug=project_slug)
+        if action == "preflight":
+            return svc.preflight(project_slug, task_id, principal, workflow_id=workflow_id, instance_id=instance_id)
+        if action == "changes":
+            return svc.get_changes(project_slug, principal, cursor=cursor, workflow_id=workflow_id, task_id=task_id, max_bytes=max_bytes)
+        if action == "resume_pack":
+            return svc.task_resume_pack(project_slug, task_id, principal, workflow_id=workflow_id, instance_id=instance_id)
+        if action == "discover":
+            return svc.discover_projects(principal, query=query, exclude_project=project_slug, max_bytes=max(max_bytes, 4096))
+
+        _require_write()
+        if action == "claim":
+            return svc.claim_task(
+                project_slug, task_id, principal,
+                workflow_id=workflow_id, instance_id=instance_id, by=actor,
+                note=note or text, goal=text, eta=eta or "", ttl_min=ttl_min,
+                writes=writes, reads=reads, read_only=read_only,
+                heartbeat_enabled=heartbeat_enabled, request_id=request_id,
+            )
+        if action == "renew":
+            return svc.renew_task(
+                project_slug, task_id, principal,
+                workflow_id=workflow_id, run_id=run_id, instance_id=instance_id,
+                lease_epoch=lease_epoch, ttl_min=ttl_min,
+                heartbeat=heartbeat_enabled,
+            )
+        if action == "progress":
+            return svc.progress_task(
+                project_slug, task_id, text or note, principal,
+                workflow_id=workflow_id, run_id=run_id, instance_id=instance_id,
+                lease_epoch=lease_epoch, next_step=next_step, eta=eta, by=actor,
+                state=state, request_id=request_id,
+            )
+        if action in {"release", "cancel"}:
+            return svc.release_task(
+                project_slug, task_id, principal,
+                workflow_id=workflow_id, run_id=run_id, instance_id=instance_id,
+                lease_epoch=lease_epoch, force=force, reason=reason,
+                recovery_note=recovery_note, by=actor, cancel=(action == "cancel"),
+            )
+        if action == "message":
+            return svc.send_message(
+                project_slug, task_id, text or note, principal,
+                workflow_id=workflow_id, from_task=from_task, kind=kind,
+                dependency_ref=dependency_ref, basis_version=basis_version,
+                expected_action=expected_action, reply_to=reply_to,
+                instance_id=instance_id, by=actor, request_id=request_id,
+            )
+        if action == "mark_message":
+            return svc.mark_message_status(message_id, message_status, principal)
+        if action == "submit":
+            return svc.submit_task(
+                project_slug, task_id, principal,
+                workflow_id=workflow_id, run_id=run_id, instance_id=instance_id,
+                lease_epoch=lease_epoch, summary=text or note, outputs=outputs,
+                artifacts=artifacts, verification_evidence=verification_evidence,
+                mark_verified=mark_verified, untested=untested, risks=risks,
+                next_action=next_step or "", by=actor, request_id=request_id,
+            )
+        if action == "verify":
+            return svc.verify_submission(submission_id, principal, evidence=verification_evidence or text or note, by=actor)
+        if action in {"accept", "return"}:
+            return svc.accept_submission(
+                submission_id, "returned" if action == "return" else decision,
+                principal, note=note or text, by=actor,
+            )
+        if action == "acknowledge":
+            return svc.acknowledge_handoff(
+                handoff_id, task_id, principal, instance_id=instance_id,
+                run_id=run_id, note=note or text, by=actor, request_id=request_id,
+            )
+        if action == "register_artifact":
+            return svc.register_artifact(
+                project_slug, principal, label=artifact_label or text, kind=artifact_kind,
+                version=artifact_version, workflow_id=workflow_id, task_id=task_id,
+                ref_uri=ref_uri, git_repo=git_repo, git_commit=git_commit,
+                content_base64=content_base64, note=note, by=actor, artifact_id=source_artifact_id,
+            )
+        if action == "revoke_artifact":
+            return svc.revoke_artifact(project_slug, source_artifact_id, principal, reason=reason or note)
+        if action == "register_capability":
+            return svc.register_capability(
+                project_slug, principal, name=capability_name or text, summary=note,
+                tags=tags, artifact_id=source_artifact_id, artifact_version=source_version,
+                scope=scope, limitations=limitations, verification=verification,
+            )
+        if action == "propose_reuse":
+            return svc.propose_reuse(
+                source_project, source_artifact_id, source_version, project_slug, principal,
+                target_workflow=workflow_id, target_task=task_id, rationale=rationale or text,
+                scope=scope, limitations=limitations, verification=verification,
+            )
+        if action in {"confirm_reuse", "reject_reuse"}:
+            return svc.review_reuse(
+                relation_id, "confirm" if action == "confirm_reuse" else "reject",
+                principal, note=note or text,
+            )
+        if action == "convert_idea":
+            return svc.convert_idea_to_task(idea_slug, project_slug, principal, workflow_id=workflow_id or "adhoc", task_id=task_id, due=due)
+        return {"ok": False, "reason": "invalid_action", "status": 422, "message": f"未知 action: {action!r}"}
 
     @mcp.tool()
     def loomind_timeline(slug: str = "", days: int = 7) -> Dict[str, Any]:

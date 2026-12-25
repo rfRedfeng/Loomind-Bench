@@ -1,0 +1,92 @@
+{
+  "default": "team",
+  "templates": [
+    {
+      "id": "team",
+      "label": "团队",
+      "home_title": "今日总览",
+      "home_brief_label": "当前简报",
+      "project_label": "项目",
+      "deliverable_label": "交付项",
+      "nav_labels": {
+        "overview": "项目概述",
+        "weekly": "项目周讯",
+        "evidence": "成果",
+        "documents": "方案与决定",
+        "materials": "全部资料"
+      },
+      "sections": {
+        "stage": "当前阶段",
+        "review": "审阅结论",
+        "annotations": "批注",
+        "versions": "历史版本",
+        "responses": "上一版意见"
+      },
+      "doc_label": "方案审阅",
+      "review_enabled": true,
+      "approve_label": "同意方向",
+      "return_label": "退回修订",
+      "empty_weekly": "本期尚未整理。可以先阅读概述和简报，或手工补写周讯。",
+      "generate_label": "生成面板",
+      "project_command_placeholder": "把目标图和样机差异整理成验收清单"
+    },
+    {
+      "id": "class",
+      "label": "班级",
+      "home_title": "班级总览",
+      "home_brief_label": "课程简报",
+      "project_label": "班级项目",
+      "deliverable_label": "待补交项",
+      "nav_labels": {
+        "overview": "课程概述",
+        "weekly": "教学周讯",
+        "evidence": "作业与成果",
+        "documents": "教案与决定",
+        "materials": "全部资料"
+      },
+      "sections": {
+        "stage": "教学阶段",
+        "review": "教案审阅",
+        "annotations": "批注",
+        "versions": "历史版本",
+        "responses": "上一版意见"
+      },
+      "doc_label": "教案审阅",
+      "review_enabled": true,
+      "approve_label": "同意方向",
+      "return_label": "退回修订",
+      "empty_weekly": "本周教学周讯尚未整理。",
+      "generate_label": "生成面板",
+      "project_command_placeholder": "整理本周教学进度与待补交作业"
+    },
+    {
+      "id": "personal",
+      "label": "个人",
+      "home_title": "我的空间",
+      "home_brief_label": "本周简报",
+      "project_label": "事项",
+      "deliverable_label": "待办",
+      "nav_labels": {
+        "overview": "概述",
+        "weekly": "本周回顾",
+        "evidence": "成果",
+        "documents": "想法与决定",
+        "materials": "全部资料"
+      },
+      "sections": {
+        "stage": "当前状态",
+        "review": "审阅",
+        "annotations": "批注",
+        "versions": "历史版本",
+        "responses": "上一版意见"
+      },
+      "doc_label": "文稿",
+      "review_enabled": false,
+      "approve_label": "确认",
+      "return_label": "退回",
+      "empty_weekly": "本周回顾尚未整理。",
+      "generate_label": "生成面板",
+      "project_command_placeholder": "整理我的待办和本周想做的事"
+    }
+  ]
+}

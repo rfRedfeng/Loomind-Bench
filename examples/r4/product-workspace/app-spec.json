@@ -10,25 +10,34 @@
       "type": "RecordTable",
       "heading": "功能与风险巡查",
       "source": "dataset.product_items",
-      "display": "cards",
+      "display": "list",
       "card": {
         "title": "title",
-        "tags": ["maturity", "owner"],
+        "tags": [
+          "maturity"
+        ],
         "subtitle": "summary",
         "footer": "next_step",
         "meta": "updated_at",
-        "columns": 2
+        "metadata": "owner"
       },
-      "default_sort": [{"field": "updated_at", "dir": "desc"}],
-      "actions": ["update"]
-    },
-    {
-      "id": "inspection-table",
-      "type": "RecordTable",
-      "heading": "完整记录表",
-      "source": "dataset.product_items",
-      "columns": ["title", "maturity", "owner", "next_step"],
-      "actions": ["update"]
+      "default_sort": [
+        {
+          "field": "updated_at",
+          "dir": "desc"
+        }
+      ],
+      "actions": [
+        "update"
+      ],
+      "frame": "section",
+      "columns": [
+        "title",
+        "maturity",
+        "owner",
+        "summary",
+        "next_step"
+      ]
     }
   ]
 }

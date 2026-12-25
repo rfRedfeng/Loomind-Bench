@@ -5,7 +5,7 @@ const CACHE='loomind:appearance:v2';
 /** A theme enabled with a read-only token lives in this browser only. */
 const LOCAL='loomind:appearance:local';
 const preference=window.matchMedia('(prefers-color-scheme: dark)');
-let current:Appearance={version:2,active:'studio',mode:'system',packages:builtinThemes,revision:'initial'};
+let current:Appearance={version:2,active:'warm',mode:'system',packages:builtinThemes,revision:'initial'};
 const fonts={system:'-apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif',serif:'"Noto Serif SC", "Songti SC", Georgia, serif',mono:'ui-monospace, "SFMono-Regular", Consolas, monospace'};
 export function activeScheme(theme:ThemePackage,mode:ThemeMode){const preferred=mode==='system'?(preference.matches?'dark':'light'):mode;const key=theme.schemes[preferred]?preferred:theme.schemes.light?'light':'dark';return {key,scheme:theme.schemes[key]!};}
 export function applyAppearance(state:Appearance,persist=true){

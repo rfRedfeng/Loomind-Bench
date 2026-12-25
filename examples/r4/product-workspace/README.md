@@ -7,7 +7,7 @@
 | 文件 | 用途 |
 |---|---|
 | `records.json` | 合成项目信息、`product_items` 与受限 `restricted_backlog` 的数据定义和记录 |
-| `app-spec.json` | 可由 Builder 预览发布的页面声明：卡片巡查视图与完整表格视图 |
+| `app-spec.json` | 可由 Builder 预览发布的巡查列表，原位切换表格并沿用搜索、筛选和排序 |
 | `organization.json` | 项目规则：把 `inspection` 区域绑定到页面视图与 `dataset.product_items`，并声明匹配键与同步规则 |
 | `README.md` | 用途、数据边界与验收入口说明 |
 

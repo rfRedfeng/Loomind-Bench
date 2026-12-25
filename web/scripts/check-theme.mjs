@@ -28,7 +28,7 @@ if(failures)process.exitCode=1;else console.log(`Theme checks passed (${css.leng
 const packageRoot=path.resolve(root,'../../loomind_bench/page_system/themes');
 const Ajv=(await import('ajv')).default;
 const validatePackage=new Ajv({allErrors:true,strict:false}).compile(JSON.parse(fs.readFileSync(path.join(packageRoot,'theme.schema.json'),'utf8')));
-for(const filename of ['studio.json','graphite.json','botanical.json']){
+for(const filename of ['warm.json','studio.json','graphite.json','botanical.json']){
  const theme=JSON.parse(fs.readFileSync(path.join(packageRoot,filename),'utf8'));
  if(!validatePackage(theme)){console.error(filename,validatePackage.errors);failures++;continue;}
  for(const [mode,scheme] of Object.entries(theme.schemes)){

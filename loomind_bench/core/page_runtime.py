@@ -249,29 +249,44 @@ def usage_data(db, cfg, locale=None):
     )
 
 
-def business_data(page_id, db, cfg, locale=None):
+def business_data(page_id, db, cfg, locale=None, project_filter=None):
+    if page_id == 'usage':
+        return usage_data(db, cfg, locale)
+    projects = db.list_projects(include_children=False)
+    if project_filter is not None:
+        projects = [p for p in projects if project_filter(p)]
+    visible = {p.get('slug') for p in projects}
     if page_id == 'overview':
         status = db.get_status()
+        recent = db.get_timeline(days=14)['items']
+        if project_filter is not None:
+            status = dict(status)
+            if status.get('focus') and status['focus'].get('slug') not in visible:
+                status['focus'] = None
+            for key in ('available', 'claimed'):
+                status[key] = [item for item in (status.get(key) or []) if item.get('slug') in visible]
+            status['blocked'] = [d for d in (status.get('blocked') or [])
+                                 if not d.get('project') or d.get('project') in visible]
+            recent = [item for item in recent if not item.get('slug') or item.get('slug') in visible]
         if locale:
             status = present_result(status, locale)
-        projects = db.list_projects(include_children=False)
         focus = status.get('focus')
         if focus:
             full = next((p for p in projects if p['slug'] == focus['slug']), {})
             focus = dict(full, **focus)
         ideas = db.list_ideas()
-        return dict(summary=dict(projects=len(projects), available=len(status['available']), claimed=len(status['claimed']), blocked=len(status['blocked']), ideas=len(ideas), days_left=focus.get('days_left') if focus else None), focus=focus, blocked=status['blocked'], projects=[p for p in projects if not focus or p['slug'] != focus['slug']], recent=db.get_timeline(days=14)['items'][:6], ideas=ideas[:4])
+        return dict(summary=dict(projects=len(projects), available=len(status['available']), claimed=len(status['claimed']), blocked=len(status['blocked']), ideas=len(ideas), days_left=focus.get('days_left') if focus else None), focus=focus, blocked=status['blocked'], projects=[p for p in projects if not focus or p['slug'] != focus['slug']], recent=recent[:6], ideas=ideas[:4])
     if page_id == 'projects':
-        projects = db.list_projects(include_children=False)
         return dict(main=[p for p in projects if p.get('is_main')], others=[p for p in projects if not p.get('is_main')])
     if page_id == 'ideas':
         return dict(ideas=db.list_ideas())
     if page_id == 'activity':
-        return dict(items=db.get_timeline(days=14)['items'])
+        items = db.get_timeline(days=14)['items']
+        if project_filter is not None:
+            items = [item for item in items if not item.get('slug') or item.get('slug') in visible]
+        return dict(items=items)
     if page_id == 'calendar':
-        return dict(months=build_calendar_viewmodel(db.list_projects(), db.get_kv('schedule', {}), locale).get('months', []))
-    if page_id == 'usage':
-        return usage_data(db, cfg, locale)
+        return dict(months=build_calendar_viewmodel(projects, db.get_kv('schedule', {}), locale).get('months', []))
     raise KeyError(page_id)
 
 

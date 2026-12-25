@@ -9,6 +9,7 @@ import "./components/workspace.css";
 import "./page-system/styles/panel.css";
 import "./page-system/styles/records.css";
 import "./page-system/styles/charts.css";
+import "./r5/r5.css";
 
 // Instance page components are plain scripts loaded at runtime — no bundler on
 // their side — so React is handed to them through the global scope.

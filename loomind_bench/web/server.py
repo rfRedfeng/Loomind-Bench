@@ -24,9 +24,13 @@ from loomind_bench.web.auth import (MCPAuthASGIApp, check_csrf, collector_princi
                                     extract_role_from_request, principal_from_request)
 from loomind_bench.web.data_api import create_data_router
 from loomind_bench.web.context_api import create_context_router
+from loomind_bench.web.r5_api import create_r5_router
+from loomind_bench.core.r5_store import R5Store
+from loomind_bench.web.r6_api import create_r6_router
+from loomind_bench.core.r6_collab import R6Service
 from loomind_bench.web.builder_api import create_builder_router
 from loomind_bench.core.builder import BuilderService
-from loomind_bench.web.user_session import RENEWAL_WINDOW, issue_user_session, session_expiry, user_token_matches
+from loomind_bench.web.user_session import RENEWAL_WINDOW, issue_user_session, resolve_user_token, session_expiry, session_user, user_token_matches
 from loomind_bench.config import SiteConfig, load_config
 from loomind_bench.core.connections import ConnectionConflict
 from loomind_bench.core import page_files
@@ -90,10 +94,12 @@ def create_app(
     if store.event_bus is None:
         store.event_bus = event_bus
 
+    r5 = R5Store(store, page_dir.parent)
+    r6 = R6Service(store, page_dir.parent, r5_store=r5)
     pages = PageStore(store, page_dir)
     builder = BuilderService(store, pages, provider_registry=provider_registry)
     spa_csp = _spa_csp(BASE_DIR.parent / "webdist")
-    mcp = create_mcp_server(store, cfg, builder=builder, provider_registry=builder.provider_registry)
+    mcp = create_mcp_server(store, cfg, builder=builder, provider_registry=builder.provider_registry, r5_store=r5, r6_store=r6)
     mcp_sub_app, mcp_session_manager = build_mcp_http_app(mcp, cfg)
     mcp_info = get_mcp_runtime_info()
 
@@ -124,9 +130,13 @@ def create_app(
     app.state.config = cfg
     app.state.db = store
     app.state.event_bus = event_bus
+    app.state.r5 = r5
+    app.state.r6 = r6
     app.state.mcp_info = mcp_info
     app.include_router(create_data_router(store, cfg, pages, provider_registry=builder.provider_registry))
     app.include_router(create_context_router(store, pages, cfg))
+    app.include_router(create_r5_router(cfg, r5))
+    app.include_router(create_r6_router(cfg, r6))
     app.include_router(create_builder_router(cfg, builder))
 
     # CORS for local dev tools & MCP Inspector (credentials disabled to keep cookie auth strictly same-origin)
@@ -153,6 +163,7 @@ def create_app(
             "Mcp-Method",
             "Mcp-Name",
             "X-Loomind-Actor",
+            "X-Loomind-Instance",
             "X-Loomind-CSRF",
         ],
         expose_headers=["Mcp-Session-Id", "MCP-Protocol-Version"],
@@ -223,31 +234,32 @@ def create_app(
 
     @app.post("/api/v1/login")
     async def api_login(request: Request, body: LoginRequest):
-        """Exchange the user token for a signed browser session."""
-        resp = JSONResponse({"ok": True, "role": "write"}, headers={"Cache-Control": "no-store"})
+        """Exchange a user token for a signed browser session."""
         if not cfg.auth.enabled:
-            return resp
-        if not cfg.auth.user_token:
-            raise HTTPException(status_code=503, detail="请先配置浏览器用户令牌 auth.user_token")
-        if not user_token_matches(body.token, cfg.auth):
+            return JSONResponse({"ok": True, "role": "write"}, headers={"Cache-Control": "no-store"})
+        if not cfg.auth.user_token and not cfg.auth.users:
+            raise HTTPException(status_code=503, detail="请先配置浏览器用户令牌 auth.user_token 或 auth.users")
+        user_id = resolve_user_token(body.token, cfg.auth)
+        if user_id is None:
             raise HTTPException(status_code=401, detail="用户令牌无效")
-        issue_user_session(request, resp, cfg.auth)
+        credential = cfg.auth.users.get(user_id)
+        role = "write" if user_id == "workspace" or (credential and credential.role == "write") else "read"
+        resp = JSONResponse({"ok": True, "role": role, "user_id": user_id}, headers={"Cache-Control": "no-store"})
+        issue_user_session(request, resp, cfg.auth, user_id)
         return resp
 
     @app.get("/api/v1/session")
     async def api_session(request: Request):
         """Tell the SPA whether the current visitor may write."""
         principal = None
+        role = None
         try:
             principal = principal_from_request(request, cfg)
+            role = "write" if "write" in principal.permissions else "read"
         except HTTPException:
             principal = None
-        if not cfg.auth.enabled or session_expiry(request, cfg.auth) is not None:
+        if not cfg.auth.enabled:
             role = "write"
-        elif principal is not None and "write" in principal.permissions:
-            role = "write"
-        else:
-            role = None
         can_write = role == "write"
         return {"authenticated": principal is not None,
                 "role": role or ("write" if not cfg.auth.enabled else "read"),
@@ -287,15 +299,41 @@ def create_app(
         _api_guard(request, "read")
         return present_result(store.get_status(), request.state.locale_context)
 
+    def _r5_visible_filter(request: Request):
+        principal = principal_from_request(request, cfg)
+        return lambda project: r5.can(principal, str(project.get("slug") or ""), "read", project)
+
+    def _r5_visible_slugs(request: Request):
+        flt = _r5_visible_filter(request)
+        return {p["slug"] for p in store.list_projects(include_children=True) if flt(p)}
+
     @app.get("/api/v1/status")
     async def api_status(request: Request) -> Dict[str, Any]:
         _api_guard(request, "read")
-        return present_result(store.get_status(), request.state.locale_context)
+        status_data = store.get_status()
+        visible = _r5_visible_slugs(request)
+        if len(visible) < len(store.list_projects(include_children=True)):
+            status_data = dict(status_data)
+            if status_data.get("focus") and status_data["focus"].get("slug") not in visible:
+                status_data["focus"] = None
+            for key in ("available", "claimed"):
+                status_data[key] = [item for item in (status_data.get(key) or []) if item.get("slug") in visible]
+            status_data["blocked"] = [d for d in (status_data.get("blocked") or [])
+                                      if not d.get("project") or d.get("project") in visible]
+            status_data["recent"] = [item for item in (status_data.get("recent") or [])
+                                     if not item.get("slug") or item.get("slug") in visible]
+        return present_result(status_data, request.state.locale_context)
 
     @app.get("/api/v1/timeline")
     async def api_timeline(request: Request, slug: str = "", days: int = 7) -> Dict[str, Any]:
         _api_guard(request, "read")
-        return present_result(store.get_timeline(slug=slug, days=days), request.state.locale_context)
+        timeline = store.get_timeline(slug=slug, days=days)
+        visible = _r5_visible_slugs(request)
+        if len(visible) < len(store.list_projects(include_children=True)):
+            timeline = dict(timeline)
+            timeline["items"] = [item for item in (timeline.get("items") or [])
+                                 if not item.get("slug") or item.get("slug") in visible]
+        return present_result(timeline, request.state.locale_context)
 
     @app.get("/api/v1/stream")
     async def api_stream(request: Request):
@@ -457,14 +495,18 @@ def create_app(
     @app.get("/api/v1/projects")
     async def api_projects(request: Request):
         _api_guard(request, "read")
-        return {"projects": store.list_projects()}
+        principal = principal_from_request(request, cfg)
+        return {"projects": [p for p in store.list_projects() if r5.can(principal, p.get("slug", ""), "read", p)]}
 
     @app.get("/api/v1/projects/{slug}")
     async def api_project_detail(request: Request, slug: str):
         role = _api_guard(request, "read")
+        principal = principal_from_request(request, cfg)
         proj = store.get_project(slug)
         if not proj:
             raise HTTPException(status_code=404, detail="project not found")
+        if not r5.can(principal, slug, "read", proj):
+            raise HTTPException(status_code=403, detail="没有查看该项目的权限")
         all_projs = store.list_projects(include_children=True)
         parent_slug = proj.get("parent") or ""
         parent_proj = (
@@ -501,8 +543,9 @@ def create_app(
     @app.get("/api/v1/calendar")
     async def api_calendar(request: Request):
         _api_guard(request, "read")
+        principal = principal_from_request(request, cfg)
         schedules = store.get_kv("schedule", {})
-        projects = store.list_projects()
+        projects = [p for p in store.list_projects() if r5.can(principal, p.get("slug", ""), "read", p)]
         try:
             from loomind_bench.web.viewmodels import build_calendar_viewmodel
             vm = build_calendar_viewmodel(projects, schedules)
@@ -595,7 +638,8 @@ def create_app(
                     # may change presentation but cannot change the source or make
                     # a read-only projection writable.
                     if has_business_view(page_id):
-                        computed = business_data(page_id, store, cfg, request.state.locale_context)
+                        computed = business_data(page_id, store, cfg, request.state.locale_context,
+                                                 project_filter=_r5_visible_filter(request))
                         payload = dict(data=computed, revision=0)
                         writable = False
                     else:
@@ -654,7 +698,8 @@ def create_app(
         def read_edit_data():
             definition = next(r for r in definitions(page_dir) if r['id'] == page_id)
             if has_business_view(page_id):
-                data = business_data(page_id, store, cfg, request.state.locale_context)
+                data = business_data(page_id, store, cfg, request.state.locale_context,
+                                     project_filter=_r5_visible_filter(request))
             else:
                 data = pages.read_data(page_id)['data']
             return data, definition.get('schema', {})

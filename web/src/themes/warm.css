@@ -1,22 +1,21 @@
-/* Warm — default. Cream paper, brown ink, subtle grain via gradient. */
+/* Warm — default R5 paper theme. Cream paper, terracotta accent, brown ink. */
 [data-theme="warm"], :root {
-  /* palette */
-  --c-bg:       244 242 237;
-  --c-panel:    255 255 255;
-  --c-panel2:   241 238 231;
-  --c-line:     223 220 213;
-  --c-ink:      26 24 22;
-  --c-dim:      101 93 85;
-  --c-faint:    115 106 97;
-  --c-accent:   184 86 35;
+  --c-bg:       244 241 234;
+  --c-panel:    255 253 249;
+  --c-panel2:   238 233 223;
+  --c-line:     226 219 207;
+  --c-ink:      36 31 26;
+  --c-dim:      94 85 75;
+  --c-faint:    107 97 86;
+  --c-accent:   181 82 31;
   --c-on-accent: 255 255 255;
-  --c-accent2:  143 79 40;
-  --c-ok:       63 125 79;
-  --c-warn:     168 118 31;
-  --c-bad:      162 73 58;
+  --c-accent2:  143 67 24;
+  --c-ok:       63 122 88;
+  --c-warn:     138 97 21;
+  --c-bad:      166 70 55;
 
   /* page background — override `--bg-image` with url(...) for a texture */
-  --bg-image: none;
+  --bg-image: linear-gradient(180deg, rgb(247 244 238), rgb(243 239 232));
   --bg-size: cover;
   --bg-position: center;
   --bg-repeat: no-repeat;
@@ -31,6 +30,7 @@
   --line-height-base: 1.6;
 
   /* shape & density */
-  --radius-card: 14px;
+  --radius-card: 16px;
   --panel-blur: none;
+  --theme-shadow: 0 1px 2px rgb(40 30 20 / .04), 0 8px 24px rgb(60 40 20 / .04);
 }

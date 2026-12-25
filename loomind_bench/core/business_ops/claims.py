@@ -99,6 +99,14 @@ def execute(service, operation: str, request: dict[str, Any], principal,
             ).fetchone()
             if blocked:
                 raise OperationFailure("blocked", 409, decision_id=blocked["id"], question=blocked["question"])
+            from loomind_bench.core.r6_store import has_active_task_runs
+            task_run = has_active_task_runs(conn, slug, now_ts)
+            if task_run is not None:
+                raise OperationFailure(
+                    "already_claimed", 409, reason="task_claimed",
+                    claimed_by=task_run["actor_label"], held_by_task=task_run["task_id"],
+                    workflow_id=task_run["workflow_id"],
+                )
             if operation == "renew" and existing is None:
                 raise OperationFailure("not_claimed", 409, id=slug)
             legacy_human_owner = bool(existing and not existing["principal_id"]

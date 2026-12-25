@@ -10,7 +10,7 @@ from fastapi import HTTPException, Request
 from loomind_bench.config import SiteConfig
 from loomind_bench.agent.mcp import auth_actor_var, auth_principal_var, auth_role_var
 from loomind_bench.core.identity import Principal, principal_for_collector, principal_for_role, principal_for_token
-from loomind_bench.web.user_session import session_expiry
+from loomind_bench.web.user_session import resolve_user_token, session_expiry, session_user
 
 
 def resolve_token_role(token: str, config: SiteConfig) -> Optional[str]:
@@ -41,7 +41,14 @@ def extract_role_from_request(request: Request, config: SiteConfig) -> Tuple[Opt
         return role, "query"
 
     if session_expiry(request, config.auth) is not None:
-        return "write", "cookie"
+        user_id = session_user(request, config.auth)
+        if user_id and user_id != "workspace":
+            credential = config.auth.users.get(user_id)
+            if credential is None:
+                return None, "none"
+            return ("write" if credential.role == "write" else "read"), "cookie"
+        if user_id == "workspace":
+            return "write", "cookie"
 
     return None, "none"
 
@@ -72,6 +79,21 @@ def principal_from_request(request: Request, config: SiteConfig) -> Principal:
     if source in {"bearer", "query"}:
         raw = request.headers.get("authorization", "")[7:] if source == "bearer" else request.query_params.get("k", "")
         principal = principal_for_token(raw, config, source, actor)
+    elif source == "cookie":
+        user_id = session_user(request, config.auth)
+        if user_id and user_id != "workspace":
+            credential = config.auth.users.get(user_id)
+            if credential is None:
+                raise HTTPException(status_code=401, detail="Unauthorized")
+            permissions = frozenset({"read", "write"} if credential.role == "write" else {"read"})
+            if credential.is_admin:
+                permissions = permissions | {"admin"}
+            principal = Principal(
+                f"human:{user_id}", "human", permissions, frozenset({"*"}), "cookie",
+                (actor.strip() or credential.name or user_id)[:120],
+            )
+        else:
+            principal = principal_for_role(role, source, actor)
     else:
         principal = principal_for_role(role, source, actor)
     if principal is None:

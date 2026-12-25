@@ -4,7 +4,6 @@ import {readAppearance} from './appearance/api';
 import { Routes, Route, Navigate, Link, useParams } from 'react-router-dom';
 import Layout from './components/Layout';
 import { usePageRegistry } from './page-system/PageRegistry';
-import Projects from './pages/Projects';
 import Connections from './pages/Connections';
 import Settings from './pages/Settings';
 import Login from './pages/Login';
@@ -14,6 +13,12 @@ import { PageRegistry } from './page-system/PageRegistry';
 import { listPages, isStatic } from './page-system/transport';
 import { useApi } from './hooks/useApi';
 import { ErrorBox, Loading } from './components/States';
+import HomePage from './r5/HomePage';
+import ProjectPage from './r5/ProjectPage';
+import ReviewPage from './r5/ReviewPage';
+import CollaborationPage from './r6/CollaborationPage';
+import IdeaR6Panel from './r6/IdeaR6Panel';
+import ScheduleR6Strip from './r6/ScheduleR6Strip';
 
 function PageById() {
   const { id } = useParams();
@@ -23,7 +28,7 @@ function PageById() {
 
 function MissingPage() {
   const pages = usePageRegistry();
-  return <Layout title="页面不存在"><p className="mb-4 text-sm text-dim">这个地址没有对应的页面，请从导航中选择，或返回工作面板。</p><Link className="btn" to={pages.find(p=>p.id==='overview')?.route||pages[0]?.route||'/'}>返回工作面板</Link></Layout>;
+  return <Layout title="页面不存在"><p className="mb-4 text-sm text-dim">这个地址没有对应的页面，请从导航中选择，或返回工作面板。</p><Link className="btn" to={pages.find(p=>p.id==='overview')?.route||'/'}>返回工作面板</Link></Layout>;
 }
 
 export default function App() {
@@ -45,9 +50,15 @@ export default function App() {
   }
   if(!registry.data)return <Loading />;
   const pages=registry.data.pages;
-  return <PageRegistry.Provider value={pages}>{themeError&&<ErrorBox message={themeError} />}<Routes>
-    {!isStatic&&<Route path="/projects/:slug" element={<Projects />} />}
-    {pages.map(page=><Route key={page.id} path={page.route} element={page.kind==='system'?(page.id==='settings'?<Settings />:<Connections />):page.kind==='legacy'?<CustomPage id={page.id} />:<PageHost key={page.id} id={page.id} />} />)}
+  const genericPages = isStatic ? pages : pages.filter(page => page.id !== 'overview');
+  const collaboration = !isStatic && pages.find(page => page.id === 'overview' && page.kind === 'dashboard')
+    ? { id: 'collaboration', route: '/collaboration', label: '协作', kind: 'dashboard' as const } : null;
+  return <PageRegistry.Provider value={collaboration ? [...pages, collaboration] : pages}>{themeError&&<ErrorBox message={themeError} />}<Routes>
+    {collaboration && <Route path={collaboration.route} element={<CollaborationPage />} />}
+    {!isStatic && <Route path="/projects/:slug/review/:docId" element={<ReviewPage />} />}
+    {!isStatic && <Route path="/projects/:slug" element={<ProjectPage />} />}
+    {!isStatic && <Route path="/" element={<HomePage />} />}
+    {genericPages.map(page=><Route key={page.id} path={page.route} element={page.kind==='system'?(page.id==='settings'?<Settings />:<Connections />):page.kind==='legacy'?<CustomPage id={page.id} />:<PageHost key={page.id} id={page.id} extra={page.id==='calendar'?<ScheduleR6Strip />:(page.id==='ideas'&&!isStatic?<IdeaR6Panel />:undefined)} />} />)}
     <Route path="/p/:id" element={<PageById />} />
     {pages.find(p=>p.id==='overview')?.route!=='/overview'&&<Route path="/overview" element={<Navigate to={pages.find(p=>p.id==='overview')?.route||'/'} replace />} />}
     <Route path="*" element={<MissingPage />} />

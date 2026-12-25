@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import type { KeyboardEvent } from 'react';
 import type { AnnotationRecord } from '../page-system/annotations';
 import { isAnnotationStale } from '../page-system/annotations';
@@ -8,6 +8,7 @@ export type AnnotationControlsProps = {
   canEdit: boolean;
   saving?: boolean;
   error?: string;
+  compact?: boolean;
   onToggleFlag: (nextFlagged: boolean) => unknown;
   onSaveNote: (note: string) => unknown;
 };
@@ -24,6 +25,7 @@ export function AnnotationControls({
   canEdit,
   saving = false,
   error = '',
+  compact = false,
   onToggleFlag,
   onSaveNote,
 }: AnnotationControlsProps) {
@@ -36,6 +38,8 @@ export function AnnotationControls({
   const editingRef = useRef(false);
   const [localSaving, setLocalSaving] = useState(false);
   const [localError, setLocalError] = useState('');
+  const noteId = useId();
+  const noteToggleRef = useRef<HTMLButtonElement>(null);
 
   const updateEditing = (next: boolean) => {
     editingRef.current = next;
@@ -85,7 +89,7 @@ export function AnnotationControls({
       baselineRef.current = saved.note;
       setBaseline(saved.note);
       updateDraft(saved.note);
-      updateEditing(false);
+      if (!compact) updateEditing(false);
     } catch (err: unknown) {
       // Keep the draft intact so the user can retry without retyping.
       setLocalError(err instanceof Error ? err.message : '保存备注失败');
@@ -107,20 +111,20 @@ export function AnnotationControls({
   };
 
   return (
-    <div className="annotation-controls" data-annotation-state={stale ? 'stale' : 'valid'}>
+    <div className={compact ? 'annotation-controls annotation-controls-compact' : 'annotation-controls'} data-annotation-state={stale ? 'stale' : 'valid'}>
       <div className="annotation-row">
         {canEdit ? (
           <button
             type="button"
             className="btn p1-btn-sm annotation-flag"
             aria-pressed={flagged}
-            aria-label={flagged ? '取消标记' : '标记'}
+            aria-label={compact ? '标记' : flagged ? '取消标记' : '标记'}
             disabled={busy}
             onClick={() => void handleFlag()}
           >
             {flagged ? '已标记' : '标记'}
           </button>
-        ) : (
+        ) : (!compact || flagged) && (
           <span className="annotation-flag-state" aria-label={flagged ? '已标记' : '未标记'}>
             {flagged ? '已标记' : '未标记'}
           </span>
@@ -135,57 +139,66 @@ export function AnnotationControls({
             来源已更新
           </span>
         ) : null}
-        {canEdit ? (
+        {canEdit || (compact && serverNote) ? (
           <button
             type="button"
             className="btn p1-btn-sm annotation-note-toggle"
+            ref={noteToggleRef}
+            aria-expanded={editing}
+            aria-controls={noteId}
             onClick={() => updateEditing(!editing)}
             disabled={busy}
           >
-            {editing ? '收起备注' : serverNote ? '编辑备注' : '添加备注'}
+            {editing ? '收起备注' : serverNote ? (compact ? '备注 · 1' : '编辑备注') : '添加备注'}
           </button>
         ) : null}
         {saving ? <span className="annotation-hint">保存中…</span> : null}
       </div>
 
-      {!editing && serverNote ? <p className="annotation-note">{serverNote}</p> : null}
-      {!editing && !serverNote && !canEdit ? (
+      {!compact && !editing && serverNote ? <p className="annotation-note">{serverNote}</p> : null}
+      {!compact && !editing && !serverNote && !canEdit ? (
         <p className="annotation-hint">暂无备注</p>
       ) : null}
 
-      {canEdit && editing ? (
-        <div className="annotation-editor">
-          <textarea
-            className="p1-input annotation-textarea"
-            aria-label="备注"
-            value={draft}
-            rows={3}
-            maxLength={2000}
-            disabled={busy}
-            onChange={(event) => updateDraft(event.target.value)}
-            onKeyDown={handleKeyDown}
-          />
-          <div className="annotation-row">
-            <button
-              type="button"
-              className="btn btn-primary p1-btn-sm annotation-save"
-              disabled={busy || !dirty}
-              onClick={() => void handleSaveNote()}
-            >
-              {saving || localSaving ? '保存中…' : '保存备注'}
-            </button>
-            <button
-              type="button"
-              className="btn p1-btn-sm annotation-cancel"
+      <div id={noteId} className="annotation-detail" hidden={!editing}>
+        {editing && !canEdit && serverNote ? <p className="annotation-note">{serverNote}</p> : null}
+        {canEdit && editing ? (
+          <div className="annotation-editor">
+            <textarea
+              className="p1-input annotation-textarea"
+              aria-label="备注"
+              value={draft}
+              rows={3}
+              maxLength={2000}
               disabled={busy}
-              onClick={() => updateEditing(false)}
-            >
-              收起
-            </button>
-            <span className="annotation-hint">Ctrl/Cmd+Enter 保存，Esc 还原</span>
+              onChange={(event) => updateDraft(event.target.value)}
+              onKeyDown={handleKeyDown}
+            />
+            <div className="annotation-row">
+              <button
+                type="button"
+                className="btn btn-primary p1-btn-sm annotation-save"
+                disabled={busy || !dirty}
+                onClick={() => void handleSaveNote()}
+              >
+                {saving || localSaving ? '保存中…' : '保存备注'}
+              </button>
+              <button
+                type="button"
+                className="btn p1-btn-sm annotation-cancel"
+                disabled={busy}
+                onClick={() => {
+                  updateEditing(false);
+                  noteToggleRef.current?.focus();
+                }}
+              >
+                收起
+              </button>
+              <span className="annotation-hint">Ctrl/Cmd+Enter 保存，Esc 还原</span>
+            </div>
           </div>
-        </div>
-      ) : null}
+        ) : null}
+      </div>
 
       {visibleError ? (
         <p className="annotation-error" role="alert">

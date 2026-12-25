@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320" role="img" aria-label="TempoNote 节拍练习页预览">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d9d3fa"/><stop offset="0.55" stop-color="#b9b0f0"/><stop offset="1" stop-color="#8e83d8"/>
+    </linearGradient>
+    <linearGradient id="phone" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2d2854"/><stop offset="1" stop-color="#171431"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="320" fill="url(#bg)"/>
+  <path d="M0 278 Q120 232 240 266 T480 250 V320 H0 Z" fill="#7367c7" opacity="0.5"/>
+  <g transform="translate(150 34) rotate(8 90 130)">
+    <rect width="188" height="258" rx="26" fill="url(#phone)" stroke="#f4f1ff" stroke-width="7"/>
+    <rect x="16" y="26" width="156" height="190" rx="14" fill="#f7f5ff"/>
+    <text x="30" y="54" font-family="sans-serif" font-size="15" font-weight="700" fill="#3a326b">今日练习</text>
+    <rect x="26" y="70" width="136" height="64" rx="10" fill="#dcd5fa"/>
+    <g fill="#3c336d">
+      <rect x="36" y="82" width="18" height="42" rx="3"/><rect x="58" y="82" width="18" height="42" rx="3"/>
+      <rect x="80" y="82" width="18" height="42" rx="3"/><rect x="102" y="82" width="18" height="42" rx="3"/>
+      <rect x="124" y="82" width="26" height="42" rx="3"/>
+    </g>
+    <g fill="#fff">
+      <rect x="51" y="82" width="10" height="25" rx="2"/><rect x="73" y="82" width="10" height="25" rx="2"/>
+      <rect x="117" y="82" width="10" height="25" rx="2"/>
+    </g>
+    <rect x="26" y="152" width="136" height="10" rx="5" fill="#ded9f4"/>
+    <rect x="26" y="172" width="92" height="10" rx="5" fill="#ece8fb"/>
+    <rect x="36" y="194" width="116" height="30" rx="15" fill="#6b4de0"/>
+    <text x="60" y="213" font-family="sans-serif" font-size="12" font-weight="700" fill="#fff">开始练习</text>
+  </g>
+</svg>

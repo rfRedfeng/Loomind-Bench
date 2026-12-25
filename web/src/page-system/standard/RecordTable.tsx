@@ -46,12 +46,18 @@ function formatCellValue(field: FieldDef, val: unknown, record?: DatasetRecord):
 
 export default function RecordTable({ config }: ComponentProps) {
   const source = String(config.source || '');
-  const cardMode = config.display === 'cards' || (config.card !== null && typeof config.card === 'object');
+  const canSwitchPresentation = config.display === 'list';
+  const [presentation, setPresentation] = useState<'list' | 'table'>('list');
+  const listMode = canSwitchPresentation && presentation === 'list';
+  const cardMode = !canSwitchPresentation && (
+    config.display === 'cards' || (config.card !== null && typeof config.card === 'object')
+  );
+  const usesCardFields = canSwitchPresentation || cardMode;
   const cardConfig = useMemo<RecordConfig>(() => (
     config.card && typeof config.card === 'object' ? (config.card as RecordConfig) : {}
   ), [config.card]);
   const cardFieldIds = useMemo(() => {
-    if (!cardMode) return [] as string[];
+    if (!usesCardFields) return [] as string[];
     const values: unknown[] = [
       cardConfig.title, cardConfig.subtitle, cardConfig.meta, cardConfig.suffix,
       cardConfig.footer, cardConfig.metadata, cardConfig.linkTo,
@@ -59,12 +65,15 @@ export default function RecordTable({ config }: ComponentProps) {
     if (Array.isArray(cardConfig.tags)) values.push(...cardConfig.tags);
     else if (typeof cardConfig.tags === 'string') values.push(cardConfig.tags);
     return Array.from(new Set(values.filter((v): v is string => typeof v === 'string' && Boolean(v))));
-  }, [cardMode, cardConfig]);
+  }, [usesCardFields, cardConfig]);
   const cardColumns = Math.min(4, Math.max(1, Number(cardConfig.columns) || 2));
   const actions = config.readonly === true
     ? []
     : Array.isArray(config.actions) ? config.actions.map(String) : [];
-  const configuredCols = Array.isArray(config.columns) ? config.columns.map(String) : null;
+  const configuredCols = useMemo(
+    () => Array.isArray(config.columns) ? config.columns.map(String) : null,
+    [config.columns],
+  );
   const configuredSort = useMemo(() => {
     const raw = Array.isArray(config.defaultSort) ? config.defaultSort : [];
     for (const entry of raw) {
@@ -107,7 +116,7 @@ export default function RecordTable({ config }: ComponentProps) {
   const seqRef = useRef(0);
 
   const { session } = useSessionActor();
-  const annotationsEnabled = config.annotations === true || (cardMode && config.annotations !== false);
+  const annotationsEnabled = config.annotations === true || (usesCardFields && config.annotations !== false);
   const annotationsProjectSlug = useMemo(() => {
     if (def && typeof def.project_slug === 'string' && def.project_slug) return def.project_slug;
     return typeof config.project_slug === 'string' ? config.project_slug : '';
@@ -138,7 +147,7 @@ export default function RecordTable({ config }: ComponentProps) {
         ? configuredCols.map((cid) => active.find((f) => f.id === cid)).filter((f): f is FieldDef => Boolean(f))
         : active
       );
-      if (cardMode) {
+      if (usesCardFields) {
         for (const cid of cardFieldIds) {
           const field = active.find((f) => f.id === cid);
           if (field && !queryFields.some((f) => f.id === field.id)) queryFields.push(field);
@@ -177,7 +186,7 @@ export default function RecordTable({ config }: ComponentProps) {
     } finally {
       if (seq === seqRef.current) setLoading(false);
     }
-  }, [source, q, filters, sortField, sortDir, offset, limit, cardMode, cardFieldIds]);
+  }, [source, q, filters, sortField, sortDir, offset, limit, configuredCols, usesCardFields, cardFieldIds]);
 
   useEffect(() => {
     void load();
@@ -422,6 +431,7 @@ export default function RecordTable({ config }: ComponentProps) {
     const key = annotationKey(source, record.id);
     return (
       <AnnotationControls
+        compact={canSwitchPresentation}
         annotation={annotationState.getAnnotation(record.id)}
         canEdit={annotationState.canEdit}
         saving={Boolean(annotationState.saving[key])}
@@ -433,12 +443,12 @@ export default function RecordTable({ config }: ComponentProps) {
   };
 
   return (
-    <div className="p1-table-shell record-collection">
+    <div className={canSwitchPresentation ? 'p1-table-shell record-collection record-inspection' : 'p1-table-shell record-collection'}>
       <div className="p1-toolbar">
         <input
           type="search"
           className="input p1-search-input"
-          aria-label="搜索表格记录"
+          aria-label={canSwitchPresentation ? '搜索记录' : '搜索表格记录'}
           placeholder="搜索关键词…"
           value={q}
           onChange={(e) => { setQ(e.target.value); setOffset(0); }}
@@ -473,6 +483,7 @@ export default function RecordTable({ config }: ComponentProps) {
         >
           <option value="created_at:desc">最新创建</option>
           <option value="created_at:asc">最早创建</option>
+          {canSwitchPresentation && <option value="updated_at:desc">最近更新</option>}
           {fields.map((f) => (
             <option key={`${f.id}:asc`} value={`${f.id}:asc`}>{fieldDisplayLabel(f)} ↑</option>
           ))}
@@ -484,6 +495,12 @@ export default function RecordTable({ config }: ComponentProps) {
           <button type="button" className="btn-primary" onClick={() => setCreating((v) => !v)}>
             {creating ? '收起' : '新增记录'}
           </button>
+        )}
+        {canSwitchPresentation && (
+          <div className="record-view-switch" role="group" aria-label="记录视图">
+            <button type="button" aria-pressed={listMode} onClick={() => setPresentation('list')}>巡查列表</button>
+            <button type="button" aria-pressed={!listMode} onClick={() => setPresentation('table')}>表格</button>
+          </div>
         )}
       </div>
 
@@ -550,6 +567,15 @@ export default function RecordTable({ config }: ComponentProps) {
 
       {!records.length ? (
         <Empty>暂无匹配记录。</Empty>
+      ) : listMode ? (
+        <ul className="record-inspection-list" role="list" aria-label={String(config.heading || '巡查列表')}>
+          {records.map((rec) => (
+            <li className="record-inspection-item" key={rec.id}>
+              <RecordCard row={buildCardRow(rec)} config={cardConfig} compact />
+              {renderAnnotationControls(rec)}
+            </li>
+          ))}
+        </ul>
       ) : cardMode ? (
         <div
           className="record-cards p1-record-cards"

@@ -1,0 +1,70 @@
+{
+  "formatVersion": 1,
+  "id": "warm",
+  "name": "Warm Paper",
+  "description": "暖米纸面、陶土强调色与柔和表面，适合阅读与长文审阅。",
+  "version": "1.0.0",
+  "author": "Loomind",
+  "schemes": {
+    "light": {
+      "colors": {
+        "bg": "#f4f1ea",
+        "panel": "#fffdf9",
+        "panel2": "#eee9df",
+        "line": "#e2dbcf",
+        "ink": "#241f1a",
+        "dim": "#5e554b",
+        "faint": "#6b6156",
+        "accent": "#b5521f",
+        "accent2": "#8f4318",
+        "onAccent": "#ffffff",
+        "ok": "#3f7a58",
+        "warn": "#8a6115",
+        "bad": "#a64637"
+      },
+      "typography": {
+        "font": "system",
+        "scale": 1
+      },
+      "shape": {
+        "radius": 16
+      },
+      "effects": {
+        "shadow": "subtle"
+      },
+      "background": {
+        "type": "solid"
+      }
+    },
+    "dark": {
+      "colors": {
+        "bg": "#14110f",
+        "panel": "#1f1b17",
+        "panel2": "#2a241f",
+        "line": "#3d352d",
+        "ink": "#f5efe6",
+        "dim": "#cdc1b2",
+        "faint": "#b8ab9b",
+        "accent": "#e7a173",
+        "accent2": "#f0b58f",
+        "onAccent": "#1b120c",
+        "ok": "#84c79f",
+        "warn": "#e3b56f",
+        "bad": "#e58f82"
+      },
+      "typography": {
+        "font": "system",
+        "scale": 1
+      },
+      "shape": {
+        "radius": 16
+      },
+      "effects": {
+        "shadow": "subtle"
+      },
+      "background": {
+        "type": "solid"
+      }
+    }
+  }
+}

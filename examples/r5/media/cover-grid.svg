@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 320" role="img" aria-label="园区能耗看板预览">
+  <defs>
+    <linearGradient id="mapbg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#e8f1e6"/><stop offset="1" stop-color="#cfe3d3"/>
+    </linearGradient>
+  </defs>
+  <rect width="480" height="320" fill="url(#mapbg)"/>
+  <g stroke="#a9c9b1" stroke-width="3" fill="none" opacity="0.8">
+    <path d="M0 64 Q120 42 240 78 T480 60"/><path d="M0 128 Q140 100 260 140 T480 122"/>
+    <path d="M0 198 Q120 170 250 206 T480 184"/><path d="M0 266 Q160 232 300 272 T480 250"/>
+  </g>
+  <path d="M-20 280 Q120 210 230 232 T500 128" fill="none" stroke="#7cc4d8" stroke-width="26" opacity="0.7"/>
+  <path d="M-20 280 Q120 210 230 232 T500 128" fill="none" stroke="#d8f2f8" stroke-width="10" opacity="0.85"/>
+  <path d="M158 144 L280 104 L364 156 L302 224 L196 214 Z" fill="#ef9a6d" opacity="0.82" stroke="#c46a45" stroke-width="4"/>
+  <g fill="#3b6b73">
+    <circle cx="150" cy="136" r="7"/><circle cx="284" cy="106" r="7"/><circle cx="366" cy="158" r="7"/>
+    <circle cx="302" cy="226" r="7"/><circle cx="196" cy="214" r="7"/>
+  </g>
+  <circle cx="258" cy="170" r="16" fill="#fff" stroke="#c8552d" stroke-width="5"/>
+  <circle cx="258" cy="170" r="5" fill="#c8552d"/>
+</svg>

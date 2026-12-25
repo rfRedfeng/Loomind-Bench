@@ -742,6 +742,20 @@ class LoomindDB(ConnectionsMixin):
                         "message_code": "operation.blocked",
                     }
 
+                from loomind_bench.core.r6_store import has_active_task_runs
+                task_run = has_active_task_runs(conn, slug, ts)
+                if task_run is not None:
+                    conn.execute("ROLLBACK")
+                    return {
+                        "ok": False,
+                        "reason": "task_claimed",
+                        "slug": slug,
+                        "held_by_task": task_run["task_id"],
+                        "held_by": task_run["actor_label"],
+                        "workflow_id": task_run["workflow_id"],
+                        "message_code": "operation.already_claimed",
+                    }
+
                 existing = conn.execute("SELECT * FROM claims WHERE slug = ?", (slug,)).fetchone()
                 if existing:
                     same_owner = (

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useRef, useState, type ReactNode } from 'react';
 import Layout from '../components/Layout';
 import { ErrorBox, Loading } from '../components/States';
 import { useApi } from '../hooks/useApi';
@@ -11,8 +11,8 @@ import type { PagePayload } from './types';
 
 const PageEditor = lazy(() => import('./PageEditor'));
 
-function PageView({ page, refresh, stale, onEdit }: {
-  page: PagePayload; refresh: () => void; stale: boolean; onEdit: () => void;
+function PageView({ page, refresh, stale, onEdit, extra }: {
+  page: PagePayload; refresh: () => void; stale: boolean; onEdit: () => void; extra?: ReactNode;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
   const { bp } = useContainerBreakpoint(hostRef);
@@ -21,6 +21,7 @@ function PageView({ page, refresh, stale, onEdit }: {
   return <Layout title={page.label} subtitle={page.definition?.purpose}
     actions={(isStatic || page.capabilities.saveLayout) ? <button type="button" className="btn" onClick={onEdit}>编辑面板</button> : undefined}
     statistics={hasStatistics ? <div ref={setHeaderSlot} /> : undefined}>
+    {extra}
     <div ref={hostRef} className="page-host-body">
       {stale && <p role="status" className="mb-3 text-xs text-dim">后台更新暂不可用；当前内容已保留。</p>}
       <ReadOnlyCanvas page={page} bp={bp} headerSlot={headerSlot} refresh={refresh} />
@@ -28,7 +29,7 @@ function PageView({ page, refresh, stale, onEdit }: {
   </Layout>;
 }
 
-function PageBody({ page, refresh, stale }: { page: PagePayload; refresh: () => void; stale: boolean }) {
+function PageBody({ page, refresh, stale, extra }: { page: PagePayload; refresh: () => void; stale: boolean; extra?: ReactNode }) {
   const [editing, setEditing] = useState(false);
   const exit = useCallback(() => setEditing(false), []);
   if (editing) {
@@ -36,12 +37,12 @@ function PageBody({ page, refresh, stale }: { page: PagePayload; refresh: () => 
       <PageEditor page={page} refresh={refresh} stale={stale} onExit={exit} />
     </Suspense>;
   }
-  return <PageView page={page} refresh={refresh} stale={stale} onEdit={() => setEditing(true)} />;
+  return <PageView page={page} refresh={refresh} stale={stale} onEdit={() => setEditing(true)} extra={extra} />;
 }
 
-export default function PageHost({ id }: { id: string }) {
+export default function PageHost({ id, extra }: { id: string; extra?: ReactNode }) {
   const page = useApi(() => readPage(id), [id]);
   useLiveRefresh(page.reload, !isStatic);
-  if (page.data?.definition) return <PageBody key={id} page={page.data} refresh={page.reload} stale={Boolean(page.error)} />;
+  if (page.data?.definition) return <PageBody key={id} page={page.data} refresh={page.reload} stale={Boolean(page.error)} extra={extra} />;
   return <Layout title="页面">{page.error ? <ErrorBox message={page.error} onRetry={page.reload} /> : <Loading />}</Layout>;
 }

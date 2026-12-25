@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 540" role="img" aria-label="设计 V1：早期铺满方案">
+  <defs>
+    <linearGradient id="paper" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#f7f0e4"/><stop offset="1" stop-color="#e6d6c0"/>
+    </linearGradient>
+    <clipPath id="screenClip"><rect x="98" y="64" width="604" height="376" rx="10"/></clipPath>
+  </defs>
+  <rect width="800" height="540" fill="url(#paper)"/>
+  <ellipse cx="400" cy="492" rx="280" ry="18" fill="#d9c9b3" opacity="0.8"/>
+  <rect x="62" y="28" width="676" height="448" rx="30" fill="#f2e9dc" stroke="#b9a78f" stroke-width="3"/>
+  <rect x="76" y="42" width="648" height="420" rx="20" fill="#eee2d0" stroke="#8c7a65" stroke-width="2"/>
+  <g clip-path="url(#screenClip)">
+    <rect x="98" y="64" width="604" height="376" fill="#e9dcc8"/>
+    <circle cx="430" cy="170" r="48" fill="none" stroke="#b8683d" stroke-width="4" stroke-dasharray="10 8"/>
+    <path d="M98 330 L236 206 L326 292 L420 228 L520 316 L634 230 L702 292 L702 440 L98 440 Z" fill="#cdbfa9" stroke="#9c8a72" stroke-width="3"/>
+    <path d="M98 396 Q280 368 430 398 T702 390 L702 440 L98 440 Z" fill="#b8c4bf"/>
+    <g stroke="#9c8a72" stroke-width="2" stroke-dasharray="8 8" opacity="0.8">
+      <path d="M98 64 v376"/><path d="M400 64 v376"/><path d="M702 64 v376"/>
+      <path d="M98 252 h604"/><path d="M98 346 h604"/>
+    </g>
+    <text x="120" y="100" font-family="sans-serif" font-size="18" fill="#7d6a55">V1 · 铺满裁切</text>
+  </g>
+  <circle cx="400" cy="452" r="4" fill="#9d8c7d"/>
+  <rect x="356" y="478" width="88" height="10" rx="5" fill="#c5b39f"/>
+</svg>

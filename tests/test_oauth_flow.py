@@ -97,9 +97,18 @@ def test_oauth_adapter_end_to_end(tmp_path):
         tl = {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {"_meta": {"io.modelcontextprotocol/protocolVersion": proto, "io.modelcontextprotocol/clientCapabilities": {}}}}
         r = c.post("/mcp", headers=mcp_h, json=tl)
         assert r.status_code == 200
-        assert len(r.json().get("result", {}).get("tools", [])) == 22
+        tools = r.json()["result"]["tools"]
+        names = {tool["name"] for tool in tools}
+        assert len(tools) == len(names) == 22
+        assert {"loomind_register", "loomind_workflow", "loomind_work"} <= names
+        info = c.get("/api/v1/r6/mcp-info", headers={"Authorization": "Bearer " + READ})
+        assert info.status_code == 200
+        assert info.json()["oauth_enabled"]
+        assert {tool["name"] for tool in info.json()["tools"]} == names
         r = c.post("/mcp", headers={**mcp_h, "Authorization": "Bearer " + WRITE}, json=tl)
         assert r.status_code == 200
+
+        _check_r8_clients(c, mcp_h, tl["params"]["_meta"])
 
         r = token({"grant_type": "refresh_token", "refresh_token": refresh, "client_id": cid, "client_secret": secret})
         assert r.status_code == 200 and r.json().get("refresh_token") != refresh
@@ -107,3 +116,39 @@ def test_oauth_adapter_end_to_end(tmp_path):
         assert token({"grant_type": "refresh_token", "refresh_token": refresh, "client_id": cid, "client_secret": secret}).status_code == 400
         assert c.post("/mcp", headers=mcp_h, json=tl).status_code == 401
         assert c.post("/revoke", data={"token": new_tokens["access_token"], "client_id": cid, "client_secret": secret}).status_code == 200
+
+
+def _check_r8_clients(client, oauth_headers, meta):
+    """Use both real MCP transports against the same disposable business record."""
+    def call(token, **args):
+        headers = {**oauth_headers, "Mcp-Method": "tools/call", "Mcp-Name": "loomind_data"}
+        if token:
+            headers["Authorization"] = "Bearer " + token
+        body = {"jsonrpc": "2.0", "id": 42, "method": "tools/call",
+                "params": {"_meta": meta, "name": "loomind_data", "arguments": {"resource_id": "ideas", **args}}}
+        reply = client.post("/mcp", headers=headers, json=body)
+        assert reply.status_code == 200
+        result = reply.json()["result"]
+        assert not result.get("isError"), result
+        value = result.get("structuredContent") or json.loads(result["content"][0]["text"])
+        print("R8 wire bytes", args["operation"], len(reply.request.content), len(reply.content))
+        return value.get("result", value)
+
+    cover = dict(type="template", template="piano", color="amber")
+    assert "piano" in str(call(None, operation="describe"))
+    req = dict(operation="create", data=dict(title="琴键的手感", body="试读", cover=cover), request_id="studio-1")
+    first = call(None, **req)
+    assert first["ok"] and call(None, **req)["id"] == first["id"]
+    by_id = dict(id=first["id"])
+    get = dict(operation="read", data={"view": "cover"}, **by_id)
+    seen = call(WRITE, **get)
+    assert seen["data"]["cover"]["template"] == "piano"
+    change = dict(operation="update", expected_revision=seen["revision"], **by_id)
+    second = call(WRITE, request_id="studio-2", data={"body": "保留正文修改"}, **change)
+    assert second["ok"]
+    assert call(None, request_id="studio-3", data={"cover": None}, **change)["status"] == 409
+    assert call(None, **get)["data"]["cover"]["template"] == "piano"
+    assert call(None, operation="update", expected_revision=second["revision"], request_id="studio-4",
+                data={"cover": None}, **by_id)["ok"]
+    after = call(WRITE, operation="read", **by_id)
+    assert after["data"]["body"] == "保留正文修改" and not after["data"].get("cover")

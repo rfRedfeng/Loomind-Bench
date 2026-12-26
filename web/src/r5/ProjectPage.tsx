@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useLocation, useParams } from 'react-router-dom';
 import { api, request } from '../api';
 import Layout from '../components/Layout';
 import { ErrorBox, Loading } from '../components/States';
@@ -8,6 +8,7 @@ import { useLiveRefresh } from '../hooks/useLiveRefresh';
 import { isStatic } from '../page-system/transport';
 import { r5Api, newRequestId, type DeliverableItem, type DocumentSummary, type EvidenceItem, type R5Member, type R5Project, type R5Scene } from './api';
 import AgentRequests from './AgentRequests';
+import { ProjectControls, DateTimeFields } from '../r8/ProjectControls';
 import ProjectR6Panel from '../r6/ProjectR6Panel';
 import {
   Avatar, Icon, Markdown, ProjectCover, StateMessage, dateOnly, dayDiff, dueLabel, dueState,
@@ -189,13 +190,9 @@ function RescheduleDialog({ slug, open, deliverable, onClose, onDone }: {
           <h2 id="r5-reschedule-title">调整期限</h2>
           <button type="button" className="r5-icon-btn" aria-label="关闭改期窗口" onClick={onClose} disabled={busy}><Icon name="close" /></button>
         </div>
-        <p className="r5-side-hint">只更新交付与审阅期限并记录来源；概述、已发布周讯与文稿保持不变。留空表示未设期限；支持 YYYY-MM-DD 或 YYYY-MM-DDTHH:mm+08:00。</p>
-        <label className="r5-field-label" htmlFor="r5-reschedule-review">审阅期限</label>
-        <input id="r5-reschedule-review" className="r5-input" value={dueReview} onChange={(e) => setDueReview(e.target.value)}
-          placeholder="2026-12-24T17:00:00+08:00" disabled={busy} />
-        <label className="r5-field-label" htmlFor="r5-reschedule-delivery">交付期限</label>
-        <input id="r5-reschedule-delivery" className="r5-input" value={dueDelivery} onChange={(e) => setDueDelivery(e.target.value)}
-          placeholder="2026-12-25T12:00:00+08:00" disabled={busy} />
+        <p className="r5-side-hint">时间为北京时间（UTC+8），可只选日期。保存后同步更新项目和日程。</p>
+        <DateTimeFields id="r5-reschedule-delivery" label="预期交付" value={dueDelivery} onChange={setDueDelivery} disabled={busy}/>
+        <DateTimeFields id="r5-reschedule-review" label="预期审阅" value={dueReview} onChange={setDueReview} disabled={busy}/>
         <label className="r5-field-label" htmlFor="r5-reschedule-source">改期依据 / 来源</label>
         <input id="r5-reschedule-source" className="r5-input" value={source} onChange={(e) => setSource(e.target.value)}
           placeholder="例如：用户原话“改到 25 日 12 点交，审阅照旧”" disabled={busy} maxLength={500} />
@@ -221,10 +218,11 @@ function VersionStrip({ evidence, leftId, rightId, onSelect, onUpload, canWrite 
           {canWrite && (
             <button type="button" className="r5-link-arrow" onClick={onUpload}>上传成果图 <Icon name="plus" size={15} /></button>
           )}
-          <button type="button" className="r5-link-arrow" onClick={() => {
+          {leftId && rightId && leftId !== rightId && <button type="button" className="r5-link-arrow" onClick={() => {
             const slider = document.querySelector<HTMLInputElement>('.r5-compare-range');
+            slider?.scrollIntoView({block:"center"});
             slider?.focus();
-          }}>滑动对照 <Icon name="sliders" size={16} /></button>
+          }}>滑动对照 <Icon name="sliders" size={16} /></button>}
         </span>
       </div>
       <div className="r5-version-grid">
@@ -290,7 +288,8 @@ function EvidenceSection({ data, slug, today, onReload }: { data: R5Project; slu
 
   const left = evidence.find((e) => e.id === leftId) || evidence[0] || null;
   const right = evidence.find((e) => e.id === rightId) || evidence[1] || evidence[0] || null;
-  const actual = latestActual;
+  // Only expose review actions for the sample currently on screen.
+  const actual = right?.kind === 'actual' ? right : left?.kind === 'actual' ? left : null;
   const comparing = Boolean(left && right && left.id !== right.id);
   const acceptState = actual?.acceptance || '';
 
@@ -309,6 +308,14 @@ function EvidenceSection({ data, slug, today, onReload }: { data: R5Project; slu
       setLeftId(ev.id);
     }
   };
+
+  const evidenceId = new URLSearchParams(useLocation().search).get('evidence');
+  useEffect(() => {
+    const selected = evidence.find(ev => ev.id === evidenceId);
+    if (!selected) return;
+    selectEvidence(selected);
+    document.getElementById('evidence')?.scrollIntoView({ block: 'start' });
+  }, [evidenceId, evidenceKey]);
 
   const saveNote = async (text: string) => {
     if (!actual || noteBusy) return;
@@ -496,7 +503,7 @@ function MaintenancePanel({ slug, data, today, onReload }: { slug: string; data:
           {claim ? (
             <>
               <p><strong>已认领</strong> · {claim.by || '成员'}{claim.expires_in_min != null ? ` · 剩余约 ${claim.expires_in_min} 分钟` : ''}</p>
-              <button type="button" className="r5-btn r5-btn-sm" disabled={!canWrite || Boolean(busy)}
+              <button type="button" className="r5-btn r5-btn-sm" disabled={!canWrite || !claim.mine || Boolean(busy)}
                 onClick={() => run('release', () => api.release(slug), '已释放认领。')}>释放认领</button>
             </>
           ) : (
@@ -763,7 +770,7 @@ function ProjectContent({ slug, data }: { slug: string; data: R5Project }) {
         headers: { 'X-Loomind-CSRF': '1' },
         body: JSON.stringify({
           slug, text: quickText.trim(), next: quickNext.trim() || undefined,
-          by: activeClaim?.by || 'web', release: false,
+          by: 'web', release: false,
         }),
       });
       setQuickText(''); setQuickNext(''); setQuickOpen(null); setQuickMsg('进展已记录。');
@@ -782,16 +789,16 @@ function ProjectContent({ slug, data }: { slug: string; data: R5Project }) {
         await request('/api/v1/release', {
           method: 'POST',
           headers: { 'X-Loomind-CSRF': '1' },
-          body: JSON.stringify({ slug, by: activeClaim.by || 'web', force: true }),
+          body: JSON.stringify({ slug, by: 'web' }),
         });
         setQuickMsg('已结束跟进。');
       } else {
         await request('/api/v1/claim', {
           method: 'POST',
           headers: { 'X-Loomind-CSRF': '1' },
-          body: JSON.stringify({ slug, by: 'web', note: quickText.trim() }),
+          body: JSON.stringify({ slug, by: 'web', note: '网页跟进' }),
         });
-        setQuickText(''); setQuickOpen(null); setQuickMsg('已标记跟进。');
+        setQuickMsg('已认领该项目，结束跟进后即可释放。');
       }
       onReload();
     } catch (ex) {
@@ -812,6 +819,7 @@ function ProjectContent({ slug, data }: { slug: string; data: R5Project }) {
           ) : (
             <Link to="/projects" className="r5-btn r5-btn-sm">← 项目列表</Link>
           )}
+          {data.can_personalize && <ProjectControls slug={slug} prefs={data.preferences} refresh={onReload}/>}
           {activeClaim && (
             <span className="r5-pill">{activeClaim.by || '当前'} 跟进中</span>
           )}
@@ -843,9 +851,10 @@ function ProjectContent({ slug, data }: { slug: string; data: R5Project }) {
           {canWrite && (
             <div className="flex flex-wrap gap-1.5">
               <button type="button" className="r5-btn r5-btn-sm r5-btn-accent" onClick={() => { setQuickOpen((c) => c === 'progress' ? null : 'progress'); setQuickErr(''); }}>+ 记录进展</button>
-              <button type="button" className="r5-btn r5-btn-sm" disabled={quickBusy} onClick={() => void toggleClaim()}>
-                {activeClaim ? '结束跟进' : '开始跟进'}
-              </button>
+              {!data.project.parent_slug && (!activeClaim || activeClaim.mine) &&
+                <button type="button" title="临时独占项目，结束跟进后释放" className="r5-btn r5-btn-sm" disabled={quickBusy} onClick={() => void toggleClaim()}>
+                  {activeClaim ? '结束跟进' : '开始跟进'}
+                </button>}
               <button type="button" className="r5-btn r5-btn-sm r5-due-edit-btn" onClick={() => setRescheduleOpen(true)}>调整期限</button>
             </div>
           )}
@@ -884,8 +893,10 @@ function ProjectContent({ slug, data }: { slug: string; data: R5Project }) {
         <a href="#overview">{nav.overview}</a>
         <a href="#weekly">{nav.weekly}</a>
         {(blocks.length > 0 || children.length > 0) && <a href="#roadmap">路线与模块</a>}
-        <a href="#architecture">项目架构</a>
+        <Link to="#architecture">项目架构</Link>
+        <Link to="#requirements">开发需求图</Link>
         <a href="#collab">协作与复用</a>
+        {!isStatic && <Link to={'/calendar?project=' + encodeURIComponent(slug)}>项目日程</Link>}
         <a href="#documents">{nav.documents}</a>
         <a href="#evidence">{nav.evidence}</a>
         <a href="#materials">{nav.materials}</a>
@@ -979,7 +990,7 @@ function ProjectContent({ slug, data }: { slug: string; data: R5Project }) {
         </section>
       )}
 
-      <ProjectR6Panel key={slug} projectSlug={slug} />
+      <ProjectR6Panel key={slug} projectSlug={slug} project={data} />
 
       <section id="documents" className="r5-section r5-docs-section">
         <div className="r5-section-head"><h2>{nav.documents}</h2><span className="r5-section-sub">{primaryDocs.length} 份文稿{data.decisions.length ? ` · ${data.decisions.length} 项决定` : ''}</span></div>
@@ -1103,7 +1114,7 @@ export default function ProjectPage() {
   return (
     <Layout>
       {state.error && <p role="status" className="r5-inline-note">后台更新暂不可用，正在显示上次内容。</p>}
-      <ProjectContent slug={slug} data={state.data} />
+      <ProjectContent key={slug} slug={slug} data={state.data} />
     </Layout>
   );
 }

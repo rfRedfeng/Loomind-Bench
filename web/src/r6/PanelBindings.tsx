@@ -15,8 +15,20 @@ const Bindings = createContext<Binding[]>([]);
 const taskUrl = (b:Binding,task:string) =>
   '/collaboration?' + new URLSearchParams({project:b.project_slug,wf:b.workflow_id,task});
 
+function artifactText(text: string) {
+  const parts = text.split(/((?:https?:\/\/[^\s/]+)?\/api\/v1\/r6\/artifacts\/[A-Za-z0-9._-]+\/download)(?=\s|$)/g);
+  return parts.map((part, i) => {
+    if (i % 2 === 0 || (!part.startsWith('/') && !part.startsWith(location.origin + '/'))) return part;
+    const path = part.slice(part.indexOf('/api/'));
+    return <a key={i} href={path} download className="r6-link-btn">下载成果 · {path.split('/')[5]}</a>;
+  });
+}
+
 export function BoundTask({source,field,value,children}:{source:string;field:string;value:unknown;children:ReactNode}) {
-  const b = useContext(Bindings).find(v => v.source===source && v.task_ref_field===field);
+  const bindings = useContext(Bindings);
+  const b = bindings.find(v => v.source===source && v.task_ref_field===field);
+  if (!b && typeof children === 'string' && children.includes('/api/v1/r6/artifacts/') &&
+      bindings.some(v => v.source === source)) return <>{artifactText(children)}</>;
   if (!b || !value) return <>{children}</>;
   if (!b.task_ids?.includes(String(value))) return <span title="当前定义中无此任务">{children} · 历史引用</span>;
   return b.revision ? <span>{children} · v{b.revision}</span> :

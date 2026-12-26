@@ -296,6 +296,19 @@ def _check_render_input(page, shots_dir: Path, results: dict) -> None:
     widget.get_by_role("button", name="统一输入", exact=True).click()
     select = widget.get_by_label("输入示例")
     apply = widget.get_by_role("button", name="应用到预览")
+    if not select.locator("option[value=dense]").count():
+        # Production builds omit the demo fixtures. Exercise the actual graph instead.
+        assert select.locator("option").all_text_contents() == ["当前项目定义"]
+        editor = widget.get_by_label("工作流 JSON")
+        page.wait_for_function("() => document.querySelector('.flow-editor textarea')?.value.length > 0")
+        graph = json.loads(editor.input_value())
+        assert len(graph["tasks"]) == 48 and len(graph["edges"]) == 62
+        apply.click()
+        widget.get_by_text("模拟预览", exact=False).first.wait_for()
+        widget.get_by_role("button", name="返回实际工作流").click()
+        assert not widget.locator(".flow-simulation").count()
+        results["production_preview"] = {"tasks": 48, "edges": 62, "examples": False}
+        return
     select.select_option("dense")
     apply.click()
     widget.get_by_text("模拟预览", exact=False).first.wait_for()
@@ -458,10 +471,16 @@ def run_browser_checks(shots_dir: Path = DEFAULT_SHOTS) -> dict:
                     if route == "/projects/ink-frame":
                         architecture = page.locator("#architecture")
                         architecture.get_by_role("button", name="蓝牙发送服务 · 传输层").click(timeout=5000)
-                        assert architecture.locator(".arch-peer").count() == 3
+                        # The overview lists responsibilities. Only focus mode draws direct links.
+                        assert architecture.locator(".arch-node").count() == 4
+                        assert architecture.locator(".arch-info > div:first-child .arch-peer").count() == 1
+                        assert architecture.locator(".arch-info > div:last-child .arch-peer").count() == 3
                         assert architecture.locator(".arch-req").count() == 3
-                        paths = architecture.locator("svg > path")
-                        assert paths.count() == 4 and paths.evaluate_all("ps => ps.every(p => p.getTotalLength() > 10)")
+                        paths = architecture.locator(".arch-stage .r6-dag-svg > path")
+                        assert paths.count() == 0
+                        architecture.get_by_role("button", name="聚焦直接关系").click()
+                        assert architecture.locator(".arch-node").count() == 3
+                        assert paths.count() == 3 and paths.evaluate_all("ps => ps.every(p => p.getTotalLength() > 10)")
                         for width in (1280, 390, 320):
                             page.set_viewport_size({"width": width, "height": 1280})
                             page.wait_for_timeout(180)

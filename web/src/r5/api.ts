@@ -208,7 +208,10 @@ export type R5Project = {
   can_review?: boolean;
   can_accept?: boolean;
   can_manage?: boolean;
-  active_claim?: { slug: string; by?: string; note?: string; expires_in_min?: number } | null;
+  can_personalize?: boolean;
+  can_plan?: boolean;
+  preferences?: {flagged?:boolean; tracking?:boolean};
+  active_claim?: { mine?:boolean; slug: string; by?: string; note?: string; expires_in_min?: number } | null;
 };
 
 export function newRequestId(prefix = 'r5'): string {

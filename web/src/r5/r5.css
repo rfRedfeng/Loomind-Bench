@@ -132,6 +132,10 @@
 .r5-home-doc-main .r5-icon { color: rgb(var(--c-dim)); }
 
 /* Project detail */
+.r5-project-page { overflow-wrap: anywhere; }
+.r5-project-head-side, .r5-project-deadline { max-width: 100%; min-width: 0; }
+.r5-project-deadline strong { flex-shrink: 0; }
+.r5-project-deadline > span { min-width: 0; }
 .r5-project-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; flex-wrap: wrap; padding-top: 6px; }
 .r5-project-head-main { min-width: 0; }
 .r5-project-head h1 { margin: 0; font-size: 38px; line-height: 1.18; font-weight: 800; letter-spacing: -.8px; color: rgb(var(--c-ink)); }

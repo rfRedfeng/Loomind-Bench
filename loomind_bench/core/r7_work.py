@@ -45,7 +45,9 @@ class WorkExtensions:
             try:
                 p = self._require_project(conn, project, principal, "read")
                 rows = conn.execute(
-                    "SELECT workflow_id,current_revision FROM r6_workflows WHERE project_slug=? "
+                    "SELECT workflow_id,current_revision FROM r6_workflows w WHERE project_slug=? "
+                    "AND (w.workflow_id!='adhoc' OR EXISTS (SELECT 1 FROM r6_tasks t WHERE t.project_slug=w.project_slug "
+                    "AND t.workflow_id=w.workflow_id AND t.status!='removed')) "
                     "AND current_revision>0 AND (?='' OR workflow_id=?) ORDER BY workflow_id",
                     (project, workflow_id, workflow_id),
                 ).fetchall()
@@ -58,7 +60,8 @@ class WorkExtensions:
                 seq = conn.execute(
                     "SELECT COALESCE(max(seq),0) FROM r6_task_events WHERE project_slug=?", (project,)
                 ).fetchone()[0]
-                cursor = f"v{self.scope_key(conn, principal, project)}:c{seq}"
+                cursor = f"v{self.scope_key(conn, principal, project, workflow_id)}:c{seq}"
+                scope = dict(project_slug=project, workflow_id=workflow_id)
                 for wf, revision in rows:
                     graph = self._current_graph_dict(conn, project, wf)
                     design = graph.get("architecture", {})
@@ -87,7 +90,7 @@ class WorkExtensions:
                                 items.extend(
                                     {"to": tid, "gate": g} for g in self._task_gates(conn, project, wf, tid)
                                 )
-                        return page(items, offset, max_bytes, revision=revision, component=comp, cursor=cursor)
+                        return page(items, offset, max_bytes, revision=revision, component=comp, cursor=cursor, cursor_scope=scope)
                     for task in graph["tasks"]:
                         pf = self._preflight_locked(conn, project, wf, task["id"], principal, "", time.time())
                         if pf["state"] != "ready" and pf.get("reason") != "already_claimed":
@@ -125,7 +128,7 @@ class WorkExtensions:
                     active=active,
                     blocked=blocked,
                     rules="loomind_app:project_compact",
-                    cursor=cursor,
+                    cursor=cursor, cursor_scope=scope,
                 )
             except R6Error as exc:
                 return exc.as_dict()

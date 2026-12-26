@@ -15,6 +15,7 @@ export type R6Timing = {
   display_state?: R6DisplayState;
   state_reason?: string;
   heartbeat_enabled: boolean;
+  last_heartbeat_at?: string;
   last_report_at: string;
   last_report_ago_seconds: number;
   lease_remaining_seconds: number;
@@ -57,6 +58,7 @@ export type R6Run = {
 };
 
 export type R6TaskCard = {
+  can_remove?: boolean;
   project_slug: string;
   project_name: string;
   workflow_id: string;
@@ -86,6 +88,7 @@ export type R6TaskCard = {
     held_by_task?: string;
     held_by?: string;
     held_project?: string;
+    held_workflow?: string;
     scope?: string;
     missing?: string[];
     from?: string | string[];
@@ -102,6 +105,7 @@ export type R6Edge = {
 };
 
 export type R6Workflow = {
+  can_cleanup?: boolean;
   project_slug: string;
   project_name: string;
   workflow_id: string;
@@ -184,12 +188,14 @@ export type R6McpInfo = {
   ok: boolean;
   endpoint_path: string;
   auth_required: boolean;
+  oauth_enabled?: boolean;
   active_agent_count: number;
   recent_events: R6Event[];
   tools: Array<{ name: string; summary: string }>;
 };
 
 export type R6Collaboration = {
+  project_claims?: Array<{ project_slug: string; project_name: string; held_by: string; expires_at: number }>;
   ok: boolean;
   snapshot_at: string;
   auth_version: string;
@@ -232,6 +238,14 @@ export type R6TaskDetail = {
   }>;
   submissions: Array<{
     submission_id: string;
+    downloads?: Array<{
+      artifact_id: string;
+      version: string;
+      filename: string;
+      size_bytes: number;
+      mime: string;
+      sha256: string;
+    }>;
     summary: string;
     verification_status: string;
     verification_evidence: string;

@@ -216,9 +216,12 @@ def list_resources() -> list[dict[str, Any]]:
     return [get_resource(resource_id) for resource_id in sorted(_RESOURCES)]
 
 
-def public_definition(resource_id: str) -> dict[str, Any] | None:
+def public_definition(resource_id: str, *, known_catalog: str | None = None) -> dict[str, Any] | None:
     spec = get_resource(resource_id)
     if spec is None:
         return None
     spec.pop("storage", None)
+    if resource_id in {"projects", "ideas"}:
+        from .r8_covers import describe
+        describe(spec, known_catalog)
     return spec

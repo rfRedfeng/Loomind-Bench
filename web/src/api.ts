@@ -179,7 +179,8 @@ export async function request<T>(path: string, init: RequestInit = {}): Promise<
   let detail = res.statusText;
   try {
     const body = await res.json();
-    const value = body?.detail ?? body?.error;
+    const reasons:Record<string,string> = {task_claimed:'项目中有执行中的任务，暂时无法独占跟进。可使用跟踪。',already_claimed:'项目已被认领，请刷新查看当前跟进人。',blocked:'有阻塞决定待处理。',subproject:'请在父项目认领，子项目可使用跟踪。',paused:'项目已搁置，请恢复后再跟进。',unknown_status:'当前项目状态不允许跟进。'};
+    const value = body?.detail ?? reasons[body?.reason] ?? body?.message ?? body?.error ?? body?.reason;
     if (typeof value === "string" && value) detail = value;
     else if (Array.isArray(value)) {
       // Request validation errors arrive as a list of {loc, msg, type}.

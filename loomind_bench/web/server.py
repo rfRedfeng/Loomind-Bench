@@ -5,6 +5,7 @@ import asyncio
 import base64
 import hashlib
 import logging
+import os
 import re
 import time
 import uuid
@@ -27,6 +28,8 @@ from loomind_bench.web.context_api import create_context_router
 from loomind_bench.web.r5_api import create_r5_router
 from loomind_bench.core.r5_store import R5Store
 from loomind_bench.web.r6_api import create_r6_router
+from loomind_bench.web.r8_ideas import create_r8_ideas_router
+from loomind_bench.web.r8_covers import create_r8_covers_router
 from loomind_bench.core.r6_collab import R6Service
 from loomind_bench.web.builder_api import create_builder_router
 from loomind_bench.core.builder import BuilderService
@@ -139,7 +142,9 @@ def create_app(
     app.include_router(create_data_router(store, cfg, pages, provider_registry=builder.provider_registry))
     app.include_router(create_context_router(store, pages, cfg))
     app.include_router(create_r5_router(cfg, r5, r6=r6))
-    app.include_router(create_r6_router(cfg, r6, builder))
+    app.include_router(create_r6_router(cfg, r6, builder, mcp=mcp))
+    app.include_router(create_r8_covers_router(cfg, store))
+    app.include_router(create_r8_ideas_router(store, cfg))
     app.include_router(create_builder_router(cfg, builder))
 
     # CORS for local dev tools & MCP Inspector (credentials disabled to keep cookie auth strictly same-origin)
@@ -621,6 +626,9 @@ def create_app(
             if cp.id not in seen and cp.route not in routes and cfg.modules.get(cp.id, True):
                 out.append(dict(id=cp.id, label=cp.label_for(locale), route=cp.route, kind='legacy'))
         out.extend(p for p in SYSTEM_PAGES if cfg.module_enabled(p['id']))
+        for item in out:
+            if item['id'] in ('ideas', 'calendar') and os.getenv("R8_DISABLE_" + item['id'].upper()) == "1":
+                item["legacy_view"] = True
         return {'pages': out}
 
     @app.get('/api/v1/pages/{page_id}')
@@ -642,7 +650,8 @@ def create_app(
                     # a read-only projection writable.
                     if has_business_view(page_id):
                         computed = business_data(page_id, store, cfg, request.state.locale_context,
-                                                 project_filter=_r5_visible_filter(request))
+                                                 project_filter=_r5_visible_filter(request),
+                                                 principal=principal_from_request(request, cfg))
                         payload = dict(data=computed, revision=0)
                         writable = False
                     else:
@@ -659,6 +668,10 @@ def create_app(
                         layout=layout['layout'],
                         layout_revision=layout['revision'],
                         config_revision=page_editor.revision(page_dir, page_id),
+                        project_gallery=(page_id == "projects" and layout.get("source") == "builtin"
+                                         and os.getenv("R8_DISABLE_PROJECTS") != "1"
+                                         and not any((page_dir / page_id / name).exists()
+                                                     for name in ("page.json", "binding.json", "layout.json", "app.json"))),
                         layout_source=layout.get('source'),
                         layout_based_on=layout.get('basedOn'),
                         capabilities=dict(writeData=writable and not managed, saveLayout=not managed),

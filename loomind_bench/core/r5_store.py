@@ -135,12 +135,33 @@ def _json_load(value: Any, fallback: Any) -> Any:
         return fallback
 
 
+def _project_blocks(raw):
+    """Normalize both legacy title-keyed sections and structured module lists."""
+    blocks = []
+    rows = raw.items() if isinstance(raw, dict) else enumerate(raw or [], 1) if isinstance(raw, list) else []
+    for name, value in rows:
+        data = value if isinstance(value, dict) else {}
+        text = data.get("markdown") or data.get("body") or data.get("text") or (value if isinstance(value, str) else "")
+        block = {"title": str(data.get("title") or name), "kind": str(data.get("kind") or ""),
+                 "markdown": text if isinstance(text, str) else "", "items": []}
+        items = value if isinstance(value, list) else data.get("items", [])
+        for item in items if isinstance(items, list) else []:
+            if isinstance(item, dict):
+                label = next((item.get(k) for k in ("label", "text", "title", "name", "detail", "body") if item.get(k)), "")
+                block["items"].append(dict(label=str(label), status=str(item.get("status") or ""), done=item.get("done") is True))
+            elif isinstance(item, (str, int, float)):
+                block["items"].append({"label": str(item)})
+        blocks.append(block)
+    return blocks
+
+
 class R5Store:
     """Versioned R5 content kept beside the existing workspace database."""
 
     def __init__(self, db, instance_dir: Path | str) -> None:
         self.db = db
         self.instance_dir = Path(instance_dir)
+        self.db.instance_dir = self.instance_dir
         self.media_dir = self.instance_dir / "r5" / "media"
         self.media_dir.mkdir(parents=True, exist_ok=True)
         self._templates = _templates()
@@ -377,7 +398,9 @@ class R5Store:
         value = str(project.get("visibility") or "public").lower()
         return value if value in {"public", "private", "internal"} else "public"
 
-    def role_for(self, principal, slug: str, project: Optional[Dict[str, Any]] = None) -> Optional[str]:
+    @staticmethod
+    def project_role(principal, slug: str, project=None, member_role=None) -> Optional[str]:
+        """Share role resolution with bulk projections that already loaded project and member rows."""
         if principal is None:
             return "owner"
         permissions = getattr(principal, "permissions", frozenset())
@@ -393,6 +416,17 @@ class R5Store:
             if "read" in permissions and (f"project:{slug}" in grants or "*" in grants):
                 return "viewer"
             return None
+        if member_role in ROLE_RANK:
+            return member_role
+        if project and str(project.get("visibility") or "public").lower() not in {"private", "internal"}:
+            if "read" in permissions:
+                return "viewer"
+        return None
+
+    def role_for(self, principal, slug: str, project: Optional[Dict[str, Any]] = None) -> Optional[str]:
+        role = self.project_role(principal, slug)
+        if role or getattr(principal, "kind", "") == "agent":
+            return role
         with self.db._connect() as conn:
             row = conn.execute(
                 "SELECT role FROM r5_members WHERE project_slug=? AND principal_id=?",
@@ -400,11 +434,7 @@ class R5Store:
             ).fetchone()
         if row and row["role"] in ROLE_RANK:
             return row["role"]
-        proj = project if project is not None else self.db.get_project(slug)
-        if proj and (str(proj.get("visibility") or "public").lower() not in {"private", "internal"}):
-            if "read" in permissions:
-                return "viewer"
-        return None
+        return self.project_role(principal, slug, project if project is not None else self.db.get_project(slug))
 
     def can(self, principal, slug: str, action: str, project: Optional[Dict[str, Any]] = None) -> bool:
         kind = getattr(principal, "kind", "service") if principal is not None else "service"
@@ -578,9 +608,8 @@ class R5Store:
             return ""
         if not re.match(r"^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2})?(\+\d{2}:\d{2}|Z)?)?$", text):
             raise ValueError("日期时间格式无效")
-        date_part = text[:10]
         try:
-            date.fromisoformat(date_part)
+            datetime.fromisoformat(text.replace("Z", "+00:00"))
         except ValueError as exc:
             raise ValueError("日期无效") from exc
         return text[:40]
@@ -651,6 +680,8 @@ class R5Store:
         if kind not in {"create_project", "update_project", "reschedule"}:
             raise ValueError("未知的提案类型")
         fields = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
+        from .r8_covers import validate_proposal_cover
+        validate_proposal_cover(kind, fields)
         sources = payload.get("sources") if isinstance(payload.get("sources"), list) else []
         missing = payload.get("missing") if isinstance(payload.get("missing"), list) else []
         request_id = str(payload.get("request_id") or "")
@@ -729,6 +760,8 @@ class R5Store:
                     raise PermissionError("没有编辑该项目的权限")
                 current = _json_load(row["fields_json"], {})
                 current.update(fields)
+                from .r8_covers import validate_proposal_cover
+                validate_proposal_cover(row["kind"], current)
                 missing = [m for m in _json_load(row["missing_json"], []) if isinstance(m, str)]
                 conn.execute(
                     "UPDATE r5_proposals SET fields_json=?, missing_json=?, title=?, updated_at=?, revision=? WHERE id=?",
@@ -786,7 +819,12 @@ class R5Store:
         deliverable_id = str(fields.get("deliverable_id") or "")
         if deliverable_id:
             deliverable = conn.execute("SELECT * FROM r5_deliverables WHERE id=? AND project_slug=?", (deliverable_id, slug)).fetchone()
-            if not deliverable:
+            # project_payload synthesizes this ID only while the project has no deliveries.
+            # Never redirect a stale or unrelated ID to an existing delivery.
+            if deliverable is None and (
+                deliverable_id != f"deadline-{slug}"
+                or conn.execute("SELECT 1 FROM r5_deliverables WHERE project_slug=? LIMIT 1", (slug,)).fetchone()
+            ):
                 raise KeyError(deliverable_id)
         else:
             deliverable = conn.execute(
@@ -840,33 +878,33 @@ class R5Store:
                 content_updates["stage_detail"] = new_detail
                 changed["stage_detail"] = new_detail
         if any(key in fields for key in ("due_review", "due_delivery")):
-            now_due_review = self._valid_due(fields.get("due_review")) if "due_review" in fields else (deliverable["due_review"] if deliverable else "")
-            now_due_delivery = self._valid_due(fields.get("due_delivery")) if "due_delivery" in fields else (deliverable["due_delivery"] if deliverable else "")
+            previous = deliverable if deliverable is not None else {
+                "due_review": "", "due_delivery": project["deadline"] or "",
+            }
+            item_id = deliverable["id"] if deliverable is not None else f"{slug}-d1"
+            updates: Dict[str, Any] = {}
+            for key in ("due_review", "due_delivery"):
+                if key not in fields:
+                    continue
+                value = self._valid_due(fields[key])
+                if value != (previous[key] or ""):
+                    updates[key] = value
+                    self._log_change(conn, slug, "deliverable", item_id, key, previous[key], value, source, actor, request_id)
+                    changed[key] = value or None
             if deliverable is None:
-                new_id = f"{slug}-d1"
                 conn.execute(
                     "INSERT INTO r5_deliverables (id, project_slug, title, owner, summary, due_review, due_delivery, status, current_step, sort_order, created_at, updated_at, revision) "
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)",
-                    (new_id, slug, str(fields.get("deliverable_title") or project["name"]), content["owner"], "",
-                     now_due_review, now_due_delivery, project["status"] or "进行", "推进中", 0, now, now),
+                    (item_id, slug, str(fields.get("deliverable_title") or project["name"]), content["owner"], "",
+                     updates.get("due_review", ""), updates.get("due_delivery", previous["due_delivery"]),
+                     project["status"] or "进行", "推进中", 0, now, now),
                 )
-                deliverable = conn.execute("SELECT * FROM r5_deliverables WHERE id=?", (new_id,)).fetchone()
-            else:
-                updates: Dict[str, Any] = {}
-                if "due_review" in fields and now_due_review != (deliverable["due_review"] or ""):
-                    updates["due_review"] = now_due_review
-                    self._log_change(conn, slug, "deliverable", deliverable["id"], "due_review", deliverable["due_review"], now_due_review, source, actor, request_id)
-                    changed["due_review"] = now_due_review or None
-                if "due_delivery" in fields and now_due_delivery != (deliverable["due_delivery"] or ""):
-                    updates["due_delivery"] = now_due_delivery
-                    self._log_change(conn, slug, "deliverable", deliverable["id"], "due_delivery", deliverable["due_delivery"], now_due_delivery, source, actor, request_id)
-                    changed["due_delivery"] = now_due_delivery or None
-                if updates:
-                    assignments = ",".join(k + "=?" for k in updates) + ", updated_at=?, revision=?"
-                    conn.execute(f"UPDATE r5_deliverables SET {assignments} WHERE id=?",
-                                 [*updates.values(), now, int(deliverable["revision"]) + 1, deliverable["id"]])
-                    if "due_delivery" in updates:
-                        project_updates["deadline"] = _date_part(now_due_delivery)
+            elif updates:
+                assignments = ",".join(k + "=?" for k in updates) + ", updated_at=?, revision=?"
+                conn.execute(f"UPDATE r5_deliverables SET {assignments} WHERE id=?",
+                             [*updates.values(), now, int(deliverable["revision"]) + 1, item_id])
+            if "due_delivery" in updates:
+                project_updates["deadline"] = _date_part(updates["due_delivery"])
         if project_updates:
             assignments = ",".join(k + "=?" for k in project_updates) + ", updated_at=?, revision=revision+1"
             conn.execute(f"UPDATE projects SET {assignments} WHERE slug=?", [*project_updates.values(), now, slug])
@@ -974,9 +1012,14 @@ class R5Store:
                 if isinstance(fields, dict):
                     merged.update(fields)
                 now = _now_iso()
+                from .r8_covers import validate_proposal_cover, save_template
+                cover = validate_proposal_cover(kind, merged)
                 source = f"proposal:{proposal_id}"
                 if kind == "create_project":
                     result = self._apply_create_project(conn, merged, actor, source, request_id, proposal.get("template") or "team")
+                    if cover:
+                        save_template(conn, result["project_slug"], cover)
+                        result.update(cover=cover, revision=1)
                     if principal is not None and principal.kind == "human" and principal.principal_id != "human:workspace":
                         conn.execute(
                             "INSERT OR IGNORE INTO r5_members (project_slug, principal_id, display_name, role, created_at, updated_at, revision) "
@@ -2244,9 +2287,9 @@ class R5Store:
         proposals = self.project_proposals(principal, project_slug=slug)
         requests = self._visible_requests(principal, slug=slug)
         changes = self.changes(slug, 30)
-        blocks = project.get("blocks") or []
+        blocks = _project_blocks(project.get("blocks"))
         parent_info = None
-        parent_slug = project.get("parent_slug") or ""
+        parent_slug = project.get("parent") or project.get("parent_slug") or ""
         if parent_slug:
             p_row = self.db.get_project(parent_slug)
             if p_row and self.can(principal, parent_slug, "read", p_row):
@@ -2254,7 +2297,7 @@ class R5Store:
         children_info: List[Dict[str, Any]] = []
         try:
             for child in (self.db.list_projects() or []):
-                if child.get("parent_slug") == slug and self.can(principal, child.get("slug", ""), "read", child):
+                if (child.get("parent") or child.get("parent_slug")) == slug and self.can(principal, child.get("slug", ""), "read", child):
                     children_info.append({
                         "slug": child.get("slug"),
                         "name": child.get("name") or child.get("slug"),
@@ -2275,12 +2318,15 @@ class R5Store:
             recent_items = (tl.get("items") if isinstance(tl, dict) else []) or []
         except Exception:
             recent_items = []
+        pid = getattr(principal, "principal_id", "")
+        now = time.time()
+        with self.db._connect() as conn:
+            claim = conn.execute("SELECT * FROM claims WHERE slug=? AND expires_at>?", (slug, now)).fetchone()
         active_claim = None
-        try:
-            claims = self.db.active_claims() or {}
-            active_claim = claims.get(slug) if isinstance(claims, dict) else None
-        except Exception:
-            active_claim = None
+        if claim:
+            active_claim = dict(slug=slug, by=claim["claimed_by"], note=claim["note"],
+                                mine=bool(pid and pid == claim["principal_id"]),
+                                expires_in_min=max(1, int((claim["expires_at"] - now + 59) // 60)))
         return {
             "project": {
                 "slug": slug, "name": project.get("name") or slug,
@@ -2296,6 +2342,9 @@ class R5Store:
             "blocks": blocks,
             "actions": actions_list,
             "active_claim": active_claim,
+            "preferences": self.db.project_preferences(pid, [slug]).get(slug, {}),
+            "can_personalize": principal is None or "write" in principal.permissions,
+            "can_plan": can_write and self.can(principal, slug, "approve_workflow", project),
             "content": {
                 "owner": content.get("owner") or "",
                 "tagline": content.get("tagline") or project.get("domain") or "",

@@ -14,6 +14,7 @@
   container-type: inline-size;
 }
 
+.r6-topbar > *, .r6-topbar .r6-select { max-width: 100%; min-width: 0; }
 .r6-topbar {
   display: flex;
   flex-wrap: wrap;
@@ -404,6 +405,20 @@
 }
 .r6-link-btn:hover { text-decoration: underline; }
 
+.r6-download {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 9px 12px;
+  color: rgb(var(--c-accent));
+  font-size: 13px;
+  overflow-wrap: anywhere;
+  background: rgb(var(--c-accent) / 0.07);
+  border-radius: 8px;
+}
+.r6-download:hover strong, .r6-download:focus-visible strong { text-decoration: underline; }
+
 .r6-conflict-banner {
   border: 1px solid rgb(var(--c-bad) / 0.35);
   background: rgb(var(--c-bad) / 0.07);
@@ -792,3 +807,14 @@
 .r7-arch-tools select { max-width:100%; min-width:0; }
 .r7-responsibility { overflow: hidden; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; font-size: 12px; line-height: 1.35; }
 .r7-panel { margin-block: 18px; min-width: 0; container-type: inline-size; }
+
+.arch-panel .r7-arch-tools {flex-wrap:wrap}
+.arch-panel select {min-width:0;max-width:100%}
+.arch-info p {white-space:pre-wrap;overflow-wrap:anywhere;max-height:22rem;overflow:auto}
+.plan-editor {display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding:16px;margin:12px 0;background:rgb(var(--c-accent) / .045);border:1px solid rgb(var(--c-line));border-radius:14px;font-size:14px;overflow-wrap:anywhere}
+.plan-editor fieldset {min-width:0}
+.plan-editor>fieldset,.plan-editor>fieldset>label {display:grid;grid-template-columns:minmax(0,1fr);gap:8px}
+.plan-editor input:not([type=checkbox]),.plan-editor textarea,.plan-editor select {min-width:0;padding:8px 10px;background:rgb(var(--c-panel));border:1px solid rgb(var(--c-line));border-radius:8px;color:inherit}
+.plan-editor .plan-choices {max-height:185px;overflow:auto;padding:8px 0}
+.plan-editor .plan-choices label,.plan-editor>fieldset>.plan-check {display:flex;gap:8px;align-items:center;padding:5px 0;cursor:pointer}
+.plan-editor input[type=checkbox] {flex:none;accent-color:rgb(var(--c-accent))}

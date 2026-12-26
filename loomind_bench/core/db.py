@@ -101,6 +101,7 @@ class LoomindDB(ConnectionsMixin):
     ) -> None:
         self.db_path = Path(db_path)
         self.config = config
+        self.instance_dir = Path(config.config_file).parent if getattr(config, "config_file", None) else self.db_path.parent
         self.event_bus = event_bus
         self.init_schema()
 
@@ -222,6 +223,15 @@ class LoomindDB(ConnectionsMixin):
                     revision INTEGER NOT NULL DEFAULT 1
                 );
 
+                -- Keep source identifiers and thumbnails out of SELECT * and legacy exports.
+                CREATE TABLE IF NOT EXISTS r8_covers (
+                    project TEXT UNIQUE REFERENCES projects(slug) ON DELETE CASCADE,
+                    idea TEXT UNIQUE REFERENCES ideas(slug) ON DELETE CASCADE,
+                    descriptor TEXT NOT NULL,
+                    thumbnail BLOB,
+                    CHECK ((project IS NULL) <> (idea IS NULL))
+                );
+
                 CREATE TABLE IF NOT EXISTS idea_notes (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     idea_slug TEXT NOT NULL REFERENCES ideas(slug) ON DELETE CASCADE,
@@ -261,6 +271,15 @@ class LoomindDB(ConnectionsMixin):
                     revision INTEGER NOT NULL DEFAULT 1,
                     updated_at TEXT NOT NULL,
                     UNIQUE(source_resource,source_id,source_revision,target_resource,target_id,target_revision)
+                );
+
+                CREATE TABLE IF NOT EXISTS project_preferences (
+                    principal_id TEXT NOT NULL,
+                    slug TEXT NOT NULL,
+                    flagged INTEGER NOT NULL DEFAULT 0,
+                    tracking INTEGER NOT NULL DEFAULT 0,
+                    layout TEXT NOT NULL DEFAULT 'gallery',
+                    PRIMARY KEY(principal_id, slug)
                 );
 
                 CREATE TABLE IF NOT EXISTS annotations (
@@ -1449,6 +1468,24 @@ class LoomindDB(ConnectionsMixin):
             d["days_left"] = days_until(d.get("deadline") or "")
             out.append(d)
         return add_codes(out)
+
+    def project_preferences(self, principal_id: str, visible) -> Dict[str, Any]:
+        allowed = set(visible) | {""}
+        with self._connect() as conn:
+            return {r["slug"]: dict(flagged=bool(r["flagged"]), tracking=bool(r["tracking"]), layout=r["layout"])
+                    for r in conn.execute("SELECT * FROM project_preferences WHERE principal_id=?", (principal_id,))
+                    if r["slug"] in allowed}
+
+    def set_project_preference(self, principal_id: str, slug: str, field: str, value: Any):
+        if not principal_id or not ((field in ("tracking", "flagged") and slug and type(value) is bool)
+                                    or (field == "layout" and not slug and value in ("gallery", "list"))):
+            raise ValueError("项目偏好无效")
+        with self._connect() as conn:
+            conn.execute(f"INSERT INTO project_preferences(principal_id,slug,{field}) VALUES(?,?,?) "
+                         f"ON CONFLICT(principal_id,slug) DO UPDATE SET {field}=excluded.{field}",
+                         (principal_id, slug, value))
+        self._publish("project_preferences", {})
+        return self.project_preferences(principal_id, [slug])[slug]
 
     def get_project(self, slug: str) -> Optional[Dict[str, Any]]:
         for p in self.list_projects(include_children=True):

@@ -31,6 +31,7 @@ from loomind_bench.core.r6_workflow import (
 DEFAULT_LEASE_MIN = 30
 HEARTBEAT_INTERVAL_SEC = 300  # 5 min
 HEARTBEAT_MISS_THRESHOLD = 2  # 2 consecutive misses => liveness="unknown"
+HEARTBEAT_TIMEOUT_SEC = HEARTBEAT_INTERVAL_SEC * HEARTBEAT_MISS_THRESHOLD
 ADHOC_WORKFLOW_ID = "adhoc"
 
 BUDGET_INDEX_BYTES = 4096
@@ -658,21 +659,23 @@ class R6Store:
     def _expire_runs(self, conn: sqlite3.Connection, now_ts: float, now_iso: str) -> List[str]:
         """Mark expired runs as expired without unlocking downstream tasks."""
         expired_rows = conn.execute(
-            "SELECT run_id, project_slug, workflow_id, task_id, lease_epoch, actor_label, instance_id, expires_at "
-            "FROM r6_runs WHERE status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline') "
+            "SELECT run_id, project_slug, workflow_id, task_id, lease_epoch, actor_label, instance_id, expires_at, "
+            "status, heartbeat_enabled, last_heartbeat_ts FROM r6_runs WHERE status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline') "
             "AND expires_at <= ?",
             (now_ts,),
         ).fetchall()
         ids: List[str] = []
         for row in expired_rows:
-            conn.execute(
-                "UPDATE r6_run_intervals SET end_ts=? WHERE run_id=? AND end_ts IS NULL",
-                (row["expires_at"], row["run_id"]),
-            )
+            self._close_interval(conn, row, row["expires_at"])
             conn.execute(
                 "UPDATE r6_runs SET status='expired', liveness='expired', ended_at=?, ended_ts=?, updated_at=? "
                 "WHERE run_id=?",
-                (now_iso, now_ts, now_iso, row["run_id"]),
+                (iso_from_ts(row["expires_at"]), row["expires_at"], now_iso, row["run_id"]),
+            )
+            conn.execute(
+                "UPDATE r6_tasks SET status='open', updated_at=? WHERE project_slug=? AND workflow_id=? "
+                "AND task_id=? AND last_epoch=? AND status='active'",
+                (now_iso, row["project_slug"], row["workflow_id"], row["task_id"], row["lease_epoch"]),
             )
             self._append_event(
                 conn, row["project_slug"], row["workflow_id"], row["task_id"],
@@ -685,6 +688,32 @@ class R6Store:
         return ids
 
     # ── R6.1 Timing & liveness computation ──────────────────────────────
+
+    @staticmethod
+    def _work_until(run: sqlite3.Row, end: float) -> float:
+        """Use the same heartbeat cutoff for live reads and persisted intervals."""
+        if run["status"] == "working" and run["heartbeat_enabled"]:
+            return min(end, float(run["last_heartbeat_ts"]) + HEARTBEAT_TIMEOUT_SEC)
+        return end
+
+    def _close_interval(self, conn, run, now_ts: float) -> None:
+        end = self._work_until(run, now_ts)
+        conn.execute("UPDATE r6_run_intervals SET end_ts=MAX(start_ts,?) WHERE run_id=? AND end_ts IS NULL",
+                     (end, run["run_id"]))
+        if end < now_ts:
+            conn.execute("INSERT INTO r6_run_intervals(run_id,kind,start_ts,end_ts,note) "
+                         "VALUES(?, 'offline', ?, ?, 'stale_heartbeat')", (run["run_id"], end, now_ts))
+
+    def _resume_heartbeat(self, conn, run, now_ts: float) -> None:
+        """Do not turn an earlier unmonitored or stale period into active time."""
+        enabling = not run["heartbeat_enabled"]
+        if enabling:
+            conn.execute("UPDATE r6_run_intervals SET kind='unmonitored' WHERE run_id=? AND kind='working'",
+                         (run["run_id"],))
+        if run["status"] == "working" and (enabling or self._work_until(run, now_ts) < now_ts):
+            self._close_interval(conn, run, now_ts)
+            conn.execute("INSERT INTO r6_run_intervals(run_id,kind,start_ts,note) VALUES(?, 'working', ?, 'heartbeat')",
+                         (run["run_id"], now_ts))
 
     def _compute_run_timing(self, conn: sqlite3.Connection, run_row: sqlite3.Row, now_ts: float) -> Dict[str, Any]:
         run_id = run_row["run_id"]
@@ -711,6 +740,10 @@ class R6Store:
             dur = e - s
             kind = iv["kind"]
             if kind == "working":
+                if iv["end_ts"] is None:
+                    cutoff = max(s, self._work_until(run_row, e))
+                    offline_sec += e - cutoff
+                    dur = cutoff - s
                 active_sec += dur
             elif kind == "waiting_human":
                 wait_human_sec += dur
@@ -728,7 +761,7 @@ class R6Store:
         last_report_ts = float(run_row["last_report_ts"] or started_ts)
         last_report_ago = max(0, int(now_ts - last_report_ts))
         liveness = run_row["liveness"]
-        stale_threshold = HEARTBEAT_INTERVAL_SEC * HEARTBEAT_MISS_THRESHOLD
+        stale_threshold = HEARTBEAT_TIMEOUT_SEC
         state_reason = ""
         display_state = "open"
 
@@ -744,24 +777,20 @@ class R6Store:
                 liveness = "claimed"
                 display_state = "claimed"
                 state_reason = state_reason or "awaiting_start"
-            elif hb_enabled and last_hb > 0 and (now_ts - last_hb) >= stale_threshold:
+            elif status == "working" and hb_enabled and now_ts - last_hb >= stale_threshold:
                 liveness = "unknown"
                 display_state = "unknown"
                 state_reason = "stale_heartbeat"
-            elif not hb_enabled and status == "working" and last_hb <= 0:
+            elif not hb_enabled and status == "working":
                 liveness = "unmonitored"
-                display_state = "unknown" if last_report_ago >= stale_threshold else "working"
-                if display_state == "unknown":
-                    state_reason = "unmonitored_idle"
+                display_state = "unknown"
+                state_reason = "unmonitored_idle" if last_report_ago >= stale_threshold else "unmonitored"
             elif status == "working":
                 liveness = "live"
                 display_state = "working"
             else:
-                if hb_enabled and last_hb > 0 and (now_ts - last_hb) >= stale_threshold:
-                    liveness = "unknown"
-                    display_state = "unknown"
-                else:
-                    display_state = "working" if (active_sec > 0 or last_hb > 0) else "claimed"
+                liveness = status
+                display_state = "unknown"
         elif expires_at <= now_ts and status in ACTIVE_RUN_STATES:
             liveness = "expired"
             display_state = "unknown"
@@ -775,7 +804,7 @@ class R6Store:
         if status == "claimed":
             active_display = "尚未开工"
         elif hb_enabled:
-            active_display = _format_duration_zh(int(round(active_sec)))
+            active_display = _format_duration_zh(int(round(active_sec))) if active_sec > 0 else "0 分"
         else:
             active_display = "未启用心跳"
 
@@ -792,6 +821,7 @@ class R6Store:
             "display_state": display_state,
             "state_reason": state_reason,
             "heartbeat_enabled": hb_enabled,
+            "last_heartbeat_at": iso_from_ts(last_hb) if hb_enabled and last_hb else "",
             "last_report_at": run_row["last_report_at"],
             "last_report_ago_seconds": last_report_ago,
             "lease_remaining_seconds": max(0, int(expires_at - now_ts)) if status in ACTIVE_RUN_STATES else 0,
@@ -843,7 +873,7 @@ class R6Store:
         if workflow_id:
             wf_id = validate_workflow_id(workflow_id)
             row = conn.execute(
-                "SELECT * FROM r6_tasks WHERE project_slug=? AND workflow_id=? AND task_id=?",
+                "SELECT * FROM r6_tasks WHERE project_slug=? AND workflow_id=? AND task_id=? AND status!='removed'",
                 (project_slug, wf_id, tid),
             ).fetchone()
             if row is None:
@@ -851,7 +881,7 @@ class R6Store:
             return wf_id, row
 
         matches = conn.execute(
-            "SELECT * FROM r6_tasks WHERE project_slug=? AND task_id=? ORDER BY updated_at DESC",
+            "SELECT * FROM r6_tasks WHERE project_slug=? AND task_id=? AND status!='removed' ORDER BY updated_at DESC",
             (project_slug, tid),
         ).fetchall()
         if len(matches) == 1:
@@ -874,13 +904,15 @@ class R6Store:
             conn.execute(
                 "INSERT OR IGNORE INTO r6_tasks(project_slug, workflow_id, task_id, title, writes_json, reads_json, "
                 "scope_status, workflow_revision, status, created_at, updated_at) "
-                "VALUES(?,?,?,?, '[]', '[]', 'unknown', 1, 'open', ?, ?)",
-                (project_slug, ADHOC_WORKFLOW_ID, valid_tid, valid_tid, iso, iso),
+                "VALUES(?,?,?,?, '[]', '[]', 'unknown', (SELECT current_revision FROM r6_workflows WHERE project_slug=? AND workflow_id=?), 'open', ?, ?)",
+                (project_slug, ADHOC_WORKFLOW_ID, valid_tid, valid_tid, project_slug, ADHOC_WORKFLOW_ID, iso, iso),
             )
             row = conn.execute(
                 "SELECT * FROM r6_tasks WHERE project_slug=? AND workflow_id=? AND task_id=?",
                 (project_slug, ADHOC_WORKFLOW_ID, valid_tid),
             ).fetchone()
+            if row["status"] == "removed":
+                raise R6Error("task_removed", 409, "该临时任务已移除，请使用新的任务 ID")
             return ADHOC_WORKFLOW_ID, row
         raise R6Error("task_not_found", 404, f"项目 {project_slug} 下未找到任务 {tid}")
 
@@ -967,7 +999,9 @@ class R6Store:
             "SELECT graph_json FROM r6_workflow_versions WHERE project_slug=? AND workflow_id=? AND revision=?",
             (project_slug, workflow_id, int(wf["current_revision"])),
         ).fetchone()
-        if ver is not None:
+        # Temporary claims can add rows after the last published cleanup.
+        # The latest graph must include those rows without resurrecting old ones.
+        if ver is not None and workflow_id != ADHOC_WORKFLOW_ID:
             return _json_load(ver["graph_json"], None)
         # Synthesize from r6_tasks / r6_edges (e.g. adhoc)
         tasks = [
@@ -980,7 +1014,7 @@ class R6Store:
                 "inputs": _json_load(t["inputs_json"], []), "recommended_by": t["recommended_by"],
             }
             for t in conn.execute(
-                "SELECT * FROM r6_tasks WHERE project_slug=? AND workflow_id=? ORDER BY task_id",
+                "SELECT * FROM r6_tasks WHERE project_slug=? AND workflow_id=? AND status!='removed' ORDER BY task_id",
                 (project_slug, workflow_id),
             )
         ]
@@ -992,7 +1026,10 @@ class R6Store:
                 (project_slug, workflow_id),
             )
         ]
+        ids = {task["id"] for task in tasks}
+        edges = [e for e in edges if e["from"] in ids and e["to"] in ids]
         return {
+            **(_json_load(ver["graph_json"], {}) if ver else {}),
             "schema_version": 1, "title": wf["title"], "timezone": wf["timezone"],
             "direction": wf["direction"], "tasks": tasks, "edges": edges,
         }
@@ -1264,9 +1301,36 @@ class R6Store:
                                   current_revision=cur_rev)
                 old_graph = self._current_graph_dict(conn, project_slug, wf_id) or {"tasks": [], "edges": []}
                 patched_raw, _ = apply_patch_changes(old_graph, changes)
+                # An owner may remove a temporary task or change its deadline
+                # without filling unrelated legacy task definitions.
+                date_only = wf_id == ADHOC_WORKFLOW_ID and auto_approve and changes and all(
+                    op.get("op") == "update_task" and set(op["set"]) == {"due"} for op in changes
+                )
+                cleanup = wf_id == ADHOC_WORKFLOW_ID and auto_approve and changes and all(
+                    op.get("op") == "remove_task" and "expected_status" in op for op in changes
+                )
+                if cleanup:
+                    for op in changes:
+                        tid = op["id"]
+                        current = conn.execute(
+                            "SELECT status FROM r6_tasks WHERE project_slug=? AND workflow_id=? AND task_id=?",
+                            (project_slug, wf_id, tid),
+                        ).fetchone()
+                        if (not current or current["status"] != op["expected_status"]
+                                or current["status"] not in ("open", "accepted", "verified")):
+                            raise R6Error("task_changed", 409, "任务状态已变化或仍在执行，请刷新后重试")
+                        if any(tid in (e["from"], e["to"]) for e in old_graph["edges"]):
+                            raise R6Error("task_linked", 409, "仍有依赖关联，请先在工作流中处理")
                 if measure_utf8_bytes(patched_raw) > MAX_INPUT_BYTES:
                     raise R6Error("input_too_large", 422, "修改后工作流超出大小限制")
                 validated = validate_workflow_graph(patched_raw, allow_incomplete=True)
+                if cleanup or date_only:
+                    # Use validated dates while preserving even the original scope status.
+                    due_dates = {item["id"]: item["due"] for item in validated["graph"]["tasks"]}
+                    validated["graph"]["tasks"] = [
+                        dict(item, due=due_dates[item["id"]]) for item in old_graph["tasks"] if item["id"] in due_dates
+                    ]
+                    validated["incomplete_fields"] = {}
                 self._validate_cross_project_refs(conn, validated["graph"], principal)
 
                 active_ids = [
@@ -1374,6 +1438,8 @@ class R6Store:
         ).fetchall()
         active_task_ids = {r["task_id"] for r in active_rows}
         diff = diff_graphs(old_graph, graph, active_task_ids)
+        if wf_id == ADHOC_WORKFLOW_ID and active_task_ids.intersection(diff["removed_tasks"]):
+            raise R6Error("task_active", 409, "临时任务仍在执行，请先归还或完成任务")
         next_rev = cur_rev + 1
         mermaid_text = export_mermaid_flowchart(graph, graph.get("direction", "LR"))
 
@@ -1559,7 +1625,7 @@ class R6Store:
                 "SELECT * FROM r6_workflow_versions WHERE project_slug=? AND workflow_id=? AND revision=?",
                 (project_slug, workflow_id, target_rev),
             ).fetchone()
-            if ver is not None:
+            if ver is not None and (revision is not None or workflow_id != ADHOC_WORKFLOW_ID):
                 graph = _json_load(ver["graph_json"], {})
                 mermaid_text = ver["mermaid"] or export_mermaid_flowchart(graph, graph.get("direction", "LR"))
             elif target_rev != int(wf["current_revision"]):
@@ -1847,6 +1913,7 @@ class R6Store:
                     "held_by_task": held["task_id"] if can_see_holder else "other_project_task",
                     "held_by": held["actor_label"] if can_see_holder else "other_agent",
                     "held_project": held["project_slug"] if can_see_holder else "",
+                    "held_workflow": held["workflow_id"] if can_see_holder else "",
                     "claim_granted": False,
                 }
             for w_req in writes:
@@ -1941,7 +2008,7 @@ class R6Store:
                                        (takeover_run, project_slug, wf_id, task_id)).fetchone()
                     if not old or old["status"] not in ACTIVE_RUN_STATES or old["expires_at"] <= ts:
                         raise R6Error("run_closed", 409, "原执行已结束，请刷新")
-                    conn.execute("UPDATE r6_run_intervals SET end_ts=? WHERE run_id=? AND end_ts IS NULL", (ts, takeover_run))
+                    self._close_interval(conn, old, ts)
                     conn.execute("UPDATE r6_runs SET status='override_released',liveness='ended',ended_at=?,ended_ts=?,"
                                  "updated_at=?,recovery_note=? WHERE run_id=?", (iso, ts, iso, note[:500], takeover_run))
                     self._append_event(conn, project_slug, wf_id, task_id, "takeover", note,
@@ -1964,10 +2031,13 @@ class R6Store:
                 ).fetchone()
                 expires_at = ts + ttl * 60
                 if existing is not None:
+                    if heartbeat_enabled:
+                        self._resume_heartbeat(conn, existing, ts)
                     conn.execute(
-                        "UPDATE r6_runs SET expires_at=?, last_report_ts=?, last_report_at=?, "
+                        "UPDATE r6_runs SET expires_at=?, last_report_ts=?, last_report_at=?, heartbeat_enabled=?, "
                         "last_heartbeat_ts=?, liveness=?, updated_at=?, actor_label=? WHERE run_id=?",
-                        (expires_at, ts, iso, ts if heartbeat_enabled else existing["last_heartbeat_ts"],
+                        (expires_at, ts, iso, int(heartbeat_enabled or existing["heartbeat_enabled"]),
+                         ts if heartbeat_enabled else existing["last_heartbeat_ts"],
                          "claimed" if existing["status"] == "claimed" else ("live" if heartbeat_enabled else existing["liveness"]),
                          iso, actor, existing["run_id"]),
                     )
@@ -2103,6 +2173,8 @@ class R6Store:
                 run = self._require_owned_run(conn, project_slug, task_id, principal, instance_id,
                                               workflow_id=workflow_id, run_id=run_id, lease_epoch=lease_epoch, now_ts=ts)
                 expires_at = ts + ttl * 60
+                if heartbeat:
+                    self._resume_heartbeat(conn, run, ts)
                 conn.execute(
                     "UPDATE r6_runs SET expires_at=?, heartbeat_enabled=?, last_heartbeat_ts=?, liveness='live', updated_at=? "
                     "WHERE run_id=?",
@@ -2154,9 +2226,12 @@ class R6Store:
                 old_state = run["status"]
                 new_state = state if state is not None else ("working" if old_state == "claimed" else old_state)
                 if new_state != old_state:
-                    conn.execute("UPDATE r6_run_intervals SET end_ts=? WHERE run_id=? AND end_ts IS NULL", (ts, run["run_id"]))
+                    self._close_interval(conn, run, ts)
                     conn.execute("INSERT INTO r6_run_intervals(run_id, kind, start_ts, note) VALUES(?,?,?,?)",
                                  (run["run_id"], new_state, ts, clean_text[:120]))
+
+                elif new_state == "working" and run["heartbeat_enabled"]:
+                    self._resume_heartbeat(conn, run, ts)
 
                 next_liveness = (
                     "live" if new_state == "working"
@@ -2169,7 +2244,7 @@ class R6Store:
                     (new_state, clean_text,
                      (next_step.strip()[:300] if isinstance(next_step, str) else run["next_step"]),
                      (eta.strip()[:80] if isinstance(eta, str) else run["eta"]),
-                     ts, iso, ts if new_state == "working" else run["last_heartbeat_ts"],
+                     ts, iso, ts if new_state == "working" and run["heartbeat_enabled"] else run["last_heartbeat_ts"],
                      next_liveness,
                      iso, run["run_id"]),
                 )
@@ -2240,7 +2315,7 @@ class R6Store:
                                                   now_ts=ts, allow_expired=True)
 
                 end_status = "cancelled" if cancel else ("override_released" if force else "released")
-                conn.execute("UPDATE r6_run_intervals SET end_ts=? WHERE run_id=? AND end_ts IS NULL", (ts, run["run_id"]))
+                self._close_interval(conn, run, ts)
                 conn.execute(
                     "UPDATE r6_runs SET status=?, liveness='ended', ended_at=?, ended_ts=?, recovery_note=?, updated_at=? "
                     "WHERE run_id=?",

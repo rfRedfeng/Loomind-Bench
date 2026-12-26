@@ -140,6 +140,19 @@ def create_r5_router(cfg, r5, r6=None) -> APIRouter:
         _role, principal = auth(request, "read")
         return {"projects": r5._project_cards(r5.db.list_projects(), principal)}
 
+    @router.put("/project-preferences")
+    async def project_preference(request: Request, body: Dict[str, Any]):
+        _, principal = auth(request, "write")
+        slug = body.get("slug", "")
+        if not isinstance(slug, str):
+            raise HTTPException(status_code=422, detail="项目标识无效")
+        if slug:
+            require_project(principal, slug, "read")
+        try:
+            return r5.db.set_project_preference(principal.principal_id, slug, body.get("field"), body.get("value"))
+        except ValueError as exc:
+            raise fail(exc) from exc
+
     @router.get("/projects/{slug}")
     async def r5_project(request: Request, slug: str) -> Dict[str, Any]:
         _role, principal = auth(request, "read")

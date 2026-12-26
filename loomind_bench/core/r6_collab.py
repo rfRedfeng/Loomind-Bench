@@ -49,6 +49,21 @@ MAX_ARTIFACT_BYTES = 10 * 1024 * 1024
 _SAFE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,120}$")
 
 
+def _upload_mime(name: str) -> str:
+    suffix = Path(name).suffix.lower().lstrip(".")
+    return next((mime for mime, ext in SAFE_UPLOAD_MIMES.items() if ext == suffix), "")
+
+
+def _download_metadata(art: sqlite3.Row) -> Tuple[str, str]:
+    # Older MCP uploads may only have an extension in their display label.
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f\x7f]', "_", art["label"]).strip(" .") or art["artifact_id"]
+    mime = art["mime"] or _upload_mime(name)
+    ext = SAFE_UPLOAD_MIMES.get(mime, "bin")
+    if not name.lower().endswith("." + ext):
+        name += "." + ext
+    return mime or "application/octet-stream", name
+
+
 def _parse_cursor(cursor: str) -> Tuple[int, str]:
     """Parse cursor like `c17` or `v2:c17` into (seq, auth_version)."""
     raw = str(cursor or "").strip()
@@ -142,6 +157,7 @@ class R6Service(WorkExtensions, R6Store):
                 return R6Error("validation_failed", 422, "url 必须以 http:// 或 https:// 开头").as_dict()
             status = "unverified"
         elif content_base64:
+            eff_mime = eff_mime or _upload_mime(filename) or _upload_mime(clean_label)
             if eff_mime and eff_mime not in SAFE_UPLOAD_MIMES:
                 return R6Error("unsupported_media_type", 422, f"不支持的文件类型: {eff_mime}").as_dict()
             try:
@@ -155,7 +171,6 @@ class R6Service(WorkExtensions, R6Store):
             target = (self.artifacts_dir / storage_name).resolve()
             if target.parent != self.artifacts_dir.resolve():
                 return R6Error("invalid_path", 422, "非法文件名").as_dict()
-            target.write_bytes(raw)
             size_bytes = len(raw)
             sha256_hex = hashlib.sha256(raw).hexdigest()
             ref_uri = f"/api/v1/r6/artifacts/{art_id}/download"
@@ -192,6 +207,13 @@ class R6Service(WorkExtensions, R6Store):
                     else:
                         status = "needs_upload"
                 existing = conn.execute("SELECT * FROM r6_artifacts WHERE artifact_id=?", (art_id,)).fetchone()
+                if existing is not None and existing["project_slug"] != project_slug:
+                    raise R6Error("artifact_conflict", 409, "产物标识不可用")
+                if storage_name:
+                    if (existing and existing["storage_name"] and existing["version"] == str(version)
+                            and existing["sha256"] != sha256_hex):
+                        raise R6Error("artifact_conflict", 409, "内容已改变，请使用新版本")
+                    target.write_bytes(raw)
                 if existing is not None:
                     # Version bump: mark reuse links referencing older version as superseded!
                     old_ver = existing["version"]
@@ -251,18 +273,20 @@ class R6Service(WorkExtensions, R6Store):
         self.db._publish("r6_update", {"project_slug": project_slug, "artifact_id": artifact_id, "kind": "artifact_revoked"})
         return {"ok": True, "artifact_id": artifact_id, "revoked": True, "impacted_tasks": impacted}
 
-    def get_artifact_download(self, artifact_id: str, principal: Any) -> Tuple[Path, str, str]:
+    def get_artifact_download(self, artifact_id: str, principal: Any, *, version: str = "") -> Tuple[Path, str, str]:
         with self.db._connect() as conn:
             art = conn.execute("SELECT * FROM r6_artifacts WHERE artifact_id=?", (artifact_id,)).fetchone()
             if art is None or art["revoked"]:
                 raise R6Error("record_not_found", 404, "产物不存在或已撤销")
             self._require_project(conn, art["project_slug"], principal, "read")
+            if version and version != art["version"]:
+                raise R6Error("artifact_changed", 409, "该版本已被替换，请重新核对提交")
             if not art["storage_name"]:
                 raise R6Error("needs_upload", 404, "产物尚未上传受控文件")
             path = (self.artifacts_dir / art["storage_name"]).resolve()
             if path.parent != self.artifacts_dir.resolve() or not path.is_file():
                 raise R6Error("record_not_found", 404, "产物文件缺失")
-            return path, art["mime"] or "application/octet-stream", art["label"]
+            return path, *_download_metadata(art)
 
     def _flag_downstream_reuse_change(
         self, conn: sqlite3.Connection, source_project: str, artifact_id: str,
@@ -522,7 +546,7 @@ class R6Service(WorkExtensions, R6Store):
                         missing_out.extend(m for m in miss if m not in missing_out)
 
                 if release_after:
-                    conn.execute("UPDATE r6_run_intervals SET end_ts=? WHERE run_id=? AND end_ts IS NULL", (ts, run["run_id"]))
+                    self._close_interval(conn, run, ts)
                     conn.execute("UPDATE r6_runs SET status='submitted', liveness='ended', ended_at=?, ended_ts=?, updated_at=? WHERE run_id=?",
                                  (iso, ts, iso, run["run_id"]))
 
@@ -574,6 +598,7 @@ class R6Service(WorkExtensions, R6Store):
                 if sub is None:
                     raise R6Error("record_not_found", 404, "提交记录不存在")
                 self._require_project(conn, sub["project_slug"], principal, "work")
+                self._locate_task(conn, sub["project_slug"], sub["task_id"], sub["workflow_id"])
                 if conn.execute("SELECT 1 FROM r7_reviews WHERE project_slug=? AND workflow_id=? AND task_id=?",
                                 (sub["project_slug"], sub["workflow_id"], sub["task_id"])).fetchone():
                     raise R6Error("review_required",409,"请先确认最新依据")
@@ -628,6 +653,7 @@ class R6Service(WorkExtensions, R6Store):
                 if sub is None:
                     raise R6Error("record_not_found", 404, "提交记录不存在")
                 self._require_project(conn, sub["project_slug"], principal, "read")
+                self._locate_task(conn, sub["project_slug"], sub["task_id"], sub["workflow_id"])
                 if not self.is_human_approver(principal, sub["project_slug"], "accept"):
                     raise R6Error("human_acceptance_required", 403, "受限 Agent 不能代签人工验收或退回")
                 conn.execute(
@@ -829,16 +855,24 @@ class R6Service(WorkExtensions, R6Store):
         since_seq, cur_auth = _parse_cursor(cursor)
         with self.db._connect() as conn:
             conn.execute("BEGIN")
-            current_auth = self.scope_key(conn, principal, project_slug, workflow_id, task_id)
             try:
                 self._require_project(conn, project_slug, principal, "read")
             except R6Error as exc:
                 return exc.as_dict()
+            # A task-only resume resolves the workflow by ID. Use the same
+            # resolution here, so a later ambiguity cannot broaden the feed.
+            if task_id and not workflow_id:
+                try:
+                    workflow_id, _ = self._locate_task(conn, project_slug, task_id)
+                except R6Error as exc:
+                    return exc.as_dict()
+            current_auth = self.scope_key(conn, principal, project_slug, workflow_id, task_id)
             if (cursor and not re.fullmatch(r"(?:v[0-9a-z-]+:)?c?[0-9]+", cursor)) or (cur_auth and cur_auth != current_auth):
                 return {
                     "ok": False, "reason": "cursor_invalidated", "status": 409,
                     "auth_version": current_auth,
-                    "message": "授权版本已变化，旧游标失效，请重新发现",
+                    "message": "游标与当前查询范围或授权不匹配，请按相同范围重新获取快照",
+                    "cursor_scope": {"project_slug": project_slug, "workflow_id": workflow_id, "task_id": task_id},
                 }
             params: List[Any] = [project_slug, since_seq]
             extra_sql = ""
@@ -891,6 +925,8 @@ class R6Service(WorkExtensions, R6Store):
                 "SELECT w.workflow_id, w.title, w.current_revision, v.graph_json FROM r6_workflows w "
                 "LEFT JOIN r6_workflow_versions v ON v.project_slug=w.project_slug AND v.workflow_id=w.workflow_id "
                 "AND v.revision=w.current_revision WHERE w.project_slug=? AND w.current_revision>0 "
+                "AND (w.workflow_id!='adhoc' OR EXISTS (SELECT 1 FROM r6_tasks t WHERE t.project_slug=w.project_slug "
+                "AND t.workflow_id=w.workflow_id AND t.status!='removed')) "
                 "AND (?='' OR w.workflow_id=?) ORDER BY w.workflow_id",
                 (project_slug, workflow_id, workflow_id),
             ).fetchall()
@@ -946,6 +982,7 @@ class R6Service(WorkExtensions, R6Store):
                     task = tasks[tid]
                     # Empty instance ensures even our own running task isn't offered twice.
                     pf = self._preflight_locked(conn, project_slug, workflow_id, tid, principal, "", ts)
+                    pf = self._display_preflight(pf, task["status"])
                     state = pf["state"]
                     holder = holders.get(tid)
                     if holder:
@@ -1078,7 +1115,7 @@ class R6Service(WorkExtensions, R6Store):
             pf = self._preflight_locked(conn, project_slug, wf_id, task["task_id"], principal,
                                         self._instance_id(principal, instance_id), ts)
             ev_seq = conn.execute("SELECT COALESCE(MAX(seq),0) AS c FROM r6_task_events WHERE project_slug=?", (project_slug,)).fetchone()
-            cursor = _format_cursor(int(ev_seq["c"]), self.scope_key(conn, principal, project_slug))
+            cursor = _format_cursor(int(ev_seq["c"]), self.scope_key(conn, principal, project_slug, wf_id, task["task_id"]))
             changes = conn.execute("SELECT seq,summary,detail_json FROM r6_task_events WHERE project_slug=? "
                                    "AND workflow_id=? AND task_id=? AND kind IN ('record_change','recheck') "
                                    "ORDER BY seq DESC LIMIT 3", (project_slug, wf_id, task["task_id"])).fetchall()
@@ -1091,6 +1128,7 @@ class R6Service(WorkExtensions, R6Store):
         pack: Dict[str, Any] = {
             "ok": True,
             "cursor": cursor,
+            "cursor_scope": {"project_slug": project_slug, "workflow_id": wf_id, "task_id": task["task_id"]},
             "project_slug": project_slug,
             "workflow_id": wf_id,
             "task": {
@@ -1371,12 +1409,26 @@ class R6Service(WorkExtensions, R6Store):
 
     # ── R6.5 UI View Payloads ───────────────────────────────────────────
 
+    @staticmethod
+    def _display_preflight(check, status):
+        # A claim attempt must still obey the lock. In the UI a project lock
+        # is one occupancy notice, not a write collision on every task.
+        if check.get("state") != "conflict":
+            return check
+        if status in {"submitted", "verified", "accepted"}:
+            return {"state": status, "claim_granted": False, "prerequisites": check.get("prerequisites", [])}
+        if check.get("reason") == "project_claimed":
+            return {**check, "state": "project_claimed"}
+        return check
+
     def collaboration_view(self, principal: Any, *, project_slug: str = "", now_ts: Optional[float] = None) -> Dict[str, Any]:
         """Full authorized snapshot for the Collaboration page."""
         ts = now_ts if now_ts is not None else time.time()
         iso = iso_from_ts(ts)
         with self.db._connect() as conn:
             self._expire_runs(conn, ts, iso)
+            if not conn.in_transaction:
+                conn.execute("BEGIN")
             proj_rows = conn.execute("SELECT * FROM projects").fetchall()
             visible_slugs = {
                 r["slug"]: dict(r) for r in proj_rows
@@ -1395,9 +1447,16 @@ class R6Service(WorkExtensions, R6Store):
             handoffs: List[Dict[str, Any]] = []
             drafts: List[Dict[str, Any]] = []
             conflicts: List[Dict[str, Any]] = []
+            project_claims = []
 
             if target_slugs:
                 placeholders = ",".join("?" for _ in target_slugs)
+                project_claims = [
+                    dict(project_slug=r["slug"], project_name=visible_slugs[r["slug"]]["name"],
+                         held_by=r["claimed_by"], expires_at=r["expires_at"])
+                    for r in conn.execute(f"SELECT slug,claimed_by,expires_at FROM claims WHERE slug IN ({placeholders}) "
+                                          "AND expires_at>?", (*target_slugs, ts))
+                ]
                 run_rows = conn.execute(
                     f"SELECT * FROM r6_runs WHERE project_slug IN ({placeholders}) "
                     "AND status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline') "
@@ -1443,12 +1502,20 @@ class R6Service(WorkExtensions, R6Store):
                             (wf["project_slug"], wf["workflow_id"]),
                         )
                     ]
+                    if not tasks and wf["workflow_id"] == "adhoc":
+                        continue
+                    ids = {t["task_id"] for t in tasks}
+                    edges = [e for e in edges if e["from"] in ids and e["to"] in ids]
+                    can_cleanup = wf["workflow_id"] == "adhoc" and self.is_human_approver(
+                        principal, wf["project_slug"], "approve_workflow")
+                    linked = {e[k] for e in edges for k in ("from", "to")}
                     serialized_tasks = []
                     for t in tasks:
                         pf = self._preflight_with_gates(
                             conn, wf["project_slug"], wf["workflow_id"], t["task_id"],
                             principal, "", ts,
                         )
+                        pf = self._display_preflight(pf, t["status"])
                         holder = next(
                             (r for r in active_runs if r["project_slug"] == wf["project_slug"]
                              and r["workflow_id"] == wf["workflow_id"] and r["task_id"] == t["task_id"]),
@@ -1482,7 +1549,7 @@ class R6Service(WorkExtensions, R6Store):
                             state_reason = "returned"
                         else:
                             display_state = "open"
-                            if pf["state"] in {"conflict", "waiting_dependency", "blocked_decision", "needs_scope"}:
+                            if pf["state"] in {"conflict", "project_claimed", "waiting_dependency", "blocked_decision", "needs_scope"}:
                                 state_reason = pf["state"]
 
                         ui_state = (
@@ -1493,7 +1560,7 @@ class R6Service(WorkExtensions, R6Store):
                                               else ("submitted" if display_state == "submitted"
                                                     else (state_reason or t["status"])))))
                         )
-                        if pf["state"] == "conflict" and not holder:
+                        if pf["state"] == "conflict" and pf.get("reason") == "scope_conflict" and not holder:
                             conflicts.append({
                                 "project_slug": wf["project_slug"],
                                 "workflow_id": wf["workflow_id"],
@@ -1513,6 +1580,8 @@ class R6Service(WorkExtensions, R6Store):
                             "title": t["title"],
                             "status": t["status"],
                             "ui_state": ui_state,
+                            "can_remove": bool(can_cleanup and not holder and t["task_id"] not in linked
+                                               and t["status"] in ("open", "verified", "accepted")),
                             "outputs": _json_load(t["outputs_json"], []),
                             "display_state": display_state,
                             "state_reason": state_reason,
@@ -1538,6 +1607,7 @@ class R6Service(WorkExtensions, R6Store):
                         "workflow_id": wf["workflow_id"],
                         "title": wf["title"],
                         "revision": int(wf["current_revision"]),
+                        "can_cleanup": can_cleanup,
                         "direction": wf["direction"],
                         "tasks": serialized_tasks,
                         "edges": edges,
@@ -1628,6 +1698,7 @@ class R6Service(WorkExtensions, R6Store):
             "snapshot_at": iso,
             "auth_version": self.auth_version(),
             "state_counts": state_counts,
+            "project_claims": project_claims,
             "active_runs": active_runs,
             "workflows": workflows,
             "tasks": task_cards,
@@ -1639,12 +1710,40 @@ class R6Service(WorkExtensions, R6Store):
             "projects": [{"slug": s, "name": visible_slugs[s]["name"]} for s in target_slugs],
         }
 
+    def _submission_downloads(self, conn, principal, submission):
+        """Expose only local, authorized files for the submitted version."""
+        refs = {}
+        for value in [*submission["artifacts"], *submission["outputs"].values()]:
+            if isinstance(value, dict) and value.get("artifact_id"):
+                aid = str(value["artifact_id"])
+                if not refs.get(aid):
+                    refs[aid] = str(value.get("version") or "")
+            elif isinstance(value, str):
+                match = re.fullmatch(r"/api/v1/r6/artifacts/([A-Za-z0-9._-]+)/download", value)
+                if match:
+                    refs.setdefault(match[1], "")
+        downloads = []
+        for aid, version in refs.items():
+            art = conn.execute(
+                "SELECT * FROM r6_artifacts WHERE artifact_id=? AND revoked=0 AND storage_name!=''", (aid,)
+            ).fetchone()
+            if not art or (version and version != art["version"]) or not self.can(principal, art["project_slug"], "read"):
+                continue
+            path = (self.artifacts_dir / art["storage_name"]).resolve()
+            if path.parent != self.artifacts_dir.resolve() or not path.is_file():
+                continue
+            mime, name = _download_metadata(art)
+            downloads.append(dict(artifact_id=aid, filename=name, mime=mime, version=art["version"],
+                                  size_bytes=art["size_bytes"], sha256=art["sha256"]))
+        return downloads
+
     def task_detail_view(
         self, project_slug: str, task_id: str, principal: Any, *,
         workflow_id: str = "", now_ts: Optional[float] = None,
     ) -> Dict[str, Any]:
         ts = now_ts if now_ts is not None else time.time()
         with self.db._connect() as conn:
+            conn.execute("BEGIN")
             try:
                 self._require_project(conn, project_slug, principal, "read")
                 wf_id, task = self._locate_task(conn, project_slug, task_id, workflow_id)
@@ -1675,6 +1774,8 @@ class R6Service(WorkExtensions, R6Store):
                     (project_slug, wf_id, task["task_id"]),
                 )
             ]
+            for submission in submissions:
+                submission["downloads"] = self._submission_downloads(conn, principal, submission)
             events = [
                 {**dict(e), "detail": _json_load(e["detail_json"], {})}
                 for e in conn.execute(
@@ -1684,6 +1785,7 @@ class R6Service(WorkExtensions, R6Store):
                 )
             ]
             pf = self._preflight_locked(conn, project_slug, wf_id, task["task_id"], principal, "", ts)
+            pf = self._display_preflight(pf, task["status"])
             pf["prerequisites"] = self._task_gates(conn, project_slug, wf_id, task["task_id"])
             graph = self._current_graph_dict(conn, project_slug, wf_id) or {}
             context = task_design(graph.get("architecture", {}), task["task_id"])
@@ -1738,6 +1840,8 @@ class R6Service(WorkExtensions, R6Store):
                     (project_slug, workflow_id, eff_tid),
                 ).fetchone()
                 if existing is not None:
+                    if existing["status"] == "removed":
+                        raise R6Error("task_removed", 409, "原任务已移除，请使用新的任务 ID")
                     conn.execute("COMMIT")
                     return {"ok": True, "duplicate": True, "project_slug": project_slug,
                             "workflow_id": workflow_id, "task_id": eff_tid, "idea_slug": idea_slug}
@@ -1750,9 +1854,10 @@ class R6Service(WorkExtensions, R6Store):
                 conn.execute(
                     "INSERT INTO r6_tasks(project_slug, workflow_id, task_id, title, description, writes_json, reads_json, "
                     "scope_status, due, original_due, outputs_json, acceptance, source_ref_json, workflow_revision, status, "
-                    "created_at, updated_at) VALUES(?,?,?,?,?, '[]', '[]', 'unknown', ?,?, '[\"verify_note\"]', ?, ?, 1, 'open', ?, ?)",
+                    "created_at, updated_at) VALUES(?,?,?,?,?, '[]', '[]', 'unknown', ?,?, '[\"verify_note\"]', ?, ?, "
+                    "(SELECT current_revision FROM r6_workflows WHERE project_slug=? AND workflow_id=?), 'open', ?, ?)",
                     (project_slug, workflow_id, eff_tid, idea["title"][:200], (idea["summary"] or idea["body"] or "")[:800],
-                     due, due, "核实想法可行性并回写验证结论", _canonical_json(src_ref), now_iso, now_iso),
+                     due, due, "核实想法可行性并回写验证结论", _canonical_json(src_ref), project_slug, workflow_id, now_iso, now_iso),
                 )
                 self._append_event(
                     conn, project_slug, workflow_id, eff_tid, "idea_converted",
@@ -1828,11 +1933,16 @@ class R6Service(WorkExtensions, R6Store):
 
     def schedule_r6_view(self, principal: Any, *, tz_name: str = "Asia/Shanghai") -> Dict[str, Any]:
         """Unified 4-source schedule: personal schedules + R6 tasks/handoffs + R5 deliverables + project deadlines."""
+        from .r8_schedule import schedule_stamp, task_kind, unscheduled_groups
+
         try:
             tz = ZoneInfo(tz_name)
         except Exception:
             tz = ZoneInfo("Asia/Shanghai")
-        today_str = datetime.now(tz).date().isoformat()
+        now = datetime.now(tz)
+        today_str = now.date().isoformat()
+        personal_read = principal is None or principal.allows("read", "schedules")
+        personal_write = personal_read and (principal is None or principal.allows("write", "schedules"))
         items: List[Dict[str, Any]] = []
         unscheduled: List[Dict[str, Any]] = []
         seen_deadlines: set[tuple[str, str]] = set()
@@ -1847,11 +1957,8 @@ class R6Service(WorkExtensions, R6Store):
         # 1. R6 workflow tasks
         for t in collab["tasks"]:
             due = (t.get("due") or "").strip()
-            kind = (
-                "delivery" if t["task_id"].upper().startswith("D")
-                else ("verification" if t["task_id"].upper().startswith("V")
-                      else ("review" if t.get("read_only") else "task"))
-            )
+            day, clock = schedule_stamp(due, tz, "Asia/Shanghai")
+            kind = task_kind(t["task_id"], t.get("read_only", False))
             entry = {
                 "id": f"{t['project_slug']}/{t['workflow_id']}/{t['task_id']}",
                 "project_slug": t["project_slug"],
@@ -1867,8 +1974,8 @@ class R6Service(WorkExtensions, R6Store):
                 "status": t.get("display_state") or t["ui_state"],
                 "due": due,
                 "original_due": t.get("original_due") or due,
-                "date": due[:10] if len(due) >= 10 else "",
-                "time": due[11:16] if "T" in due and len(due) >= 16 else "",
+                "date": day,
+                "time": clock,
                 "state": t.get("display_state") or t["ui_state"],
                 "actor": (t.get("active_run") or {}).get("actor_label", ""),
                 "at_risk": bool(t["ui_state"] in {"waiting_dependency", "conflict", "blocked_decision"} or t.get("needs_recheck")),
@@ -1876,14 +1983,15 @@ class R6Service(WorkExtensions, R6Store):
             }
             if entry["date"]:
                 items.append(entry)
-                if kind == "delivery":
-                    seen_deadlines.add((t["project_slug"], entry["date"]))
-            else:
+            elif t["status"] not in {"submitted", "verified", "accepted"}:
                 unscheduled.append(entry)
 
         # 2. R6 handoffs
         for hf in collab["handoffs"]:
             created = hf.get("created_at") or ""
+            day, clock = schedule_stamp(created, tz)
+            if not day:
+                continue
             items.append({
                 "id": hf["handoff_id"],
                 "project_slug": hf["target_project"],
@@ -1899,8 +2007,8 @@ class R6Service(WorkExtensions, R6Store):
                 "status": hf["status"],
                 "due": created,
                 "original_due": created,
-                "date": created[:10] if len(created) >= 10 else "",
-                "time": created[11:16] if "T" in created and len(created) >= 16 else "",
+                "date": day,
+                "time": clock,
                 "state": hf["status"],
                 "actor": "",
                 "at_risk": hf["status"] == "unavailable",
@@ -1909,67 +2017,49 @@ class R6Service(WorkExtensions, R6Store):
 
         # 3. R5 deliverables (due_review & due_delivery)
         if self.r5 is not None:
-            try:
-                for deliv in (self.r5.deliverables() or []):
-                    slug = deliv.get("project_slug") or ""
-                    if slug not in visible_projects:
+            for deliv in (self.r5.deliverables() or []):
+                slug = deliv.get("project_slug") or ""
+                if slug not in visible_projects:
+                    continue
+                for kind, key, label, prefix in (
+                    ("review", "due_review", "审阅", "rev"),
+                    ("delivery", "due_delivery", "交付", "del"),
+                ):
+                    due = str(deliv.get(key) or "").strip()
+                    day, clock = schedule_stamp(due, tz)
+                    if not day:
                         continue
-                    pname = visible_projects[slug]
-                    due_rev = str(deliv.get("due_review") or "").strip()
-                    due_del = str(deliv.get("due_delivery") or "").strip()
-                    if due_rev and len(due_rev) >= 10:
-                        items.append({
-                            "id": f"r5-rev-{deliv['id']}",
-                            "project_slug": slug,
-                            "project_name": pname,
-                            "workflow_id": "",
-                            "task_id": "",
-                            "title": f"审阅：{deliv.get('title') or '交付物'}",
-                            "kind": "review",
-                            "source_kind": "review",
-                            "target_route": f"/projects/{slug}",
-                            "editable": False,
-                            "note": deliv.get("current_step") or "",
-                            "status": deliv.get("status") or "",
-                            "due": due_rev,
-                            "original_due": due_rev,
-                            "date": due_rev[:10],
-                            "time": due_rev[11:16] if "T" in due_rev and len(due_rev) >= 16 else "",
-                            "state": deliv.get("status") or "open",
-                            "actor": deliv.get("owner") or "",
-                            "at_risk": due_rev[:10] < today_str and "完成" not in str(deliv.get("status") or ""),
-                            "slipped": False,
-                        })
-                    if due_del and len(due_del) >= 10:
-                        seen_deadlines.add((slug, due_del[:10]))
-                        items.append({
-                            "id": f"r5-del-{deliv['id']}",
-                            "project_slug": slug,
-                            "project_name": pname,
-                            "workflow_id": "",
-                            "task_id": "",
-                            "title": f"交付：{deliv.get('title') or '交付物'}",
-                            "kind": "delivery",
-                            "source_kind": "delivery",
-                            "target_route": f"/projects/{slug}",
-                            "editable": False,
-                            "note": deliv.get("current_step") or "",
-                            "status": deliv.get("status") or "",
-                            "due": due_del,
-                            "original_due": due_del,
-                            "date": due_del[:10],
-                            "time": due_del[11:16] if "T" in due_del and len(due_del) >= 16 else "",
-                            "state": deliv.get("status") or "open",
-                            "actor": deliv.get("owner") or "",
-                            "at_risk": due_del[:10] < today_str and "完成" not in str(deliv.get("status") or ""),
-                            "slipped": False,
-                        })
-            except Exception:
-                pass
+                    if kind == "delivery":
+                        # The project stores a mirror of the source delivery date.
+                        seen_deadlines.add((slug, due[:10]))
+                    items.append({
+                        "id": f"r5-{prefix}-{deliv['id']}",
+                        "project_slug": slug,
+                        "project_name": visible_projects[slug],
+                        "workflow_id": "",
+                        "task_id": "",
+                        "title": f"{label}：{deliv.get('title') or '交付物'}",
+                        "kind": kind,
+                        "source_kind": kind,
+                        "target_route": f"/projects/{slug}",
+                        "editable": False,
+                        "note": deliv.get("current_step") or "",
+                        "status": deliv.get("status") or "",
+                        "due": due,
+                        "original_due": due,
+                        "date": day,
+                        "time": clock,
+                        "state": deliv.get("status") or "open",
+                        "actor": deliv.get("owner") or "",
+                        "at_risk": False,
+                        "slipped": False,
+                    })
 
         # 4. Personal schedules (site_kv.schedule) & project deadlines
         with self.db._connect() as conn:
-            kv_row = conn.execute("SELECT value_json, revision FROM site_kv WHERE key='schedule'").fetchone()
+            kv_row = conn.execute(
+                "SELECT value_json, revision FROM site_kv WHERE key='schedule'"
+            ).fetchone() if personal_read else None
             if kv_row:
                 schedule_revision = int(kv_row["revision"] or 0)
                 env = _json_load(kv_row["value_json"], {})
@@ -1980,6 +2070,11 @@ class R6Service(WorkExtensions, R6Store):
                     if not edate:
                         continue
                     etime = str(entry.get("time") or "").strip()
+                    source_zone = str(entry.get("timezone") or tz.key)
+                    due = f"{edate}T{etime}:00" if etime else edate
+                    day, clock = schedule_stamp(due, tz, source_zone)
+                    if not day:
+                        continue
                     items.append({
                         "id": str(entry.get("id") or ""),
                         "project_slug": "",
@@ -1990,24 +2085,27 @@ class R6Service(WorkExtensions, R6Store):
                         "kind": "personal",
                         "source_kind": "personal",
                         "target_route": "",
-                        "editable": True,
+                        "editable": personal_write and entry.get("status") != "cancelled",
+                        "timezone": source_zone,
                         "note": str(entry.get("note") or ""),
                         "status": str(entry.get("status") or "scheduled"),
-                        "due": f"{edate}T{etime}:00" if etime else edate,
-                        "original_due": f"{edate}T{etime}:00" if etime else edate,
-                        "date": edate[:10],
-                        "time": etime,
+                        "due": due,
+                        "original_due": due,
+                        "date": day,
+                        "time": clock,
                         "state": str(entry.get("status") or "scheduled"),
                         "actor": "",
                         "at_risk": False,
                         "slipped": False,
                     })
-            for p_slug, p_name in visible_projects.items():
-                p_row = conn.execute("SELECT deadline, status FROM projects WHERE slug=?", (p_slug,)).fetchone()
-                if not p_row:
+            for p_row in conn.execute("SELECT slug, deadline, status FROM projects WHERE deadline != ''"):
+                p_slug = p_row["slug"]
+                dl = str(p_row["deadline"] or "").strip()
+                if p_slug not in visible_projects or (p_slug, dl[:10]) in seen_deadlines:
                     continue
-                dl = str(p_row["deadline"] or "").strip()[:10]
-                if not dl or (p_slug, dl) in seen_deadlines:
+                p_name = visible_projects[p_slug]
+                day, clock = schedule_stamp(dl, tz)
+                if not day:
                     continue
                 items.append({
                     "id": f"deadline-{p_slug}",
@@ -2024,20 +2122,36 @@ class R6Service(WorkExtensions, R6Store):
                     "status": p_row["status"] or "",
                     "due": dl,
                     "original_due": dl,
-                    "date": dl,
-                    "time": "",
+                    "date": day,
+                    "time": clock,
                     "state": p_row["status"] or "",
                     "actor": "",
-                    "at_risk": dl < today_str and "完成" not in str(p_row["status"] or "") and "归档" not in str(p_row["status"] or ""),
+                    "at_risk": False,
                     "slipped": False,
                 })
 
+        for item in items:
+            if item["slipped"]:
+                original = schedule_stamp(item["original_due"], tz, "Asia/Shanghai")
+                item["delayed"] = bool(original[0]) and (item["date"], item["time"]) > original
+            item["completed"] = item["state"] in {
+                "accepted", "completed", "done", "archived", "完成", "已完成", "已交付", "归档", "已归档",
+            }
+            item["overdue"] = (
+                item["kind"] not in {"personal", "handoff"} and not item["completed"]
+                and item["state"] != "cancelled"
+                and (item["date"] < today_str or (
+                    item["date"] == today_str and bool(item["time"]) and item["time"] < now.strftime("%H:%M")
+                ))
+            )
         items.sort(key=lambda x: (x["date"], x["time"], x["id"]))
         return {
             "ok": True,
-            "timezone": tz_name,
+            "timezone": tz.key,
+            "can_edit_personal": personal_write,
             "today": today_str,
             "schedule_revision": schedule_revision,
             "items": items,
             "unscheduled": unscheduled,
+            "unscheduled_groups": unscheduled_groups(unscheduled),
         }

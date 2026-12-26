@@ -7,6 +7,7 @@ from datetime import date
 from typing import Any
 
 from loomind_bench.core.business_ops.common import Mutation, clean_object, mutate, text_field
+from loomind_bench.core.r8_covers import write_cover
 from loomind_bench.core.db import _slugify
 from loomind_bench.core.domain_codes import legacy_stage
 from loomind_bench.core.operations import OperationFailure
@@ -49,7 +50,7 @@ def execute(service, operation: str, request: dict[str, Any], principal,
     service._check_fields(request, {"operation", "id", "expected_revision", "request_id", "data"})
     data = request.get("data") or {}
     if operation in {"create", "update"}:
-        allowed = {"title", "type", "stage", "stage_code", "project_slug", "summary", "body", "recompute_summary"}
+        allowed = {"title", "type", "stage", "stage_code", "project_slug", "summary", "body", "recompute_summary", "cover"}
         required = {"title"} if operation == "create" else set()
     elif operation in {"archive", "restore"}:
         allowed, required = set(), set()
@@ -107,6 +108,8 @@ def execute(service, operation: str, request: dict[str, Any], principal,
                 (idea_slug, title, idea_type, stage, project_slug, summary, body,
                  source or "legacy", now_iso, now_iso, "derived" if not data.get("summary") and summary else "user"),
             )
+            if "cover" in data:
+                write_cover(service.db, conn, principal, "ideas", idea_slug, project_slug, data["cover"])
             fresh = conn.execute("SELECT * FROM ideas WHERE slug=?", (idea_slug,)).fetchone()
             return Mutation(idea_slug, 1, dict(fresh), event_kind="idea", event_slug=project_slug,
                             summary="记录想法：" + title, detail=idea_slug,
@@ -200,11 +203,16 @@ def execute(service, operation: str, request: dict[str, Any], principal,
             validate_idea_input(changes.get("title", row["title"]), changes.get("stage", row["stage"]),
                                 changes.get("body", row["body"]), changes.get("summary", row["summary"]),
                                 service.db.config)
-            changed = any(row[key] != value for key, value in changes.items())
+            cover_changed = False
+            if "cover" in data:
+                project = changes.get("project_slug", row["project_slug"])
+                cover_changed = write_cover(service.db, conn, principal, "ideas", slug, project, data["cover"])
+            changed = cover_changed or any(row[key] != value for key, value in changes.items())
             if changed:
+                changes["updated_at"] = now_iso
                 columns = ",".join(key + "=?" for key in changes)
-                conn.execute("UPDATE ideas SET " + columns + ",updated_at=?,revision=? WHERE slug=? AND revision=?",
-                             [*changes.values(), now_iso, old_revision + 1, slug, old_revision])
+                conn.execute("UPDATE ideas SET " + columns + ",revision=? WHERE slug=? AND revision=?",
+                             [*changes.values(), old_revision + 1, slug, old_revision])
         new_revision = old_revision + 1 if changed else old_revision
         fresh = dict(conn.execute("SELECT * FROM ideas WHERE slug=?", (slug,)).fetchone())
         return Mutation(slug, new_revision, fresh, changed=changed, event_kind="idea",

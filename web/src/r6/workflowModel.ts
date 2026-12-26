@@ -20,7 +20,7 @@ export type Flow = { title: string; nodes: Node[]; edges: Gate[]; mermaid: strin
 export const conditions: Record<string, string> = { verified: '验证', accepted: '验收', submitted: '提交' };
 const labels: Record<string, string> = {
   definition: '版本定义', working: '工作中', claimed: '已领取', unknown: '状态未知', waiting_dependency: '等待前置',
-  blocked_decision: '决策阻塞', conflict: '写入冲突', review: '待复核', submitted: '已提交',
+  project_claimed: '项目独占', blocked_decision: '决策阻塞', conflict: '写入冲突', review: '待复核', submitted: '已提交',
   verified: '已验证', accepted: '已验收', returned: '退回返工', open: '待领取', ready: '前置满足',
   needs_scope: '缺少范围', paused: '已暂停', waiting_human: '等待人工', offline: '离线', pending: '未开始',
 };
@@ -39,7 +39,7 @@ function liveNode(t: R6TaskCard): Node {
   if (state === 'submitted' && t.state_reason === 'verified') state = 'verified';
   if (run && ['paused', 'waiting_human', 'waiting_dependency', 'offline'].includes(run.status)) state = run.status;
   if (t.needs_recheck || run?.input_changed) state = 'review';
-  const conflict = t.preflight.state === 'conflict' && !run;
+  const conflict = state === 'conflict' && !run;
   return {
     id: t.task_id, title: t.title, acceptance: t.acceptance, due: t.due, outputs: t.outputs,
     state, source: t, actor: run?.actor_label, action: run?.current_action,

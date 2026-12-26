@@ -940,6 +940,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
         capability_name: str = "",
         tags: Optional[List[str]] = None,
         artifact_label: str = "",
+        artifact_mime: str = "",
         artifact_kind: str = "report",
         artifact_version: str = "1",
         ref_uri: str = "",
@@ -1068,7 +1069,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
                 project_slug, principal, label=artifact_label or text, kind=artifact_kind,
                 version=artifact_version, workflow_id=workflow_id, task_id=task_id,
                 ref_uri=ref_uri, git_repo=git_repo, git_commit=git_commit,
-                content_base64=content_base64, note=note, by=actor, artifact_id=source_artifact_id,
+                content_base64=content_base64, mime=artifact_mime, note=note, by=actor, artifact_id=source_artifact_id,
             )
         if action == "revoke_artifact":
             return svc.revoke_artifact(project_slug, source_artifact_id, principal, reason=reason or note)

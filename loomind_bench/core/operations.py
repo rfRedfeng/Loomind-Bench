@@ -379,11 +379,18 @@ class OperationService:
         if resource_id == "decisions" and operation == "resolve" and not can_confirm(principal):
             return _error("human_confirmation_required", 403, resource=resource_id)
         if operation == "describe":
+            known_catalog = None
+            fields = {"operation"}
+            options = request.get("data")
+            if (resource_id in {"projects", "ideas"} and isinstance(options, dict)
+                    and set(options) == {"cover_catalog_version"} and isinstance(options["cover_catalog_version"], str)):
+                known_catalog = options["cover_catalog_version"]
+                fields.add("data")
             try:
-                self._check_fields(request, {"operation"})
+                self._check_fields(request, fields)
             except OperationFailure as exc:
                 return _error(exc.reason, exc.status, **exc.details)
-            return {"ok": True, "resource": public_definition(resource_id)}
+            return {"ok": True, "resource": public_definition(resource_id, known_catalog=known_catalog)}
         if resource_id == "custom.reading":
             try:
                 reading_fields = {
@@ -417,11 +424,23 @@ class OperationService:
         if resource_id in {"projects", "claims", "ideas", "decisions", "schedules", "actions",
                            "associations", "annotations"}:
             from loomind_bench.core import business_ops as business_operations
-            return business_operations.execute(
+            if resource_id in {"projects", "ideas"} and operation == "read" and request.get("data") == {"view": "cover"}:
+                from .r8_covers import compact_read
+                try:
+                    self._check_fields(request, {"operation", "slug", "id", "data"})
+                    return compact_read(self.db, principal, resource_id, request)
+                except OperationFailure as exc:
+                    return _error(exc.reason, exc.status, **exc.details)
+            result = business_operations.execute(
                 self, resource_id, operation, request, principal,
                 source or principal.source,
                 actor_label if actor_label is not None else principal.actor_label,
             )
+            if resource_id in {"projects", "ideas"} and operation in {"read", "create", "update"} and result.get("ok"):
+                # Fresh projection after commit, including on receipt replay. Never publish it to SSE.
+                from .r8_covers import project_result
+                return project_result(self.db, principal, resource_id, result)
+            return result
         return _error("resource_not_found", 404, resource=resource_id)
 
     @staticmethod
@@ -686,7 +705,8 @@ class OperationService:
         with self.db._connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             try:
-                prior = self._receipt(conn, principal.principal_id, request_id, request_hash)
+                prior = self._receipt(conn, principal.principal_id, request_id, request_hash,
+                                      replay_request=("projects", "progress", request))
                 if prior is not None:
                     conn.execute("ROLLBACK")
                     return prior
@@ -799,7 +819,8 @@ class OperationService:
             canonical["target"] = target
         return hashlib.sha256(_json(canonical).encode("utf-8")).hexdigest()
 
-    def _receipt(self, conn, principal_id: str, request_id: str, request_hash: str) -> dict[str, Any] | None:
+    def _receipt(self, conn, principal_id: str, request_id: str, request_hash: str, *,
+                 replay_request: tuple[str, str, dict[str, Any]] | None = None) -> dict[str, Any] | None:
         row = conn.execute(
             "SELECT request_hash,result_json,expires_at FROM operation_receipts WHERE principal_id=? AND request_id=?",
             (principal_id, request_id),
@@ -812,6 +833,17 @@ class OperationService:
                 (principal_id, request_id),
             )
             return None
+        if row["request_hash"] != request_hash and replay_request:
+            # Legacy MCP always supplies project_slug=None, while HTTP omits that unused selector.
+            # Accept either existing digest for these two resources. Never normalize data.cover=null.
+            resource, operation, request = replay_request
+            if resource in {"projects", "ideas"} and request.get("project_slug") is None:
+                alternate = dict(request)
+                if "project_slug" in alternate:
+                    del alternate["project_slug"]
+                else:
+                    alternate["project_slug"] = None
+                request_hash = self._request_hash(resource, operation, alternate)
         if row["request_hash"] != request_hash:
             raise OperationFailure("request_id_conflict", 409, request_id=request_id)
         result = json.loads(row["result_json"])

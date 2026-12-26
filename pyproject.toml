@@ -17,6 +17,7 @@ dependencies = [
     "python-multipart>=0.0.9",
     "babel>=2.12",
     "jsonschema>=4.0",
+    "Pillow>=11.3",
 ]
 
 [project.optional-dependencies]

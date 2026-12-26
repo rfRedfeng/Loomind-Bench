@@ -5,6 +5,7 @@
 | 要查的内容 | 入口 |
 |---|---|
 | 当前状态与复验入口 | [开发交接](HANDOFF.md) |
+| R8（已上线） | [想法、项目、日程与外部 Agent 封面登记计划](r8-development-plan.md) · [线上复验](acceptance/r8/results.md) · [桌面及手机效果图](assets/r8-studio/README.md) · [离线交互稿](assets/r8-studio/loomind-studio.html) |
 | 通用工作流渲染 | [统一输入、MCP 实例与画布验收](workflow-render-plan.md) |
 | R7 总体规划 | [分阶段开发与验收计划](r7-development-plan.md) · [交互稿与 9 张效果图](assets/r7-mcp/README.md) · [统一登记与人工代录设计](r6-mcp-registration-design.md) |
 | R7 本机登记与实屏 | [任务、并行批次与开工条件](acceptance/r7/registration/README.md) · [分阶段依赖图](acceptance/r7/registration/r7-phases.pdf) |

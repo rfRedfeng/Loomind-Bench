@@ -86,6 +86,7 @@ def test_a03_timing_active_vs_wait_and_heartbeat_unknown(tmp_path):
 
     # Explicit start -> work 12 min -> wait_human 8 min -> work 5 min => active = 17 min (1020 s), wait = 8 min (480 s)
     assert r6.progress_task("ink-frame", "F01", "开始排查", a, instance_id="i1", state="working", now_ts=t0)["ok"]
+    assert r6.renew_task("ink-frame", "F01", a, instance_id="i1", heartbeat=True, now_ts=t0 + 6 * 60)["ok"]
     assert r6.progress_task("ink-frame", "F01", "等待人工确认", a, instance_id="i1", state="waiting_human", now_ts=t0 + 12 * 60)["ok"]
     assert r6.progress_task("ink-frame", "F01", "继续编码", a, instance_id="i1", state="working", now_ts=t0 + 20 * 60)["ok"]
     snap = r6.progress_task("ink-frame", "F01", "阶段回报", a, instance_id="i1", now_ts=t0 + 25 * 60)
@@ -159,7 +160,8 @@ def test_r61_unmonitored_timing_never_fabricates_active_hours(tmp_path):
     assert timing["active_display"] == "未启用心跳"
     assert timing["claimed_elapsed_seconds"] == 18 * 60
     assert timing["claimed_display"] == "已领取 18 分"
-    assert timing["display_state"] == "working"
+    assert timing["display_state"] == "unknown"
+    assert timing["liveness"] == "unmonitored"
 
 
 def test_r61_restart_persistence_and_status_readback(tmp_path):

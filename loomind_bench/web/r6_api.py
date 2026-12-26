@@ -10,7 +10,33 @@ from loomind_bench.core.r6_store import R6Error
 from loomind_bench.web.auth import check_csrf, extract_role_from_request, principal_from_request
 
 
-def create_r6_router(cfg, r6, builder=None) -> APIRouter:
+_TOOL_HELP = {
+    "loomind_register": "发现、预览和登记面板、工作流及绑定，查询分项回执",
+    "loomind_workflow": "读取架构，校验、提议或修改任务和依赖",
+    "loomind_work": "预检、领取、上报、复核、交接与跨项目发现",
+    "loomind_requests": "查看协作指令、认领并提交提案",
+    "loomind_claim": "认领项目或任务",
+    "loomind_release": "释放项目或归还任务",
+    "loomind_progress": "记录项目进展或任务动作",
+    "loomind_app": "发现能力、预览与发布应用",
+    "loomind_data": "按授权读取和更新业务记录",
+    "loomind_pages": "列出页面",
+    "loomind_page": "读取页面定义和数据",
+    "loomind_page_write": "按版本写入自定义页面数据",
+    "loomind_components": "查询组件目录",
+    "loomind_page_component": "增删改页面组件",
+    "loomind_page_layout": "读取和更新页面布局",
+    "loomind_status": "查看工作台状态与占用",
+    "loomind_timeline": "查看近期动态",
+    "loomind_connections": "检查采集连接和数据时效",
+    "loomind_idea": "创建或更新想法",
+    "loomind_decision": "登记待确认的决定",
+    "loomind_schedule": "添加或更新个人日程",
+    "loomind_project_detail": "更新项目模块、问题与资料",
+}
+
+
+def create_r6_router(cfg, r6, builder=None, *, mcp) -> APIRouter:
     router = APIRouter(prefix="/api/v1/r6")
 
     def auth(request: Request, min_role: str = "read"):
@@ -54,14 +80,10 @@ def create_r6_router(cfg, r6, builder=None) -> APIRouter:
             "auth_required": bool(getattr(getattr(cfg, "auth", None), "enabled", False)),
             "active_agent_count": len(collab.get("active_runs") or []),
             "recent_events": (collab.get("recent_events") or [])[:15],
+            "oauth_enabled": cfg.oauth.enabled,
             "tools": [
-                {"name": "loomind_workflow", "summary": "登记组件和功能要求、读取项目架构、提议或修改任务依赖"},
-                {"name": "loomind_work", "summary": "查看功能计划与并行候选、预检、领取、进度回报、交接与跨项目发现"},
-                {"name": "loomind_requests", "summary": "拉取协作指令、认领并提交结构化提案"},
-                {"name": "loomind_claim", "summary": "项目独占或任务级并行领取（支持 heartbeat_enabled）"},
-                {"name": "loomind_progress", "summary": "上报任务级进展或项目级进度"},
-                {"name": "loomind_release", "summary": "释放任务执行锁（不触发下游解锁）"},
-                {"name": "loomind_app", "summary": "紧凑发现项目规则与能力索引（project_compact / catalog）"},
+                {"name": tool.name, "summary": _TOOL_HELP.get(tool.name, (tool.description or "").split("\n")[0])}
+                for tool in await mcp.list_tools()
             ],
         }
 
@@ -409,13 +431,14 @@ def create_r6_router(cfg, r6, builder=None) -> APIRouter:
         ))
 
     @router.get("/artifacts/{artifact_id}/download")
-    async def r6_download_artifact(request: Request, artifact_id: str):
+    async def r6_download_artifact(request: Request, artifact_id: str, version: str = ""):
         _role, principal = auth(request, "read")
         try:
-            path, mime, label = r6.get_artifact_download(artifact_id, principal)
+            path, mime, label = r6.get_artifact_download(artifact_id, principal, version=version)
         except R6Error as exc:
             raise HTTPException(status_code=exc.status, detail=exc.message) from exc
-        return FileResponse(path, media_type=mime, filename=label)
+        return FileResponse(path, media_type=mime, filename=label,
+                            headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
     # ── Ideas Conversion & Cross-Project Discovery / Reuse ──────────────
 

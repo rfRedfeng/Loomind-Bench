@@ -158,6 +158,47 @@ def test_r5_members_permissions_private_annotations_and_media_revocation(tmp_pat
     assert owner_admin.get("/api/v1/r5/projects/ink-frame").status_code == 200
 
 
+def test_reschedule_inferred_delivery_and_clear_deadline(tmp_path):
+    app = _app(tmp_path)
+    with app.state.db._connect() as conn:
+        conn.execute("INSERT INTO projects(slug, name, deadline, updated_at) "
+                     "VALUES ('legacy', '旧项目', '2026-12-24', '2026-12-01')")
+    url = "/api/v1/r5/projects/legacy"
+    with TestClient(app) as client:
+        inferred = client.get(url).json()["deliverables"][0]
+        assert inferred["inferred"]
+        body = {"deliverable_id": inferred["id"], "due_delivery": "2026-12-29T12:00:00+08:00",
+                "due_review": "", "request_id": "legacy-first", "source": "改期测试"}
+
+        def post(**overrides):
+            return client.post(url + "/reschedule", json={**body, **overrides}, headers=CSRF)
+
+        def schedule_dates():
+            return [item["date"] for item in client.get("/api/v1/r6/schedule").json()["items"]
+                    if item["project_slug"] == "legacy" and item["kind"] in ("delivery", "deadline")]
+
+        assert post(deliverable_id="deadline-other").status_code == 404
+        assert post(due_delivery="2026-02-30").status_code == 422
+        saved = post()
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["result"]["changed"] == {"due_delivery": body["due_delivery"]}
+        assert post().json()["result"] == saved.json()["result"]
+        project = client.get(url).json()
+        assert project["project"]["deadline"] == "2026-12-29"
+        delivery, = project["deliverables"]
+        assert delivery["due_delivery"] == body["due_delivery"]
+        change, = project["changes"]
+        assert (change["old_value"], change["new_value"], change["source"]) == (
+            "2026-12-24", body["due_delivery"], "改期测试")
+        assert schedule_dates() == ["2026-12-29"]
+        # A stale tab must not overwrite a real delivery created since it opened.
+        assert post(request_id="legacy-stale", due_delivery="").status_code == 404
+        assert post(request_id="legacy-clear", deliverable_id=delivery["id"], due_delivery="").is_success
+        cleared = client.get(url).json()
+        assert cleared["project"]["deadline"] == cleared["deliverables"][0]["due_delivery"] == ""
+        assert schedule_dates() == []
+
+
 def test_r5_agent_request_proposals_and_reschedule(tmp_path):
     app = _app(tmp_path, with_auth=True)
     teacher = _login(app, TOKENS["teacher"])

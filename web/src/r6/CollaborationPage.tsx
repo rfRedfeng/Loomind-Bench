@@ -21,21 +21,18 @@ const SIX_STATE_META: Array<{ key: R6DisplayState; label: string; dot: string }>
 ];
 
 function runDisplayBadge(run: R6Run) {
+  const labels: Record<string, string> = {
+    waiting_human: '等待人工', waiting_dependency: '等待前置', paused: '暂停',
+    offline: '离线', ended: '已结束', stale_heartbeat: '心跳超时，已停计',
+  };
+  const label = labels[run.state_reason || ''] || labels[run.liveness];
+  if (label) return { dot: 'warn', pill: 'unknown', label };
   const ds = run.display_state || (run.status === 'claimed' ? 'claimed' : run.liveness === 'live' ? 'working' : 'unknown');
   if (ds === 'working') return { dot: 'ok', pill: 'working', label: '工作中' };
   if (ds === 'claimed') return { dot: 'info', pill: 'claimed', label: '已领取（未开工）' };
   if (run.liveness === 'expired') return { dot: 'bad', pill: 'conflict', label: '租期过期' };
   if (run.liveness === 'unmonitored') return { dot: 'unknown', pill: 'unmonitored', label: '无心跳' };
   return { dot: 'warn', pill: 'unknown', label: '状态未知' };
-}
-
-function livenessMeta(liveness: string) {
-  if (liveness === 'live') return { dot: 'ok', pill: 'working', label: '工作中' };
-  if (liveness === 'claimed') return { dot: 'info', pill: 'claimed', label: '已领取' };
-  if (liveness === 'unknown') return { dot: 'warn', pill: 'unknown', label: '状态未知' };
-  if (liveness === 'expired') return { dot: 'bad', pill: 'conflict', label: '租期过期' };
-  // unmonitored => neutral, NEVER green!
-  return { dot: 'unknown', pill: 'unmonitored', label: '无心跳' };
 }
 
 function readableBasis(run: R6Run): string {
@@ -52,6 +49,7 @@ function actorInitial(label: string): string {
 }
 
 type ConfirmState =
+  | { kind: 'cleanup'; title: string; detail: string; project: string; revision: number; tasks: R6TaskCard[] }
   | { kind: 'patch_readonly'; title: string; detail: string; heldByTask: string; scope: string }
   | { kind: 'draft_approve'; title: string; detail: string; draft: R6Draft }
   | { kind: 'draft_reject'; title: string; detail: string; draft: R6Draft }
@@ -62,6 +60,7 @@ function agentStep({ task, preflight: check }: R6TaskDetail) {
   if (check.state === 'review') return '请先复核最新依据。';
   if (task.status === 'accepted') return '已验收，可读取成果。';
   if (['submitted', 'verified'].includes(task.status)) return '已提交，等待验证或人工验收。';
+  if (check.state === 'project_claimed') return `${check.held_by} 正在独占项目，归还后可重新检查。`;
   if (check.state === 'waiting_dependency') return '等待前置交付，暂不能领取。';
   if (check.state === 'blocked_decision') return '等待人工决策，暂不能领取。';
   if (check.state === 'needs_scope') return '先明确读写范围，再尝试领取。';
@@ -77,7 +76,7 @@ export default function CollaborationPage() {
   const initialTask = searchParams.get('task') || '';
   const initialWf = searchParams.get('wf') || '';
 
-  const [projectFilter, setProjectFilter] = useState(initialProject);
+  const projectFilter = initialProject;
   const [data, setData] = useState<R6Collaboration | null>(null);
   const [error, setError] = useState('');
   const [selected, setSelected] = useState<{ project: string; wf: string; task: string } | null>(null);
@@ -107,24 +106,60 @@ export default function CollaborationPage() {
   const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
   const [confirmReason, setConfirmReason] = useState('');
 
+  const generation = useRef(0);
+  const [confirmError, setConfirmError] = useState('');
+  const clearTask = useCallback(() => {
+    selectedRef.current = null;
+    setSelected(null);
+    setDetail(null);
+    setDetailErr('');
+    setActionNote('');
+    setMsgText('');
+    if (initialTask) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('task');
+      next.delete('wf');
+      setSearchParams(next, {replace:true});
+    }
+  }, [initialTask, searchParams, setSearchParams]);
+
   const load = useCallback(async () => {
+    const request = ++generation.current;
     try {
       setError('');
       const res = await r6Api.collaboration(projectFilter);
+      if (generation.current !== request) return;
       setData(res);
-      // Also refresh currently opened task drawer on live SSE updates
       const cur = selectedRef.current;
       if (cur) {
+        // A successful snapshot owns membership. A superseded response
+        // cannot restore a drawer after another client removed the task.
+        const exists = res.tasks.some(t => t.project_slug === cur.project &&
+          (!cur.wf || t.workflow_id === cur.wf) && t.task_id === cur.task);
+        if (!exists) {
+          clearTask();
+          return;
+        }
         r6Api.taskDetail(cur.project, cur.task, cur.wf).then(result => {
-          if (selectedRef.current === cur) setDetail(result);
-        }).catch(() => {});
+          if (generation.current === request && selectedRef.current === cur) {
+            setDetail(result);
+            setDetailErr('');
+          }
+        }).catch(err => {
+          if (generation.current !== request || selectedRef.current !== cur) return;
+          setDetail(null);
+          setDetailErr(err instanceof Error ? err.message : '无法读取最新任务');
+        });
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : '加载协作视图失败');
+      if (generation.current === request) setError(e instanceof Error ? e.message : '加载协作视图失败');
     }
-  }, [projectFilter]);
+  }, [projectFilter, clearTask]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { generation.current++; };
+  }, [load]);
   // Live SSE refresh via /api/v1/stream — external AI/MCP actions update the UI automatically!
   useLiveRefresh(load, true);
 
@@ -175,6 +210,7 @@ export default function CollaborationPage() {
 
   const openConfirm = (state: ConfirmState) => {
     setConfirmState(state);
+    setConfirmError('');
     setConfirmReason('');
     confirmDialogRef.current?.showModal();
   };
@@ -186,7 +222,13 @@ export default function CollaborationPage() {
     setError('');
     setDetailErr('');
     try {
-      if (confirmState.kind === 'patch_readonly' && detail && selected) {
+      if (confirmState.kind === 'cleanup') {
+        await r6Api.patchWorkflow(confirmState.project, 'adhoc', {
+          expected_revision: confirmState.revision, auto_approve: true,
+          review_note: confirmState.title,
+          changes: confirmState.tasks.map(t => ({op:'remove_task', id:t.task_id, expected_status:t.status})),
+        });
+      } else if (confirmState.kind === 'patch_readonly' && detail && selected) {
         await r6Api.patchWorkflow(selected.project, selected.wf, {
           expected_revision: detail.workflow_revision,
           auto_approve: true,
@@ -214,8 +256,8 @@ export default function CollaborationPage() {
       await load();
     } catch (ex) {
       const msg = ex instanceof Error ? ex.message : '操作失败';
-      if (selected) setDetailErr(msg);
-      else setError(msg);
+      setConfirmError(msg);
+      await load();
     } finally {
       setBusy(false);
     }
@@ -278,12 +320,34 @@ export default function CollaborationPage() {
   };
 
   const handleFilterChange = (slug: string) => {
-    setProjectFilter(slug);
+    selectedRef.current = null;
+    setSelected(null);
+    setDetail(null);
+    setMsgText('');
+    setActiveWfKey('');
+    setData(null);
     const next = new URLSearchParams(searchParams);
+    next.delete('task');
+    next.delete('wf');
     if (slug) next.set('project', slug);
     else next.delete('project');
     setSearchParams(next, { replace: true });
   };
+
+  function cleanup(tasks: R6TaskCard[]) {
+    const first = tasks[0];
+    const flow = data?.workflows.find(w => w.project_slug === first?.project_slug && w.workflow_id === 'adhoc');
+    if (!flow?.can_cleanup || !tasks.length) return;
+    openConfirm({
+      kind:'cleanup', project:flow.project_slug, revision:flow.revision, tasks,
+      title: '移除临时任务',
+      detail: `从「${flow.project_name}」移除 ${tasks.length} 项临时任务（${tasks.map(t=>t.task_id).join('、')}）。保留历史记录和附件，不会代为验收。`,
+    });
+  }
+  const currentCard = data?.tasks.find(t => t.project_slug === selected?.project &&
+    t.workflow_id === detail?.workflow_id && t.task_id === selected?.task);
+  const finished = activeWorkflow?.tasks.filter(t => t.can_remove && t.status === 'accepted') || [];
+  const scopeConflict = detail?.preflight.state === 'conflict' && detail.preflight.reason === 'scope_conflict';
 
     const events = data?.recent_events || [];
     const filteredRuns = (data?.active_runs || []).filter(run => {
@@ -376,6 +440,11 @@ export default function CollaborationPage() {
             </div>
           )}
 
+        {data?.project_claims?.map(lock => (
+          <div className="r6-handoff-item" key={lock.project_slug}>
+            <strong>{lock.project_name} · 项目独占</strong>　{lock.held_by} 持有至 <TimeTag iso={new Date(lock.expires_at*1000).toISOString()} mode="short" />，归还后可领取子任务。
+          </div>
+        ))}
         {error && <ErrorBox message={error} onRetry={load} />}
         {!data && !error && <Loading what="加载协作状态" />}
 
@@ -456,13 +525,15 @@ export default function CollaborationPage() {
                 <span className="r6-mono font-semibold">{selected.task}</span>
                 <strong>{detail?.task.title || ''}</strong>
                 {detail && (
-                  <span className={`r6-pill ${detail.preflight.state === 'conflict' && detail.preflight.held_by_task !== selected.task ? 'conflict' : detail.preflight.state === 'waiting_dependency' ? 'waiting' : 'unknown'}`}>
-                    {detail.preflight.state === 'conflict' && detail.preflight.held_by_task !== selected.task ? '⚠ 写入冲突' : detail.preflight.state === 'waiting_dependency' ? '等待前置' : detail.task.status}
+                  <span className={`r6-pill ${scopeConflict ? 'conflict' : detail.preflight.state === 'waiting_dependency' ? 'waiting' : 'unknown'}`}>
+                    {scopeConflict ? '⚠ 写入冲突' : detail.preflight.state === 'waiting_dependency' ? '等待前置' : detail.preflight.state === 'project_claimed' ? '项目独占' : detail.task.status}
                   </span>
                 )}
               </div>
               <div className="flex flex-wrap gap-2">
-                <button type="button" className="r6-btn r6-btn-sm" onClick={() => { setSelected(null); setDetail(null); setActionNote(''); }}>收起</button>
+                {currentCard?.can_remove && <button type="button" className="r6-btn r6-btn-sm danger"
+                  disabled={busy} onClick={() => cleanup([currentCard])}>移除临时任务</button>}
+                <button type="button" className="r6-btn r6-btn-sm" onClick={clearTask}>收起</button>
               </div>
             </div>
             {detailErr && <ErrorBox message={detailErr} />}
@@ -483,6 +554,7 @@ export default function CollaborationPage() {
                     </div>
                   ))}
                 </div>
+                <Link className="r6-link-btn" to={`/projects/${encodeURIComponent(detail.project_slug)}?wf=${encodeURIComponent(detail.workflow_id)}&task=${encodeURIComponent(detail.task.task_id)}&view=requirements#architecture`}>开发需求图 ↗</Link>
                 <TaskActions key={[detail.project_slug,detail.workflow_id,detail.task.task_id,detail.runs[0]?.run_id].join('/')} detail={detail} reload={load}/>
                 {detail.design && (detail.design.components.length > 0 || detail.design.requirements.length > 0) && (
                   <div className="text-sm">
@@ -519,18 +591,31 @@ export default function CollaborationPage() {
                     </div>
                     <div className="r6-timing-box">
                       <div className="r6-muted">执行状态</div>
-                      <strong className="text-sm">{livenessMeta(detail.runs[0].liveness).label}</strong>
+                      <strong className="text-sm">{runDisplayBadge(detail.runs[0]).label}</strong>
+                      {detail.runs[0].timing.last_heartbeat_at ? (
+                        <div className="r6-muted">最近心跳 <TimeTag iso={detail.runs[0].timing.last_heartbeat_at} /></div>
+                      ) : !detail.runs[0].timing.heartbeat_enabled && (
+                        <div className="r6-muted">未启用心跳，仅记录领取时长</div>
+                      )}
                     </div>
                   </div>
                 )}
 
-                {detail.preflight.state === 'conflict' && detail.preflight.held_by_task && detail.preflight.held_by_task !== selected.task && (
+                {scopeConflict && detail.preflight.held_by_task && (
                   <div className="r6-conflict-banner">
                     <div>
                       <strong style={{ color: 'rgb(var(--c-bad))' }}>写入冲突：</strong>
                       与 <strong className="r6-mono">{detail.preflight.held_by_task}</strong>（{detail.preflight.held_by}）申请同一范围 <span className="r6-mono">{detail.preflight.scope}</span>，已拦住写入申请。
                     </div>
-                    {detail.can_approve && (
+                    {detail.preflight.held_project && detail.preflight.held_workflow && (
+                      <button type="button" className="r6-btn" onClick={() => {
+                        const params = new URLSearchParams({project:detail.preflight.held_project!,
+                          wf:detail.preflight.held_workflow!,task:detail.preflight.held_by_task!});
+                        setSearchParams(params);
+                      }}>查看占用任务</button>
+                    )}
+                    {detail.can_approve && detail.preflight.held_project === selected.project &&
+                      detail.preflight.held_workflow === detail.workflow_id && detail.preflight.held_by_task !== selected.task && (
                       <button
                         type="button"
                         className="r6-btn primary"
@@ -595,6 +680,13 @@ export default function CollaborationPage() {
                               {s.accepted_status === 'accepted' ? '已验收' : s.accepted_status === 'returned' ? '已退回' : s.verification_status === 'verified' ? '已验证' : '已提交'}
                             </span>
                           </div>
+                          {s.downloads?.map(file => (
+                            <a key={file.artifact_id} className="r6-download" download
+                              href={`/api/v1/r6/artifacts/${encodeURIComponent(file.artifact_id)}/download?version=${encodeURIComponent(file.version)}`}>
+                              <strong>下载 {file.filename}</strong>
+                              <span className="r6-muted">v{file.version} · {file.size_bytes.toLocaleString()} 字节</span>
+                            </a>
+                          ))}
                           {s.verification_evidence && <div className="r6-muted">验证依据：{s.verification_evidence}</div>}
                           {(detail.can_accept ?? detail.can_approve) && s.accepted_status === 'pending' && (
                             <div className="flex gap-2">
@@ -783,9 +875,12 @@ export default function CollaborationPage() {
               <div className="r6-card-head">
                 <div className="r6-card-title">依赖与冲突</div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {finished.length > 0 && <button type="button" className="r6-btn r6-btn-sm"
+                    disabled={busy} onClick={() => cleanup(finished)}>清理已验收临时任务（{finished.length}）</button>}
                   {data.conflicts.length > 0 && (
                     <span className="r6-pill conflict">⚠ {data.conflicts.length} 处冲突</span>
                   )}
+                  {activeWorkflow && <Link className="r6-link-btn" to={`/projects/${activeWorkflow.project_slug}?wf=${encodeURIComponent(activeWorkflow.workflow_id)}#requirements`}>需求图 ↗</Link>}
                   {activeWorkflow && (
                     <Link className="r6-muted hover:underline" to={`/projects/${activeWorkflow.project_slug}?wf=${encodeURIComponent(activeWorkflow.workflow_id)}#architecture`}>
                       {activeWorkflow.project_name} · 项目架构 ↗
@@ -954,6 +1049,7 @@ export default function CollaborationPage() {
           <button type="button" className="r6-btn" onClick={() => confirmDialogRef.current?.close()}>取消</button>
         </div>
         <p className="text-sm mb-3">{confirmState?.detail}</p>
+        {confirmError && <div role="alert" className="text-sm r7-warn">{confirmError}</div>}
         <form onSubmit={executeConfirm} className="flex flex-col gap-3">
           {(confirmState?.kind === 'submission_return' || confirmState?.kind === 'draft_reject' || confirmState?.kind === 'submission_accept') && (
             <label className="flex flex-col gap-1 text-sm">
@@ -971,7 +1067,7 @@ export default function CollaborationPage() {
             <button type="button" className="r6-btn" onClick={() => confirmDialogRef.current?.close()}>取消</button>
             <button
               type="submit"
-              className={`r6-btn ${confirmState?.kind === 'submission_return' || confirmState?.kind === 'draft_reject' ? 'danger' : 'primary'}`}
+              className={`r6-btn ${confirmState?.kind === 'cleanup' || confirmState?.kind === 'submission_return' || confirmState?.kind === 'draft_reject' ? 'danger' : 'primary'}`}
               aria-busy={busy}
               disabled={busy}
             >

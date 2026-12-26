@@ -39,7 +39,8 @@ def mutate(service, resource_id: str, operation: str, request: dict[str, Any], p
         try:
             if preflight is not None:
                 preflight(conn)
-            prior = service._receipt(conn, principal.principal_id, request_id, request_hash)
+            prior = service._receipt(conn, principal.principal_id, request_id, request_hash,
+                                     replay_request=(resource_id, operation, request))
             if prior is not None:
                 conn.execute("ROLLBACK")
                 return prior

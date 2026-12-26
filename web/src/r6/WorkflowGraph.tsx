@@ -34,11 +34,11 @@ export default function WorkflowGraph({ workflow, selectedTaskId, onSelectTask, 
       const holder = n.source?.preflight;
       const from = holder?.held_by_task;
       // A matching ID alone is not evidence that the resource owner is on this graph.
-      if (n.state !== 'conflict' || !from || from === n.id || holder?.held_project !== workflow.project_slug) return [];
+      if (n.state !== 'conflict' || !from || from === n.id || holder?.held_project !== workflow.project_slug || holder.held_workflow !== workflow.workflow_id) return [];
       const run = nodes.get(from)?.source?.active_run;
       return run && run.actor_label === holder.held_by ? [{from,to:n.id,conflict:true}] : [];
     }),
-  ], [flow, nodes, workflow.project_slug]);
+  ], [flow, nodes, workflow.project_slug, workflow.workflow_id]);
 
   useEffect(() => {
     if (!preview && selectedTaskId) {

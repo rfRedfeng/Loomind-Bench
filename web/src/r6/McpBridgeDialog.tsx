@@ -68,6 +68,11 @@ export default function McpBridgeDialog({
         }),
       });
       const raw = await res.text();
+      if (res.status === 401 && info?.auth_required) {
+        setProbeState('ok');
+        setProbeText('服务可达，要求身份验证。网页探测未携带 Agent 凭据，请在已授权客户端核对工具。');
+        return;
+      }
       if (!res.ok) {
         setProbeState('fail');
         setProbeText(`握手失败（HTTP ${res.status}）${info?.auth_required ? '：当前实例启用鉴权，外部 Agent 需带 Bearer Token。' : ''}`);
@@ -108,7 +113,7 @@ export default function McpBridgeDialog({
                 {copied === 'url' ? '已复制' : '复制地址'}
               </button>
               <button type="button" className="r6-btn primary" disabled={probeState === 'probing'} onClick={handleProbe}>
-                {probeState === 'probing' ? '探测中...' : '测试 MCP 握手'}
+                {probeState === 'probing' ? '探测中...' : '检测 MCP 连接'}
               </button>
             </div>
           </div>
@@ -119,6 +124,7 @@ export default function McpBridgeDialog({
           )}
         </div>
 
+        {info?.oauth_enabled && <p className="r6-muted">支持 OAuth 的客户端可使用上方地址登录授权。下方示例适用于静态 Agent 令牌。实际可执行的操作取决于授权范围。</p>}
         <div>
           <div className="flex items-center justify-between mb-1.5">
             <span className="text-xs font-semibold r6-muted">客户端配置 JSON（Claude Code / Codex / Cursor）</span>
@@ -131,12 +137,12 @@ export default function McpBridgeDialog({
 
         <div className="r6-handoff-item">
           <strong>外部 Agent 工作流程</strong>
-          <p className="r6-muted">通过 loomind_workflow 登记功能、组件和任务。发布后，Agent 用 loomind_work 的 plan 查看前置条件与并行候选，预检并领取成功后再开工。</p>
+          <p className="r6-muted">先用 loomind_register 发现项目并预览面板、架构与流程。用 loomind_workflow 校验任务和依赖，发布后用 loomind_work 查看前置条件，预检并领取成功后再开工。</p>
         </div>
 
         {info && info.tools.length > 0 && (
           <div>
-            <div className="text-xs font-semibold r6-muted mb-1.5">可用协作工具（{info.tools.length}）</div>
+            <div className="text-xs font-semibold r6-muted mb-1.5">服务登记的 MCP 工具（{info.tools.length}）</div>
             <div className="r6-tool-grid">
               {info.tools.map(t => (
                 <div key={t.name} className="r6-tool-item">

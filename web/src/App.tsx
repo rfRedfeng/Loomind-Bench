@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import {applyAppearance} from './appearance/runtime';
 import {readAppearance} from './appearance/api';
 import { Routes, Route, Navigate, Link, useParams } from 'react-router-dom';
@@ -19,6 +19,9 @@ import ReviewPage from './r5/ReviewPage';
 import CollaborationPage from './r6/CollaborationPage';
 import IdeasPage from './pages/IdeasPage';
 import UnifiedSchedulePage from './pages/UnifiedSchedulePage';
+
+const LegacyIdeas = lazy(() => import('./r8/LegacyIdeas'));
+const LegacyCalendar = lazy(() => import('./r8/LegacyCalendar'));
 
 function PageById() {
   const { id } = useParams();
@@ -58,7 +61,14 @@ export default function App() {
     {!isStatic && <Route path="/projects/:slug/review/:docId" element={<ReviewPage />} />}
     {!isStatic && <Route path="/projects/:slug" element={<ProjectPage />} />}
     {!isStatic && <Route path="/" element={<HomePage />} />}
-    {genericPages.map(page=><Route key={page.id} path={page.route} element={page.kind==='system'?(page.id==='settings'?<Settings />:<Connections />):page.kind==='legacy'?<CustomPage id={page.id} />:(page.id==='ideas'&&!isStatic?<IdeasPage />:(page.id==='calendar'&&!isStatic?<UnifiedSchedulePage />:<PageHost key={page.id} id={page.id} />))} />)}
+    {genericPages.map(page => {
+      let view = <PageHost key={page.id} id={page.id} />;
+      if (page.kind === 'system') view = page.id === 'settings' ? <Settings /> : <Connections />;
+      else if (page.kind === 'legacy') view = <CustomPage id={page.id} />;
+      else if (page.id === 'ideas' && !isStatic) view = page.legacy_view ? <LegacyIdeas /> : <IdeasPage />;
+      else if (page.id === 'calendar' && !isStatic) view = page.legacy_view ? <LegacyCalendar /> : <UnifiedSchedulePage />;
+      return <Route key={page.id} path={page.route} element={<Suspense fallback={<Loading />}>{view}</Suspense>} />;
+    })}
     <Route path="/p/:id" element={<PageById />} />
     {pages.find(p=>p.id==='overview')?.route!=='/overview'&&<Route path="/overview" element={<Navigate to={pages.find(p=>p.id==='overview')?.route||'/'} replace />} />}
     <Route path="*" element={<MissingPage />} />

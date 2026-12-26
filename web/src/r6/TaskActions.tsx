@@ -1,7 +1,8 @@
 import { useState } from 'react';
 import { request } from '../api';
 import { useApi } from '../hooks/useApi';
-import type { R6TaskDetail } from './api';
+import { DateTimeFields } from '../r8/ProjectControls';
+import { r6Api, type R6TaskDetail } from './api';
 import { TimeTag } from './time';
 
 const post = (url: string, data: unknown) => request(url, {
@@ -19,7 +20,32 @@ function browserId() {
   return id;
 }
 
+function TaskDue({detail:d,reload}:{detail:R6TaskDetail;reload:()=>void}) {
+  const [due,setDue]=useState(d.task.due||'');
+  const [open,setOpen]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  async function save(){
+    setBusy(true);setError('');
+    try {
+      await r6Api.patchWorkflow(d.project_slug,d.workflow_id,{expected_revision:d.workflow_revision,
+        changes:[{op:'update_task',id:d.task.task_id,set:{due}}],auto_approve:true,review_note:'调整任务截止时间',request_id:uniqueId()});
+      setOpen(false); reload();
+    } catch(e) {setError(e instanceof Error?e.message:'修改失败');}
+    finally {setBusy(false);}
+  }
+  if(!open) return <div><button type="button" className="r6-btn" onClick={()=>setOpen(true)}>调整任务截止时间</button></div>;
+  return <div>
+    <DateTimeFields id="task-due" label="任务截止（北京时间）" value={due} onChange={setDue} disabled={busy}/>
+    <p className="r6-muted">保存将发布工作流新版本，受影响的任务可能需要复核。</p>
+    <button className="r6-btn primary" disabled={busy||due===(d.task.due||'')} onClick={save}>确认修改截止时间</button>
+    <button className="r6-btn" disabled={busy} onClick={()=>{setDue(d.task.due||'');setError('');setOpen(false);}}>取消</button>
+    {error && <p role="alert">{error}</p>}
+  </div>;
+}
+
 export default function TaskActions({ detail: d, reload }: { detail: R6TaskDetail; reload: () => void }) {
+  const [eta,setEta]=useState('');
   const [instance] = useState(browserId);
   const [mode, setMode] = useState('');
   const [text, setText] = useState('');
@@ -57,6 +83,7 @@ export default function TaskActions({ detail: d, reload }: { detail: R6TaskDetai
       await post('/api/v1/r6/tasks/' + encodeURIComponent(d.project_slug) + '/' + encodeURIComponent(d.task.task_id) + '/' + action, {
         workflow_id:d.workflow_id, expected_revision:d.workflow_revision, request_id:uniqueId(),
         instance_id:instance, run_id:run?.run_id, lease_epoch:run?.lease_epoch,
+        eta:['claim','progress','takeover'].includes(active) ? eta : undefined,
         action:active, text, note:text, next_step:next, recovery_note:text, summary:text, outputs,
         state:active === 'pause' ? 'paused' : 'working', impact, change_seq:d.preflight.change_seq,
         takeover_run:active === 'takeover' ? run?.run_id : undefined, release_after:true,
@@ -67,16 +94,19 @@ export default function TaskActions({ detail: d, reload }: { detail: R6TaskDetai
     finally { setBusy(false); }
   }
   return <div className="r7-task">
+    {d.can_approve && <TaskDue key={d.workflow_revision} detail={d} reload={reload}/>}
+    {run?.eta && <p>预计完成 · <TimeTag iso={run.eta} mode="datetime"/></p>}
     {review && <p className="r7-warn">依据待复核 · {d.task.recheck_reason || run?.input_changed_reason}</p>}
     {d.can_work && <div className="flex flex-wrap gap-2">{Object.entries(choices).map(([key,title]) =>
       <button key={key} className={'r6-btn r6-btn-sm' + (key === active ? ' primary' : '')} disabled={busy}
-        type="button" onClick={() => {setMode(key === active ? '' : key); setError(''); setText(''); setNext(''); setImpact('info');}}>{title}</button>)}</div>}
+        type="button" onClick={() => {setEta(key==='progress'?run?.eta||'':'');setMode(key === active ? '' : key); setError(''); setText(''); setNext(''); setImpact('info');}}>{title}</button>)}</div>}
     {active && d.can_work && <form className="r7-editor" onSubmit={e => {e.preventDefault(); void perform();}}>
       {active === 'record_change' && <select aria-label="变更影响" className="r6-input" value={impact} onChange={e => setImpact(e.target.value)}>
         <option value="info">补充说明 · 仅通知</option><option value="input">输入变化 · 要求复核</option>
         <option value="acceptance">验收依据变化 · 要求复核</option>
       </select>}
       <label>{hints[active]}<textarea required className="r6-input" maxLength={300} rows={2} value={text} onChange={e => setText(e.target.value)}/></label>
+      {['claim','progress','takeover'].includes(active) && <DateTimeFields id="task-eta" label="预计完成（北京时间）" value={eta} onChange={setEta}/>}
       {active === 'progress' && <input aria-label="下一步" placeholder="下一步" className="r6-input" value={next} onChange={e => setNext(e.target.value)}/>}
       {active === 'submit' && d.task.outputs?.map(key => <label key={key}>{key}<input required className="r6-input" placeholder="版本、链接或交付说明"
         value={outputs[key] || ''} onChange={e => setOutputs({...outputs,[key]:e.target.value})}/></label>)}

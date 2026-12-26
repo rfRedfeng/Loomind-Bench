@@ -283,10 +283,10 @@ def _r6_projections(db, visible):
     return dict(collab_runs=runs, collab_handoffs=handoffs, unified_schedule=tasks)
 
 
-def business_data(page_id, db, cfg, locale=None, project_filter=None):
+def business_data(page_id, db, cfg, locale=None, project_filter=None, principal=None):
     if page_id == 'usage':
         return usage_data(db, cfg, locale)
-    projects = db.list_projects(include_children=False)
+    projects = db.list_projects(include_children=page_id == "projects" and principal is not None)
     if project_filter is not None:
         projects = [p for p in projects if project_filter(p)]
     visible = {p.get('slug') for p in projects}
@@ -320,6 +320,25 @@ def business_data(page_id, db, cfg, locale=None, project_filter=None):
             unified_schedule=r6_proj['unified_schedule'],
         )
     if page_id == 'projects':
+        if principal is not None:
+            from .r8_covers import attach_covers
+            from .r8_schedule import project_unscheduled_counts
+            counts = project_unscheduled_counts(db, visible)
+            attach_covers(db, principal, 'projects', projects)
+            prefs = db.project_preferences(principal.principal_id, visible)
+            with db._connect() as conn:
+                delivery = {}
+                if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='r5_deliverables'").fetchone():
+                    for item in conn.execute("SELECT project_slug,due_delivery FROM r5_deliverables ORDER BY sort_order,id"):
+                        delivery.setdefault(item["project_slug"], item["due_delivery"])
+            for row in projects:
+                row['unscheduled_count'] = counts.get(row['slug'], 0)
+                row['preferences'] = prefs.get(row['slug'], {})
+                row['due_delivery'] = delivery.get(row['slug']) or row.get('deadline') or ''
+            top = [p for p in projects if not p.get('parent')]
+            return dict(main=[p for p in top if p.get('is_main')], others=[p for p in top if not p.get('is_main')],
+                        children=[p for p in projects if p.get('parent')],
+                        layout=prefs.get('', {}).get('layout', 'gallery'), can_personalize='write' in principal.permissions)
         return dict(main=[p for p in projects if p.get('is_main')], others=[p for p in projects if not p.get('is_main')])
     if page_id == 'ideas':
         return dict(ideas=db.list_ideas())

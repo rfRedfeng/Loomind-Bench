@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import type { R5Project } from '../r5/api';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { r6Api, type R6ProjectPanel as PanelData } from './api';
 import { Delegation } from './TaskActions';
@@ -11,6 +12,7 @@ const STATE_LABEL: Record<string, string> = {
   unknown: '状态未知',
   waiting_dependency: '等待前置',
   conflict: '写入冲突',
+  project_claimed: '项目独占',
   blocked_decision: '决策阻塞',
   accepted: '已验收',
   verified: '已验证',
@@ -19,12 +21,17 @@ const STATE_LABEL: Record<string, string> = {
   open: '待领取',
 };
 
-export default function ProjectR6Panel({ projectSlug }: { projectSlug: string }) {
+export default function ProjectR6Panel({ projectSlug, project }: { projectSlug: string; project: R5Project }) {
   const [data, setData] = useState<PanelData | null>(null);
+  const [failed,setFailed] = useState(false);
   const [busyId, setBusyId] = useState('');
 
+  const generation = useRef(0);
   const load = useCallback(() => {
-    r6Api.projectPanel(projectSlug).then(res => setData(res)).catch(() => setData(null));
+    const id = ++generation.current;
+    r6Api.projectPanel(projectSlug).then(res => {
+      if (id === generation.current) {setData(res); setFailed(false);}
+    }).catch(() => { if (id === generation.current) setFailed(true); });
   }, [projectSlug]);
 
   useEffect(() => { load(); }, [load]);
@@ -34,7 +41,7 @@ export default function ProjectR6Panel({ projectSlug }: { projectSlug: string })
   }, [load]);
 
   if (!data) {
-    return null;
+    return failed ? <button className="r6-btn" onClick={load}>项目架构加载失败，重试</button> : null;
   }
 
   const handleReuse = async (relationId: string, action: 'confirm' | 'reject') => {
@@ -49,7 +56,7 @@ export default function ProjectR6Panel({ projectSlug }: { projectSlug: string })
 
   return (
     <>
-    {!!data.architecture_sources?.length && <ProjectArchitecture key={projectSlug} data={data} />}
+    <ProjectArchitecture data={data} project={project} reload={load} />
     <Delegation key={projectSlug} slug={projectSlug} />
     <section id="collab" className="r6-card r6-panel-host mt-5" aria-label="项目协作与跨项目关联">
       <div className="r6-card-head">

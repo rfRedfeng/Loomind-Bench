@@ -1,0 +1,155 @@
+"""Run against an isolated workspace with Chromium and the built webdist."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
+
+import uvicorn
+from playwright.sync_api import sync_playwright, expect
+
+from examples.r6.r6_workspace import TOKENS, build_r6_workspace
+from examples.r6.verify_browser import _pick_port, _wait_for_port, _login
+from loomind_bench.web.server import create_app
+
+
+def verify(p, base):
+    errors = []
+    p.on('pageerror', lambda e: errors.append(str(e)))
+    p.on('response', lambda r: print(r.status,r.url,r.text()[:200]) if r.status>=400 and r.request.method!='GET' else None)
+    p.set_default_timeout(5500)
+    _login(p,base,TOKENS['workspace'],'/projects')
+    card = p.locator('article[data-project="ink-frame"]')
+    def button(text, parent=p):
+        return parent.get_by_role("button", name=text, exact=True)
+    def widths():
+        for width in (1440,1024,680,390,320):
+            p.set_viewport_size(dict(width=width,height=940))
+            p.wait_for_timeout(120)
+            overflow=p.evaluate("document.documentElement.scrollWidth-window.innerWidth")
+            assert overflow<=1,(width,overflow,p.url)
+        p.set_viewport_size(dict(width=1200,height=940))
+    card.wait_for()
+    widths()
+    button("跟踪",card).click()
+    button("已跟踪",card).wait_for()
+    button("☆ 标记",card).click()
+    button("★ 已标记",card).wait_for()
+    button("列表").click()
+    p.wait_for_selector('.r8-projects[data-layout=list]')
+    p.reload()
+    p.wait_for_selector('.r8-projects[data-layout=list]')
+    button("我的跟踪").click()
+    expect(p.locator("article[data-project]")).to_have_count(1)
+    button("★ 已标记",card).wait_for()
+    button("我的标记").click()
+    expect(p.locator("article[data-project]")).to_have_count(1)
+    card.click(position=dict(x=6,y=6))
+    p.wait_for_url("**/projects/ink-frame")
+    p.wait_for_selector('#architecture .arch-node')
+    print("cards, account preferences and structure passed")
+    button('开始跟进').click()
+    button('结束跟进').click()
+    button('开始跟进').wait_for()
+    button('调整期限').click()
+    p.get_by_label('预期交付日期').fill('2028-03-05')
+    p.get_by_label('预期交付时间').fill('15:45')
+    button('保存期限').click()
+    p.wait_for_selector('.r5-project-deadline time[datetime^="2028-03-05T15:45"]')
+    p.goto(base+'/projects')
+    card.locator('time[datetime^="2028-03-05T15:45"]').wait_for()
+    card.get_by_role('link',name='架构图',exact=True).click()
+    button('调整期限').click()
+    expect(p.get_by_label('预期交付时间')).to_have_value('15:45')
+    button('关闭改期窗口').click()
+    print("claim, release, project time passed")
+    p.locator('.r5-project-toc a[href$="#requirements"]').click()
+    expect(button('需求图')).to_have_attribute('aria-pressed','true')
+    button("编写需求").click()
+    p.get_by_label("功能名称").fill("屏幕")
+    p.get_by_label("需求说明").fill("冷启动显示徽标")
+    widths()
+    button("确认发布需求").click()
+    p.locator(".arch-req").get_by_text("冷启动显示徽标",exact=False).first.wait_for()
+    p.goto(base+'/projects')
+    card.locator('a[href$="#requirements"]').click()
+    expect(button('需求图')).to_have_attribute('aria-pressed','true')
+    expect(p.locator('.arch-node')).to_have_count(2)
+    button("编写需求").click()
+    p.get_by_label("功能分组").select_option("F1")
+    p.get_by_label("需求条目").select_option("R1")
+    expect(p.get_by_label("需求说明")).to_have_value("冷启动显示徽标")
+    p.get_by_label("需求说明").fill("冷启动显示产品徽标")
+    p.get_by_label("同时新建开发任务").check()
+    p.get_by_label("任务标题").fill("绘制徽标")
+    p.get_by_label("写入范围").fill("repo:ink-frame/src/")
+    p.get_by_label("验收条件").fill("启动可观察到徽标")
+    p.locator('#plan-expected').fill("2028-03-03")
+    p.locator('#plan-expected+input').fill("16:10")
+    widths()
+    button("确认发布需求").click()
+    expect(p.locator('.arch-node')).to_have_count(3)
+    expect(p.locator('.arch-stage svg>path')).to_have_count(2)
+    p.locator('.arch-req a').first.click()
+    p.wait_for_selector('#r6-task-detail .r7-task')
+    print('requirements create, edit, link and task details passed')
+    button("调整任务截止时间").click()
+    expect(p.locator("#task-due+input")).to_have_value("16:10")
+    p.locator("#task-due+input").fill("17:25")
+    button("确认修改截止时间").click()
+    button("调整任务截止时间").wait_for()
+    p.reload()
+    button("调整任务截止时间").click()
+    expect(p.locator("#task-due+input")).to_have_value("17:25")
+    button("取消",p.locator("#r6-task-detail .r7-task")).click()
+    button("我来领取").click()
+    p.get_by_label("准备做什么").fill("实现绘制")
+    p.locator("#task-eta").fill("2028-03-03")
+    p.locator("#task-eta+input").fill("14:05")
+    button("确认我来领取").click()
+    button("更新动作").click()
+    expect(p.locator("#task-eta+input")).to_have_value("14:05")
+    p.locator("#task-eta+input").fill("15:00")
+    p.get_by_label("现在正在做什么").fill("核对像素")
+    button("确认更新动作").click()
+    button("暂停").wait_for()
+    p.reload()
+    button("更新动作").click()
+    expect(p.locator("#task-eta+input")).to_have_value("15:00")
+    p.get_by_role('link', name='开发需求图 ↗').click()
+    expect(p.locator('.arch-node')).to_have_count(3)
+    button("编写需求").click()
+    p.get_by_label("功能分组").select_option("F1")
+    p.get_by_label("需求说明").fill("徽标显示两秒")
+    p.get_by_label("同时新建开发任务").check()
+    p.get_by_label("任务标题").fill("计时")
+    p.get_by_label("写入范围").fill("repo:ink-frame/clock/")
+    p.get_by_label("验收条件").fill("校验停留时间")
+    p.get_by_label("前置任务").select_option("T1")
+    button("确认发布需求").click()
+    expect(p.locator('.arch-node')).to_have_count(5)
+    expect(p.locator('.arch-req')).to_have_count(2)
+    graph=p.context.request.get(base+"/api/v1/r6/projects/ink-frame/panel").json()
+    assert len(graph["tasks"])==2
+    assert next(t for t in graph["tasks"] if t['task_id']=='T2')['preflight']['state']=='waiting_dependency'
+    assert not errors,errors
+    print('task deadline, estimate and backlink passed')
+
+
+if __name__ == '__main__':
+    with TemporaryDirectory() as d, sync_playwright() as pw:
+        cfg,db,*_=build_r6_workspace(Path(d),with_auth=True)
+        port=_pick_port()
+        server=uvicorn.Server(uvicorn.Config(create_app(cfg,db=db),host='127.0.0.1',port=port,log_level='warning'))
+        th=Thread(target=server.run,daemon=True)
+        th.start()
+        _wait_for_port(port)
+        browser=pw.chromium.launch()
+        page=browser.new_page()
+        try:
+            verify(page,f'http://127.0.0.1:{port}')
+        except Exception:
+            print(page.locator('[role=alert]').all_text_contents())
+            raise
+        finally:
+            browser.close()
+            server.should_exit=True
+            th.join(timeout=5)

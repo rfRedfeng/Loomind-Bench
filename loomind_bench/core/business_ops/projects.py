@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from loomind_bench.core.business_ops.common import Mutation, clean_object, mutate, next_id
+from loomind_bench.core.r8_covers import write_cover
 from loomind_bench.core.db import iso_from_ts
 from loomind_bench.core.domain_codes import project_code
 from loomind_bench.core.operations import OperationFailure
@@ -71,7 +72,7 @@ def execute(service, operation: str, request: dict[str, Any], principal,
     if operation in {"archive", "restore"} and data:
         raise OperationFailure("validation_failed", 422,
                                errors=[{"path": "/data", "message": "must be omitted"}])
-    allowed = ((_SCALARS | set(_JSON_COLUMNS)) if operation == "update" else
+    allowed = ((_SCALARS | set(_JSON_COLUMNS) | {"cover"}) if operation == "update" else
                {"blocks", "issues", "resources", "next"} if operation == "detail_update" else
                {"collection", "id"} if operation == "detail_delete" else set())
     clean_object(data, allowed)
@@ -106,8 +107,12 @@ def execute(service, operation: str, request: dict[str, Any], principal,
             raise OperationFailure("project_archived", 409, resource="projects", id=slug)
         old_revision = int(row["revision"])
         changes: dict[str, Any] = {}
+        cover_changed = False
         if operation == "update":
             for key, value in data.items():
+                if key == "cover":
+                    cover_changed = write_cover(service.db, conn, principal, "projects", slug, slug, value)
+                    continue
                 column = _JSON_COLUMNS.get(key, key)
                 if key in _JSON_COLUMNS:
                     expected_type = list if key in {"brief_refs", "issues", "resources", "progress"} else dict
@@ -223,7 +228,7 @@ def execute(service, operation: str, request: dict[str, Any], principal,
                          now_iso, now_ts, source, actor_label),
                     )
 
-        changed = any(row[key] != value for key, value in changes.items())
+        changed = cover_changed or any(row[key] != value for key, value in changes.items())
         new_revision = old_revision + 1 if changed else old_revision
         if changed:
             changes["updated_at"] = now_iso
@@ -289,7 +294,8 @@ def _organization_update(service, request: dict[str, Any], principal, source: st
     with service.db._connect() as conn:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            prior = service._receipt(conn, principal.principal_id, request_id, request_hash)
+            prior = service._receipt(conn, principal.principal_id, request_id, request_hash,
+                                     replay_request=("projects", "organization_update", request))
             if prior is not None:
                 conn.execute("ROLLBACK")
                 return prior

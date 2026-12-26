@@ -144,6 +144,21 @@ class AuthConfig(BaseModel):
         return self
 
 
+class OAuthConfig(BaseModel):
+    enabled: bool = False
+    issuer_url: str = "https://mcp.loomind.054167.xyz/"
+    resource_url: str = "https://mcp.loomind.054167.xyz/"
+    scopes: List[str] = Field(default_factory=lambda: ["loomind.read", "loomind.write"])
+    access_token_ttl_seconds: int = 3600
+    refresh_token_ttl_seconds: int = 30 * 24 * 3600
+    code_ttl_seconds: int = 300
+    request_ttl_seconds: int = 600
+    login_cookie_ttl_seconds: int = 3600
+    cookie_path: str = "/oauth"
+    db_path: str = "oauth.db"
+    allowed_redirect_prefixes: List[str] = Field(default_factory=list)
+
+
 class RedactRule(BaseModel):
     pattern: str
     replacement: str = "[redacted]"
@@ -165,6 +180,7 @@ class SiteConfig(BaseModel):
     claim_ttl_minutes: int = 30
     modules: Dict[str, bool] = Field(default_factory=lambda: dict(DEFAULT_MODULES))
     auth: AuthConfig = Field(default_factory=AuthConfig)
+    oauth: OAuthConfig = Field(default_factory=OAuthConfig)
     allowed_hosts: List[str] = Field(default_factory=list)
     banned_phrases: List[str] = Field(default_factory=lambda: list(DEFAULT_BANNED_PHRASES))
     redact_rules: List[RedactRule] = Field(default_factory=list)

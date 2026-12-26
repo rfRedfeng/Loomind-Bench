@@ -145,9 +145,25 @@ def _extract_asgi_auth(scope: dict, config: SiteConfig) -> Tuple[Optional[str], 
 class MCPAuthASGIApp:
     """ASGI wrapper enforcing Bearer/token auth and propagating role/actor ContextVars into MCPServer."""
 
-    def __init__(self, inner_app, config: SiteConfig) -> None:
+    def __init__(self, inner_app, config: SiteConfig, oauth_verifier=None) -> None:
         self.inner_app = inner_app
         self.config = config
+        self.oauth_verifier = oauth_verifier
+
+    @staticmethod
+    def _oauth_role(access_token) -> Optional[str]:
+        scopes = set(getattr(access_token, "scopes", None) or [])
+        if "loomind.write" in scopes:
+            return "write"
+        if "loomind.read" in scopes:
+            return "read"
+        return None
+
+    def _www_authenticate(self) -> bytes:
+        if self.config.oauth.enabled:
+            meta = self.config.oauth.resource_url.rstrip("/") + "/.well-known/oauth-protected-resource"
+            return ('Bearer resource_metadata="%s"' % meta).encode("ascii")
+        return b"Bearer"
 
     async def __call__(self, scope, receive, send) -> None:
         if scope.get("type") != "http":
@@ -168,6 +184,26 @@ class MCPAuthASGIApp:
             return
 
         role, actor, source = _extract_asgi_auth(scope, self.config)
+        oauth_principal = None
+        if self.config.auth.enabled and role is None and self.oauth_verifier is not None:
+            headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers") or []}
+            auth_hdr = headers.get("authorization") or ""
+            if auth_hdr.lower().startswith("bearer "):
+                access_token = await self.oauth_verifier.verify_token(auth_hdr[7:].strip())
+                if access_token is not None:
+                    oauth_role = self._oauth_role(access_token)
+                    if oauth_role is not None:
+                        role = oauth_role
+                        client_id = str(getattr(access_token, "client_id", "") or "client")
+                        actor = actor or ("oauth:" + client_id)
+                        oauth_principal = Principal(
+                            "oauth:" + client_id,
+                            "agent",
+                            frozenset({"read", "write"} if oauth_role == "write" else {"read"}),
+                            frozenset({"*"}),
+                            "oauth",
+                            actor[:120],
+                        )
         if self.config.auth.enabled and role is None:
             body = b'{"detail":"Unauthorized: valid Bearer token required"}'
             await send(
@@ -177,7 +213,7 @@ class MCPAuthASGIApp:
                     "headers": [
                         (b"content-type", b"application/json; charset=utf-8"),
                         (b"content-length", str(len(body)).encode("ascii")),
-                        (b"www-authenticate", b"Bearer"),
+                        (b"www-authenticate", self._www_authenticate()),
                     ],
                 }
             )
@@ -186,7 +222,9 @@ class MCPAuthASGIApp:
 
         t_role = auth_role_var.set(role or "write")
         t_actor = auth_actor_var.set(actor or "mcp-http")
-        if source in {"bearer", "query"}:
+        if oauth_principal is not None:
+            principal = oauth_principal
+        elif source in {"bearer", "query"}:
             headers = {k.decode("latin1").lower(): v.decode("latin1") for k, v in scope.get("headers") or []}
             raw = (headers.get("authorization", "")[7:] if source == "bearer" else
                    parse_qs(scope.get("query_string", b"").decode("latin1")).get("k", [""])[0])

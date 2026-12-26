@@ -63,4 +63,4 @@ python3 -m venv .venv
 
 ## 本次验证边界
 
-定向隔离回归 60 项通过，另补一项 MCP 精简进展与幂等重放通过。涉及 R5、R6、R7、Builder、数据操作与渲染。前端 manifest、TypeScript 和 Vite 生产构建通过，主 JS 超过 500 kB 提示线。测试环境 MCP SDK 为 1.26.0。本轮未跑全仓、跨版本回退演练、真实外部宿主、多屏人工验收、实际 token 计量或可选向量检索矩阵。OAuth 仍为独立设计，未启用。参阅 [原验收计划](r7-development-plan.md) 和 [回归用例](../tests/test_r7_release.py)。
+定向隔离回归 60 项通过，另补一项 MCP 精简进展与幂等重放通过。涉及 R5、R6、R7、Builder、数据操作与渲染。前端 manifest、TypeScript 和 Vite 生产构建通过，主 JS 超过 500 kB 提示线。测试环境 MCP SDK 为 1.26.0。本轮未跑全仓、跨版本回退演练、真实外部宿主、多屏人工验收、实际 token 计量或可选向量检索矩阵。OAuth 适配已随 2026-12-26 补丁合入（`oauth.py`，默认 `oauth.enabled=false`；实现与验证见 [OAuth 适配方案](mcp-oauth-adapter-design.md) 与 [HANDOFF](HANDOFF.md)）。参阅 [原验收计划](r7-development-plan.md) 和 [回归用例](../tests/test_r7_release.py) 及[OAuth 回归](../tests/test_oauth_flow.py)。

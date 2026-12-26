@@ -1,6 +1,6 @@
 # Loomind-Bench 与 ChatGPT 共用 MCP 的 OAuth 2.1 适配方案
 
-2026-12-26 · 设计评估，未实施。依据本地 9f7c619 及当前工作树、8130 只读服务探测、隔离基线测试和 [OpenAI 插件认证指南](https://developers.openai.com/plugins/build/auth)。本方案独立于 R7 登记工具的产品开发。
+2026-12-26 · 设计评估原稿；同日已按本方案方向完成实现，实际接口与设计原稿的差异见文末「实施记录」。依据本地 9f7c619 及当前工作树、8130 只读服务探测、隔离基线测试和 [OpenAI 插件认证指南](https://developers.openai.com/plugins/build/auth)。本方案独立于 R7 登记工具的产品开发。
 
 ## 1. 最小改造结论
 
@@ -143,3 +143,13 @@ WWW-Authenticate: Bearer resource_metadata="https://bench.example.com/.well-know
 | O6 回退 | 停止签发，撤销既有授权，关闭 OAuth 后保留原主认证和静态凭据，确认旧 OAuth Bearer 不再可用，业务数据与活动任务未改变。不得以关闭主认证来回退 |
 
 **本次已查明的基线。** 复跑了 [浏览器与 AI 凭据隔离](../tests/test_user_session.py)、[受限 MCP 身份](../tests/test_r0_hardening.py)、[个人模式审批](../tests/test_r6_architecture.py) 和 [MCP 发现测试](../tests/test_ai_channel_phase_a.py) 中的四个定向用例，前三项通过。第四项的未登录 401 断言通过，静态读凭证请求 server/discover 时，SDK 1.26.0 未返回测试预期的 result.supportedVersions。该 JSON-RPC 方法与 OAuth 的 HTTP well-known 发现分开验收。没有运行 OAuth 流程、连接真实 ChatGPT 宿主、实施公网配置或更换 SDK。
+
+## 实施记录（2026-12-26，以本节为准）
+
+本方案已实现于 `loomind_bench/oauth.py`（`LoomindOAuthProvider`、`create_oauth_adapter`），默认关闭，配置在 `site.json` 的 `oauth` 段。与上方设计原稿的差异：
+
+- **传输与存储**：直接复用已安装 `mcp.server.auth` 的 `create_auth_routes` / `create_protected_resource_routes` 路由原语；状态用独立 SQLite `oauth.db`，授权码/访问令牌/刷新令牌只存 SHA-256 哈希。实现没有引入 OAuthLib；支持动态客户端注册（RFC 7591），不是设计原稿里的「预配置客户端」。
+- **根路径端点**：`GET /.well-known/oauth-protected-resource`、`GET /.well-known/oauth-authorization-server`、`/authorize`、`/token`、`/register`、`/revoke`、`/oauth/login`、`/oauth/consent`。资源标识与 issuer 均可配置；示例生产部署用独立三级域名根路径作为 MCP 入口，因此不采用设计原稿中的 `/mcp` 路径型 PRM。
+- **授权**：Authorization Code + PKCE S256；登录页复用现有 `user_token`/静态 token 校验，浏览器 OAuth 会话 cookie 与主站登录 cookie 分开（`loomind_k_oauth`，path `/oauth`）；scope 固定为 `loomind.read` / `loomind.write`，读角色不能批准写 scope；刷新令牌轮换并撤销同一令牌族；`/revoke` 支持撤销。
+- **接入**：`MCPAuthASGIApp(inner_app, config, oauth_verifier=...)` 保持静态 Bearer 与原有工具完全不变；`web/server.py` 的 `spa_shell` 跳过 OAuth 路径，避免返回 SPA 壳；`oauth.enabled` 可一键回退。
+- **验证**：`tests/test_oauth_flow.py` 为隔离端到端回归（临时配置/临时库，无真实凭据），覆盖元数据、401 挑战、DCR 拒绝/成功、PKCE 错误/成功、授权码、22 个工具、静态 Bearer、refresh 轮换与 revoke。

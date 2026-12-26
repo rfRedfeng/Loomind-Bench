@@ -43,6 +43,7 @@ from loomind_bench.semantic.updates import background_updates
 from loomind_bench.i18n import LocaleContext, request_locale
 from loomind_bench.i18n.messages import validation_response, present_result, N_
 from loomind_bench.agent.mcp import build_mcp_http_app, create_mcp_server, get_mcp_runtime_info
+from loomind_bench.oauth import create_oauth_adapter
 from loomind_bench.core.schemas import ClaimRequest, DecisionRequest, IdeaRequest, IngestRequest, LocalePreferenceRequest, PluginRegistration, ProgressRequest, ReleaseRequest, LoginRequest
 from loomind_bench.core.validator import StyleValidationError
 from loomind_bench.web.private_assets import register_private_asset_routes
@@ -102,6 +103,7 @@ def create_app(
     mcp = create_mcp_server(store, cfg, builder=builder, provider_registry=builder.provider_registry, r5_store=r5, r6_store=r6)
     mcp_sub_app, mcp_session_manager = build_mcp_http_app(mcp, cfg)
     mcp_info = get_mcp_runtime_info()
+    oauth_adapter = create_oauth_adapter(cfg) if cfg.oauth.enabled else None
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -133,6 +135,7 @@ def create_app(
     app.state.r5 = r5
     app.state.r6 = r6
     app.state.mcp_info = mcp_info
+    app.state.oauth = oauth_adapter
     app.include_router(create_data_router(store, cfg, pages, provider_registry=builder.provider_registry))
     app.include_router(create_context_router(store, pages, cfg))
     app.include_router(create_r5_router(cfg, r5, r6=r6))
@@ -788,10 +791,12 @@ def create_app(
     # ``/mcp`` path. Mounting it would strip the prefix before FastMCP routing.
     app.add_route(
         "/mcp",
-        MCPAuthASGIApp(mcp_sub_app, cfg),
+        MCPAuthASGIApp(mcp_sub_app, cfg, oauth_verifier=oauth_adapter),
         methods=["GET", "POST", "DELETE", "OPTIONS"],
         name="mcp-http",
     )
+    if oauth_adapter is not None:
+        app.router.routes.extend(oauth_adapter.routes())
 
     # Publish only registered executable artifacts and safe visual assets. The
     # underlying page/component/static directories contain private definitions,
@@ -812,8 +817,9 @@ def create_app(
         async def spa_shell(request: Request, call_next):
             path = request.url.path
             if (
-                path.startswith(("/api/", "/mcp", "/custom-static/", "/assets/", "/custom-pages/", "/custom-components/"))
-                or path in ("/healthz", "/now.json", "/llms.txt", "/llms-full.txt")
+                path.startswith(("/api/", "/mcp", "/custom-static/", "/assets/", "/custom-pages/", "/custom-components/",
+                                "/oauth/", "/.well-known/oauth-"))
+                or path in ("/authorize", "/token", "/register", "/revoke", "/healthz", "/now.json", "/llms.txt", "/llms-full.txt")
             ):
                 return await call_next(request)
             # index.html 决定了加载哪个 JS 包。它被缓存住，用户就会一直跑旧

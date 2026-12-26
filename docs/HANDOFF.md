@@ -1,5 +1,12 @@
 # 开发交接
 
+## 2026-12-26 OAuth 适配合入
+
+- 改动文件：`loomind_bench/oauth.py`（新增）、`loomind_bench/config.py`、`loomind_bench/web/auth.py`、`loomind_bench/web/server.py`、`tests/test_oauth_flow.py`（新增）、`docs/mcp-oauth-adapter-design.md`、`docs/r7-release.md`、`docs/HANDOFF.md`。
+- 行为：`SiteConfig.oauth`（`OAuthConfig`，默认 `enabled=false`）启用时挂载根路径 `/.well-known/oauth-protected-resource`、`/.well-known/oauth-authorization-server`、`/authorize`、`/token`、`/register`、`/revoke`、`/oauth/login`、`/oauth/consent`；`MCPAuthASGIApp` 保留静态 Bearer 与现有工具逻辑，仅追加可选 OAuth verifier；SPA fallback 跳过上述路径。OAuth 状态独立存 `oauth.db`，只保存令牌/授权码哈希。
+- SDK 兼容：`_StoredAuthorizationCode` 与 `_StoredRefreshToken` 显式声明 `subject`/`resource`，适配 `mcp>=1.26,<3`（1.26 的基类没有这两个字段）。
+- 验证：WSL 仓库内 `PYTHONPATH=.:$HOME/.local/loomind-dev-deps python3 -m pytest -q tests/test_oauth_flow.py` → **1 passed**（隔离临时配置/临时库；覆盖元数据、401 挑战、DCR 拒绝与注册、PKCE 错误/正确、授权码、22 tools、静态 Bearer、refresh 轮换、revoke）。云端 2.1.0rc1 生产节点另行做过公网全链路与现有连接器验证，其结果不写回本仓库的真实凭据。
+
 ## 当前状态（2026-12-25）
 
 已完成 **R6.1–R6.5 五阶段对齐**，遵循[页面交付标准](requirements-page-system.md)、[业务与授权边界](requirements-business-system.md)及[开发约束](../skills/loomind-dev-spec/SKILL.md)。所有测试、联调与浏览器验收均在隔离临时目录完成，未写入真实 `instance/`、`instance-real/` 或 `loomind.db`。

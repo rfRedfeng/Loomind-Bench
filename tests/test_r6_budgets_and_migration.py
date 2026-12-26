@@ -220,5 +220,6 @@ def test_r64_migration_drill_from_legacy_r4_r5(tmp_path):
     db.release("legacy-p", by="old-agent", force=True)
     ok_claim = r6.claim_task("legacy-p", "T1", owner, instance_id="new-s", heartbeat_enabled=False, now_ts=time.time())
     assert ok_claim["ok"]
+    assert ok_claim["run"]["display_state"] == "claimed"
     assert ok_claim["run"]["timing"]["active_seconds"] == 0
-    assert ok_claim["run"]["timing"]["active_display"] == "未启用心跳"
+    assert ok_claim["run"]["timing"]["active_display"] == "尚未开工"

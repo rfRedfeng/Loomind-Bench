@@ -249,6 +249,40 @@ def usage_data(db, cfg, locale=None):
     )
 
 
+def _r6_projections(db, visible):
+    """Read-only collaboration projections for standard components & custom panels (graceful fallback)."""
+    runs, handoffs, tasks = [], [], []
+    try:
+        with db._connect() as conn:
+            has_runs = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='r6_runs'").fetchone()
+            if has_runs:
+                for row in conn.execute(
+                    "SELECT run_id, project_slug, workflow_id, task_id, actor_label, status, liveness, current_action, started_at, expires_at "
+                    "FROM r6_runs WHERE status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline') "
+                    "ORDER BY started_ts DESC LIMIT 20"
+                ).fetchall():
+                    if row["project_slug"] in visible:
+                        runs.append(dict(row))
+            has_hf = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='r6_handoffs'").fetchone()
+            if has_hf:
+                for row in conn.execute(
+                    "SELECT handoff_id, source_project, source_task, target_project, target_task, summary, status, created_at "
+                    "FROM r6_handoffs ORDER BY created_ts DESC LIMIT 20"
+                ).fetchall():
+                    if row["target_project"] in visible and row["source_project"] in visible:
+                        handoffs.append(dict(row))
+            has_tasks = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='r6_tasks'").fetchone()
+            if has_tasks:
+                for row in conn.execute(
+                    "SELECT project_slug, workflow_id, task_id, title, status, due FROM r6_tasks WHERE status!='removed' AND due!='' ORDER BY due ASC LIMIT 20"
+                ).fetchall():
+                    if row["project_slug"] in visible:
+                        tasks.append(dict(row))
+    except Exception:
+        return dict(collab_runs=[], collab_handoffs=[], unified_schedule=[])
+    return dict(collab_runs=runs, collab_handoffs=handoffs, unified_schedule=tasks)
+
+
 def business_data(page_id, db, cfg, locale=None, project_filter=None):
     if page_id == 'usage':
         return usage_data(db, cfg, locale)
@@ -275,7 +309,16 @@ def business_data(page_id, db, cfg, locale=None, project_filter=None):
             full = next((p for p in projects if p['slug'] == focus['slug']), {})
             focus = dict(full, **focus)
         ideas = db.list_ideas()
-        return dict(summary=dict(projects=len(projects), available=len(status['available']), claimed=len(status['claimed']), blocked=len(status['blocked']), ideas=len(ideas), days_left=focus.get('days_left') if focus else None), focus=focus, blocked=status['blocked'], projects=[p for p in projects if not focus or p['slug'] != focus['slug']], recent=recent[:6], ideas=ideas[:4])
+        r6_proj = _r6_projections(db, visible)
+        return dict(
+            summary=dict(projects=len(projects), available=len(status['available']), claimed=len(status['claimed']), blocked=len(status['blocked']), ideas=len(ideas), days_left=focus.get('days_left') if focus else None),
+            focus=focus, blocked=status['blocked'],
+            projects=[p for p in projects if not focus or p['slug'] != focus['slug']],
+            recent=recent[:6], ideas=ideas[:4],
+            collab_runs=r6_proj['collab_runs'],
+            collab_handoffs=r6_proj['collab_handoffs'],
+            unified_schedule=r6_proj['unified_schedule'],
+        )
     if page_id == 'projects':
         return dict(main=[p for p in projects if p.get('is_main')], others=[p for p in projects if not p.get('is_main')])
     if page_id == 'ideas':
@@ -286,7 +329,9 @@ def business_data(page_id, db, cfg, locale=None, project_filter=None):
             items = [item for item in items if not item.get('slug') or item.get('slug') in visible]
         return dict(items=items)
     if page_id == 'calendar':
-        return dict(months=build_calendar_viewmodel(projects, db.get_kv('schedule', {}), locale).get('months', []))
+        r6_proj = _r6_projections(db, visible)
+        return dict(months=build_calendar_viewmodel(projects, db.get_kv('schedule', {}), locale).get('months', []),
+                    unified_schedule=r6_proj['unified_schedule'])
     raise KeyError(page_id)
 
 

@@ -691,6 +691,20 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
         return r6_store
 
     @mcp.tool()
+    def loomind_register(
+        action: str, project_slug: str = "", app: Optional[Dict[str, Any]] = None,
+        workflow: Optional[Dict[str, Any]] = None, bindings: Optional[List[Dict[str, Any]]] = None,
+        registration_id: str = "", request_id: str = "", plan_id: str = "",
+    ) -> Dict[str, Any]:
+        """discover(project_slug), preview(app?, workflow?, bindings?), apply(registration_id, request_id),
+        status(registration_id). Retry apply with the same key after approval. Never accepts deliverables."""
+        from loomind_bench.core.r7_registration import Registration
+        if action not in ("discover", "status"):
+            _require_write()
+        return Registration(_r6(), _builder(), _current_principal(config)).call(
+            action, project_slug, app or {}, workflow or {}, bindings or [], registration_id or plan_id, request_id)
+
+    @mcp.tool()
     def loomind_claim(
         slug: str,
         note: str = "",
@@ -819,17 +833,27 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
         note: str = "",
         by: str = "",
     ) -> Dict[str, Any]:
-        """Manage R6 versioned task DAG workflows (describe, validate, propose, get, patch, export, approve, reject)."""
+        """Register tasks, feature requirements, components and execution gates. describe gives the graph example.
+        preview(graph or workflow_id + expected_revision, changes?) checks layout input without writes.
+        validate, propose new graph or patch existing revision (add_task/add_edge/set_architecture or add/update/remove_component, _link, _feature, _requirement(feature_id,id,set)).
+        Human approve/reject. Read architecture(project_slug, optional workflow_id), get, export.
+        Use loomind_work(action="plan") before claiming. Component links do not impose execution order.
+        """
         svc = _r6()
         principal = _current_principal(config)
         if action == "describe":
             return svc.describe_workflow_tool()
+        if action == "preview":
+            return svc.preview_workflow(project_slug, principal, graph=graph, workflow_id=workflow_id,
+                                        expected_revision=expected_revision, changes=changes, compact=True)
         if action == "validate":
             return svc.validate_workflow(
                 project_slug, principal, input_format=format, diagram=diagram, graph=graph,
                 task_fields=task_fields, edge_fields=edge_fields, title=title,
                 timezone_name=timezone, source_ref=source_ref,
             )
+        if action == "architecture":
+            return svc.project_architecture(project_slug, principal, workflow_id)
         if action in {"get", "export"}:
             return svc.get_workflow(
                 project_slug, workflow_id, principal, revision=revision,
@@ -860,6 +884,17 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
     def loomind_work(
         action: str,
         project_slug: str = "",
+        feature_id: str = "",
+        component_id: str = "",
+        offset: int = 0,
+        compact: bool = False,
+        panels: Optional[Dict[str, Any]] = None,
+        release_after: bool = True,
+        impact: str = "info",
+        changed_by: str = "",
+        occurred_at: str = "",
+        change_seq: Optional[int] = None,
+        expected_revision: Optional[int] = None,
         workflow_id: str = "",
         task_id: str = "",
         run_id: str = "",
@@ -920,17 +955,37 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
         heartbeat_enabled: bool = False,
         by: str = "",
     ) -> Dict[str, Any]:
-        """R6 collaboration tool: inbox, preflight, claim, renew, progress, message, submit, verify, accept, acknowledge, release, changes, resume_pack, discover, reuse, artifacts."""
+        """directory(project_slug), plan(workflow_id, component_id, offset?) for local design. progress(compact=true)
+        for a short receipt. record_change(text,expected_revision,impact=info|input|acceptance,changed_by?,request_id);
+        recheck(text,expected_revision,change_seq,run_id,lease_epoch) after reviewing new inputs.
+        Use plan(project_slug) for the index; add workflow_id for live gates and a conflict-checked
+        parallel_candidates batch, feature_id for all its requirements, or task_id for its component contract.
+        Use loomind_workflow to register tasks. For one task: resume_pack, preflight, then claim with unique
+        instance_id and expected_revision from plan. Only claim_granted=true authorizes work. Pass run_id and lease_epoch for progress(text,
+        next_step), renew, submit(outputs, verification_evidence) or release. Also changes(cursor,panels? from register discover), submit releases unless release_after=false,, message,
+        acknowledge, verify, human accept/return, inbox, discover, reuse and artifacts.
+        """
         svc = _r6()
         principal = _current_principal(config)
         actor = _resolve_actor(by)
 
+        if action == "directory" or (action == "plan" and component_id):
+            return svc.directory(project_slug, principal, workflow_id=workflow_id, component_id=component_id,
+                                 offset=offset, max_bytes=max_bytes)
+        if action == "plan":
+            return svc.work_plan(project_slug, principal, workflow_id=workflow_id, feature_id=feature_id, task_id=task_id)
         if action == "inbox":
             return svc.collaboration_view(principal, project_slug=project_slug)
         if action == "preflight":
             return svc.preflight(project_slug, task_id, principal, workflow_id=workflow_id, instance_id=instance_id)
         if action == "changes":
-            return svc.get_changes(project_slug, principal, cursor=cursor, workflow_id=workflow_id, task_id=task_id, max_bytes=max_bytes)
+            delta = svc.get_changes(project_slug, principal, cursor=cursor, workflow_id=workflow_id, task_id=task_id, max_bytes=max_bytes)
+            if panels is not None and delta.get("ok"):
+                from loomind_bench.core.r7_registration import panel_versions
+                current = panel_versions(svc, _builder(), principal, project_slug)
+                if current != panels:
+                    delta.update(unchanged=False, panels=current, replace_panels=True)
+            return delta
         if action == "resume_pack":
             return svc.task_resume_pack(project_slug, task_id, principal, workflow_id=workflow_id, instance_id=instance_id)
         if action == "discover":
@@ -943,7 +998,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
                 workflow_id=workflow_id, instance_id=instance_id, by=actor,
                 note=note or text, goal=text, eta=eta or "", ttl_min=ttl_min,
                 writes=writes, reads=reads, read_only=read_only,
-                heartbeat_enabled=heartbeat_enabled, request_id=request_id,
+                heartbeat_enabled=heartbeat_enabled, request_id=request_id, expected_revision=expected_revision,
             )
         if action == "renew":
             return svc.renew_task(
@@ -952,13 +1007,24 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
                 lease_epoch=lease_epoch, ttl_min=ttl_min,
                 heartbeat=heartbeat_enabled,
             )
+        if action in ("record_change", "recheck"):
+            return svc.change_basis(project_slug, workflow_id, task_id, principal, action=action, text=text,
+                                    impact=impact, changed_by=changed_by, occurred_at=occurred_at, change_seq=change_seq,
+                                    expected_revision=expected_revision, instance_id=instance_id, run_id=run_id,
+                                    lease_epoch=lease_epoch, request_id=request_id, expected_action=expected_action,
+                                    basis_version=basis_version)
         if action == "progress":
-            return svc.progress_task(
+            receipt = svc.progress_task(
                 project_slug, task_id, text or note, principal,
                 workflow_id=workflow_id, run_id=run_id, instance_id=instance_id,
                 lease_epoch=lease_epoch, next_step=next_step, eta=eta, by=actor,
                 state=state, request_id=request_id,
             )
+            if compact and receipt.get("ok"):
+                run = receipt["run"]
+                return dict(ok=True, cursor=receipt["cursor"], event=receipt["cursor"][1:], duplicate=receipt["duplicate"],
+                            **{k: run[k] for k in ("run_id","lease_epoch","status","input_changed","expires_at")})
+            return receipt
         if action in {"release", "cancel"}:
             return svc.release_task(
                 project_slug, task_id, principal,
@@ -983,7 +1049,7 @@ def create_mcp_server(db: LoomindDB, config: SiteConfig, builder: Any = None, pr
                 lease_epoch=lease_epoch, summary=text or note, outputs=outputs,
                 artifacts=artifacts, verification_evidence=verification_evidence,
                 mark_verified=mark_verified, untested=untested, risks=risks,
-                next_action=next_step or "", by=actor, request_id=request_id,
+                next_action=next_step or "", by=actor, request_id=request_id, release_after=release_after,
             )
         if action == "verify":
             return svc.verify_submission(submission_id, principal, evidence=verification_evidence or text or note, by=actor)

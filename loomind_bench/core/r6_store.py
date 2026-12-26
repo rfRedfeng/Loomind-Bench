@@ -38,8 +38,8 @@ BUDGET_START_PACK_BYTES = 6144
 BUDGET_UNCHANGED_BYTES = 512
 BUDGET_CHANGES_BYTES = 2048
 
-ACTIVE_RUN_STATES = ("working", "waiting_human", "waiting_dependency", "paused", "offline")
-MUTEX_HOLDING_STATES = ("working", "waiting_human", "waiting_dependency", "paused", "offline")
+ACTIVE_RUN_STATES = ("claimed", "working", "waiting_human", "waiting_dependency", "paused", "offline")
+MUTEX_HOLDING_STATES = ("claimed", "working", "waiting_human", "waiting_dependency", "paused", "offline")
 WAIT_STATES = ("waiting_human", "waiting_dependency", "paused", "offline")
 
 
@@ -107,7 +107,7 @@ def has_active_task_runs(conn: sqlite3.Connection, project_slug: str, now_ts: fl
         return None
     row = conn.execute(
         "SELECT run_id, task_id, workflow_id, actor_label, instance_id, expires_at "
-        "FROM r6_runs WHERE project_slug=? AND status IN ('working','waiting_human','waiting_dependency','paused','offline') "
+        "FROM r6_runs WHERE project_slug=? AND status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline') "
         "AND expires_at>? ORDER BY started_ts DESC LIMIT 1",
         (project_slug, now_ts),
     ).fetchone()
@@ -134,6 +134,23 @@ class R6Store:
                     value TEXT NOT NULL
                 );
 
+                CREATE TABLE IF NOT EXISTS r7_reviews (
+                    project_slug TEXT, workflow_id TEXT, task_id TEXT, change_seq INTEGER NOT NULL,
+                    PRIMARY KEY(project_slug, workflow_id, task_id)
+                );
+                CREATE TABLE IF NOT EXISTS r7_delegations (
+                    project_slug TEXT, agent TEXT, granted_by TEXT NOT NULL,
+                    PRIMARY KEY(project_slug, agent)
+                );
+                CREATE TABLE IF NOT EXISTS r7_registrations (
+                    id TEXT PRIMARY KEY, principal TEXT NOT NULL, project_slug TEXT NOT NULL,
+                    request_id TEXT, digest TEXT NOT NULL, payload TEXT NOT NULL, receipt TEXT NOT NULL,
+                    expires REAL NOT NULL, UNIQUE(principal,request_id)
+                );
+                CREATE TABLE IF NOT EXISTS r7_bindings (
+                    app_id TEXT, id TEXT, project_slug TEXT NOT NULL, workflow_id TEXT NOT NULL,
+                    config TEXT NOT NULL, registration_id TEXT NOT NULL, PRIMARY KEY(app_id,id)
+                );
                 CREATE TABLE IF NOT EXISTS r6_receipts (
                     principal_id TEXT NOT NULL,
                     instance_id TEXT NOT NULL,
@@ -472,6 +489,8 @@ class R6Store:
                 "INSERT OR IGNORE INTO r6_meta(key, value) VALUES('auth_version', '1')"
             )
 
+            conn.execute("INSERT OR IGNORE INTO r6_meta(key,value) VALUES('server_id',?)", (uuid.uuid4().hex,))
+
     # ── Authorization helpers ───────────────────────────────────────────
 
     def auth_version(self) -> str:
@@ -540,7 +559,9 @@ class R6Store:
         if kind == "agent":
             return False
         if self.r5 is not None:
-            return bool(self.r5.can(principal, project_slug, action if action in {"accept", "review", "manage"} else "review"))
+            if action not in {"accept", "approve_workflow", "review", "manage"}:
+                return False
+            return bool(self.r5.can(principal, project_slug, action))
         perms = getattr(principal, "permissions", frozenset())
         return kind in {"human", "service"} and ("admin" in perms or "write" in perms)
 
@@ -638,7 +659,7 @@ class R6Store:
         """Mark expired runs as expired without unlocking downstream tasks."""
         expired_rows = conn.execute(
             "SELECT run_id, project_slug, workflow_id, task_id, lease_epoch, actor_label, instance_id, expires_at "
-            "FROM r6_runs WHERE status IN ('working','waiting_human','waiting_dependency','paused','offline') "
+            "FROM r6_runs WHERE status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline') "
             "AND expires_at <= ?",
             (now_ts,),
         ).fetchall()
@@ -704,28 +725,75 @@ class R6Store:
         claimed_elapsed_sec = max(0, int((float(run_row["ended_ts"]) if run_row["ended_ts"] else now_ts) - started_ts))
         hb_enabled = bool(run_row["heartbeat_enabled"])
         last_hb = float(run_row["last_heartbeat_ts"] or 0.0)
+        last_report_ts = float(run_row["last_report_ts"] or started_ts)
+        last_report_ago = max(0, int(now_ts - last_report_ts))
         liveness = run_row["liveness"]
+        stale_threshold = HEARTBEAT_INTERVAL_SEC * HEARTBEAT_MISS_THRESHOLD
+        state_reason = ""
+        display_state = "open"
+
+        if status in WAIT_STATES:
+            state_reason = status
+
         if status in ACTIVE_RUN_STATES and expires_at > now_ts:
-            if hb_enabled and last_hb > 0 and (now_ts - last_hb) >= HEARTBEAT_INTERVAL_SEC * HEARTBEAT_MISS_THRESHOLD:
+            if status == "offline":
                 liveness = "unknown"
-            elif not hb_enabled and liveness == "live":
+                display_state = "unknown"
+                state_reason = "offline"
+            elif status == "claimed":
+                liveness = "claimed"
+                display_state = "claimed"
+                state_reason = state_reason or "awaiting_start"
+            elif hb_enabled and last_hb > 0 and (now_ts - last_hb) >= stale_threshold:
+                liveness = "unknown"
+                display_state = "unknown"
+                state_reason = "stale_heartbeat"
+            elif not hb_enabled and status == "working" and last_hb <= 0:
                 liveness = "unmonitored"
+                display_state = "unknown" if last_report_ago >= stale_threshold else "working"
+                if display_state == "unknown":
+                    state_reason = "unmonitored_idle"
+            elif status == "working":
+                liveness = "live"
+                display_state = "working"
+            else:
+                if hb_enabled and last_hb > 0 and (now_ts - last_hb) >= stale_threshold:
+                    liveness = "unknown"
+                    display_state = "unknown"
+                else:
+                    display_state = "working" if (active_sec > 0 or last_hb > 0) else "claimed"
         elif expires_at <= now_ts and status in ACTIVE_RUN_STATES:
             liveness = "expired"
+            display_state = "unknown"
+            state_reason = "lease_expired"
+        elif status == "expired":
+            display_state = "unknown"
+            state_reason = "lease_expired"
+        else:
+            display_state = "open"
+
+        if status == "claimed":
+            active_display = "尚未开工"
+        elif hb_enabled:
+            active_display = _format_duration_zh(int(round(active_sec)))
+        else:
+            active_display = "未启用心跳"
 
         return {
             "claimed_elapsed_seconds": claimed_elapsed_sec,
             "claimed_display": f"已领取 {claimed_elapsed_sec // 60} 分" if claimed_elapsed_sec >= 60 else f"已领取 {claimed_elapsed_sec} 秒",
             "active_seconds": int(round(active_sec)) if hb_enabled else 0,
-            "active_display": _format_duration_zh(int(round(active_sec))) if (hb_enabled and intervals) else "未启用心跳",
+            "active_display": active_display,
             "waiting_human_seconds": int(round(wait_human_sec)),
             "waiting_dependency_seconds": int(round(wait_dep_sec)),
             "paused_seconds": int(round(paused_sec)),
             "offline_seconds": int(round(offline_sec)),
             "liveness": liveness,
+            "display_state": display_state,
+            "state_reason": state_reason,
             "heartbeat_enabled": hb_enabled,
             "last_report_at": run_row["last_report_at"],
-            "last_report_ago_seconds": max(0, int(now_ts - float(run_row["last_report_ts"] or started_ts))),
+            "last_report_ago_seconds": last_report_ago,
             "lease_remaining_seconds": max(0, int(expires_at - now_ts)) if status in ACTIVE_RUN_STATES else 0,
         }
 
@@ -743,6 +811,8 @@ class R6Store:
             "lease_epoch": int(row["lease_epoch"]),
             "status": row["status"],
             "liveness": timing["liveness"],
+            "display_state": timing["display_state"],
+            "state_reason": timing["state_reason"],
             "goal": row["goal"],
             "current_action": row["current_action"],
             "next_step": row["next_step"],
@@ -934,10 +1004,80 @@ class R6Store:
             "formats": ["graph", "mermaid"],
             "mermaid_header": ["flowchart LR", "flowchart TD"],
             "limits": {"max_nodes": 100, "max_edges": 300, "max_input_bytes": MAX_INPUT_BYTES},
-            "actions": ["describe", "validate", "propose", "get", "patch", "export", "approve", "reject"],
+            "actions": ["describe", "validate", "preview", "propose", "get", "architecture", "patch", "export", "approve", "reject"],
+            "rendering": "No layout fields needed. preview(graph) or preview(workflow_id, expected_revision, changes) is read-only. Optional graph.activity [{task,state:'running',by,action,minutes}] simulates execution only. For real activity use loomind_work; poll changes(cursor) instead of resending a graph.",
             "requires_values": ["submitted", "verified", "accepted"],
-            "patch_ops": ["add_task", "update_task", "remove_task", "add_edge", "update_edge", "remove_edge"],
+            "patch_ops": ["add_task", "update_task", "remove_task", "add_edge", "update_edge", "remove_edge", "set_architecture",
+                          *[f"{op}_{kind}" for kind in ("component","feature","requirement","link")
+                            for op in ("add","update","remove")]],
+            "partial_change": {"op":"update_requirement","feature_id":"version","id":"R1","set":{"text":"显示发布日期"}},
+            "registration": "propose graph for a new workflow, patch add_task/add_edge/set_architecture with expected_revision for changes. Human approval publishes the draft.",
+            "graph_example": {
+                "tasks": [{"id": "A", "title": "接口", "writes": ["repo:app/api"], "outputs": ["spec"], "acceptance": "返回版本号"},
+                          {"id": "B", "title": "客户端", "writes": ["repo:app/ui"], "acceptance": "显示版本号"}],
+                "edges": [{"from": "A", "to": "B", "requires": "verified", "outputs": ["spec"]}],
+                "architecture": {
+                    "components": [{"id": "UI", "title": "客户端", "layer": "应用", "description": "呈现版本", "tasks": ["B"]},
+                                   {"id": "API", "title": "接口", "layer": "服务", "description": "查询版本", "tasks": ["A"]}],
+                    "links": [{"from": "UI", "to": "API", "label": "GET /version"}],
+                    "features": [{"id": "version", "title": "查看版本", "requirements": [
+                        {"id": "R1", "text": "显示服务器返回的准确版本", "tasks": ["A", "B"]}]}],
+                },
+            },
+            "semantics": "Only edges enforce order. Links describe runtime relationships and may cycle. Empty requirement tasks = unassigned. Declare all reads/writes.",
+            "work": "loomind_work plan(project_slug, workflow_id?, feature_id? or task_id?) → resume_pack → preflight → claim → progress/renew → submit. Never write before claim_granted=true.",
         }
+
+    def preview_workflow(
+        self, project_slug: str, principal: Any, *, graph: Optional[dict] = None,
+        workflow_id: str = "", expected_revision: int = 0, changes: Optional[list] = None,
+        compact: bool = False,
+    ) -> dict:
+        """Rehearse input using the same graph and patch validators as publication."""
+        from .workflow_preview import simulate
+
+        try:
+            with self.db._connect() as conn:
+                self._require_project(conn, project_slug, principal, "read")
+                if graph is None:
+                    graph = self._current_graph_dict(conn, project_slug, workflow_id)
+                    row = conn.execute("SELECT current_revision FROM r6_workflows WHERE project_slug=? AND workflow_id=?",
+                                       (project_slug, workflow_id)).fetchone()
+                    if not graph or not row:
+                        raise R6Error("workflow_not_found", 404, "工作流不存在")
+                    if expected_revision != row["current_revision"]:
+                        raise R6Error("revision_conflict", 409, "工作流版本已变化，请重新读取")
+                if not isinstance(graph, dict) or (changes is not None and not isinstance(changes, list)):
+                    raise WorkflowError("invalid_graph", "graph 需要对象，changes 需要数组")
+                if measure_utf8_bytes([graph, changes]) > MAX_INPUT_BYTES:
+                    raise WorkflowError("input_too_large", "预览输入超过 256 KiB")
+                base = validate_workflow_graph(graph, allow_incomplete=True)
+                ops, updates = [], []
+                for ch in changes or []:
+                    if isinstance(ch, dict) and ch.get("op") == "activity":
+                        updates.append({k: v for k, v in ch.items() if k != "op"})
+                    else:
+                        ops.append(ch)
+                if ops:
+                    patched, diff = apply_patch_changes(base["graph"], ops)
+                    base = validate_workflow_graph(patched, allow_incomplete=True)
+                normalized = base["graph"]
+                self._validate_cross_project_refs(conn, normalized, principal)
+                activity = graph.get("activity", [])
+                if ops and isinstance(activity, list):
+                    activity = [a for a in activity if not isinstance(a, dict) or a.get("task") not in diff["removed_tasks"]]
+                records, gates = simulate(normalized, activity, updates)
+                result = {"ok": True, "preview_only": True, "summary": base["summary"],
+                          "incomplete_fields": base["incomplete_fields"],
+                          "unmet_edges": sum(not g["met"] for g in gates)}
+                if not compact:
+                    result.update(graph={**normalized, "activity": records}, gates=gates,
+                                  mermaid=export_mermaid_flowchart(normalized, normalized["direction"]))
+                return result
+        except (WorkflowError, R6Error) as exc:
+            return exc.as_dict()
+        except (TypeError, ValueError, KeyError):
+            return WorkflowError("invalid_graph", "请检查任务、依赖与变更的字段类型").as_dict()
 
     def validate_workflow(
         self, project_slug: str, principal: Any, *,
@@ -1026,7 +1166,7 @@ class R6Store:
                 active_ids = [
                     r["task_id"] for r in conn.execute(
                         "SELECT DISTINCT task_id FROM r6_runs WHERE project_slug=? AND workflow_id=? "
-                        "AND status IN ('working','waiting_human','waiting_dependency','paused','offline') AND expires_at>?",
+                        "AND status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline') AND expires_at>?",
                         (project_slug, wf_id, now_ts),
                     )
                 ]
@@ -1124,13 +1264,15 @@ class R6Store:
                                   current_revision=cur_rev)
                 old_graph = self._current_graph_dict(conn, project_slug, wf_id) or {"tasks": [], "edges": []}
                 patched_raw, _ = apply_patch_changes(old_graph, changes)
+                if measure_utf8_bytes(patched_raw) > MAX_INPUT_BYTES:
+                    raise R6Error("input_too_large", 422, "修改后工作流超出大小限制")
                 validated = validate_workflow_graph(patched_raw, allow_incomplete=True)
                 self._validate_cross_project_refs(conn, validated["graph"], principal)
 
                 active_ids = [
                     r["task_id"] for r in conn.execute(
                         "SELECT DISTINCT task_id FROM r6_runs WHERE project_slug=? AND workflow_id=? "
-                        "AND status IN ('working','waiting_human','waiting_dependency','paused','offline') AND expires_at>?",
+                        "AND status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline') AND expires_at>?",
                         (project_slug, wf_id, now_ts),
                     )
                 ]
@@ -1164,7 +1306,7 @@ class R6Store:
                     "duplicate": False,
                 }
                 if auto_approve:
-                    if not self.is_human_approver(principal, project_slug, "review"):
+                    if not self.is_human_approver(principal, project_slug, "approve_workflow"):
                         raise R6Error("human_approval_required", 403, "受限 Agent 不能直接批准并发布工作流变更")
                     if validated["incomplete_fields"]:
                         raise R6Error("draft_incomplete", 422, "草案仍有缺项，无法直接发布",
@@ -1187,6 +1329,15 @@ class R6Store:
                 raise
         self.db._publish("r6_workflow", {"project_slug": project_slug, "workflow_id": wf_id, "draft_id": draft_id})
         return result
+
+    def _require_recheck(self, conn, project, workflow, task, reason, iso):
+        key = (project, workflow, task)
+        seq = self._append_event(conn, *key, "basis_changed", reason, now_iso=iso)
+        conn.execute("INSERT OR REPLACE INTO r7_reviews VALUES(?,?,?,?)", (*key, seq))
+        conn.execute("UPDATE r6_tasks SET needs_recheck=1,recheck_reason=?,updated_at=? "
+                     "WHERE project_slug=? AND workflow_id=? AND task_id=?", (reason[:300], iso, *key))
+        conn.execute("UPDATE r6_runs SET input_changed=1,input_changed_reason=?,updated_at=? "
+                     "WHERE project_slug=? AND workflow_id=? AND task_id=? AND ended_at=''", (reason[:300], iso, *key))
 
     def _publish_draft_locked(
         self, conn: sqlite3.Connection, draft_id: str, approver_pid: str, approver_label: str,
@@ -1218,7 +1369,7 @@ class R6Store:
         old_graph = self._current_graph_dict(conn, project_slug, wf_id)
         active_rows = conn.execute(
             "SELECT run_id, task_id FROM r6_runs WHERE project_slug=? AND workflow_id=? "
-            "AND status IN ('working','waiting_human','waiting_dependency','paused','offline') AND expires_at>?",
+            "AND status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline') AND expires_at>?",
             (project_slug, wf_id, now_ts),
         ).fetchall()
         active_task_ids = {r["task_id"] for r in active_rows}
@@ -1314,10 +1465,8 @@ class R6Store:
         impacted_set = set(diff["impacted_runs"])
         for row in active_rows:
             if row["task_id"] in impacted_set:
-                conn.execute(
-                    "UPDATE r6_runs SET input_changed=1, input_changed_reason=?, updated_at=? WHERE run_id=?",
-                    (f"工作流已发布至版本 {next_rev}，本任务定义或前置条件已变动", now_iso, row["run_id"]),
-                )
+                self._require_recheck(conn, project_slug, wf_id, row["task_id"],
+                                      f"工作流已发布至版本 {next_rev}，本任务定义或前置条件已变动", now_iso)
 
         conn.execute(
             "UPDATE r6_workflow_drafts SET status='approved', reviewed_by=?, review_note=?, updated_at=? WHERE draft_id=?",
@@ -1353,8 +1502,10 @@ class R6Store:
                 if draft is None:
                     raise R6Error("draft_not_found", 404, "草案不存在")
                 self._require_project(conn, draft["project_slug"], principal, "read")
-                if not self.is_human_approver(principal, draft["project_slug"], "review"):
+                if not self.is_human_approver(principal, draft["project_slug"], "approve_workflow"):
                     raise R6Error("human_approval_required", 403, "需要有权人工确认后才能发布工作流")
+                doc = conn.execute("SELECT graph_json FROM r6_workflow_drafts WHERE draft_id=?", (draft_id,)).fetchone()
+                self._validate_cross_project_refs(conn, _json_load(doc[0], {}), principal)
                 pub = self._publish_draft_locked(conn, draft_id, pid, actor, note, now_ts, now_iso)
                 conn.execute("COMMIT")
             except R6Error as exc:
@@ -1377,7 +1528,7 @@ class R6Store:
                 if draft is None:
                     raise R6Error("draft_not_found", 404, "草案不存在")
                 self._require_project(conn, draft["project_slug"], principal, "read")
-                if not self.is_human_approver(principal, draft["project_slug"], "review"):
+                if not self.is_human_approver(principal, draft["project_slug"], "approve_workflow"):
                     raise R6Error("human_approval_required", 403, "需要有权人工确认")
                 conn.execute(
                     "UPDATE r6_workflow_drafts SET status='rejected', reviewed_by=?, review_note=?, updated_at=? WHERE draft_id=?",
@@ -1411,6 +1562,8 @@ class R6Store:
             if ver is not None:
                 graph = _json_load(ver["graph_json"], {})
                 mermaid_text = ver["mermaid"] or export_mermaid_flowchart(graph, graph.get("direction", "LR"))
+            elif target_rev != int(wf["current_revision"]):
+                return R6Error("revision_not_found", 404, "没有这个历史版本").as_dict()
             else:
                 graph = self._current_graph_dict(conn, project_slug, workflow_id) or {"tasks": [], "edges": []}
                 mermaid_text = export_mermaid_flowchart(graph, graph.get("direction", "LR"))
@@ -1490,12 +1643,37 @@ class R6Store:
                 avail.append({"key": out_key, "ref": val})
         return (len(missing) == 0), missing, avail
 
+    def _task_gates(self, conn: sqlite3.Connection, project_slug: str, workflow_id: str, task_id: str,
+                    available_inputs: Optional[List[dict]] = None) -> List[dict]:
+        gates = []
+        for edge in conn.execute(
+            "SELECT * FROM r6_edges WHERE project_slug=? AND workflow_id=? AND to_task=? ORDER BY from_task",
+            (project_slug, workflow_id, task_id),
+        ):
+            met, missing, available = self._edge_satisfaction(conn, project_slug, workflow_id, edge)
+            if met and available_inputs is not None:
+                available_inputs.extend(available)
+            gates.append({"from": edge["from_task"], "requires": edge["requires"],
+                          "outputs": _json_load(edge["outputs_json"], []), "met": met, "missing": missing})
+        return gates
+
+    def _preflight_with_gates(self, conn: sqlite3.Connection, project_slug: str, workflow_id: str,
+                              task_id: str, principal: Any, instance_id: str, now_ts: float) -> Dict[str, Any]:
+        # Report every gate even if a decision or external input blocks the task first.
+        inputs: List[dict] = []
+        gates = self._task_gates(conn, project_slug, workflow_id, task_id, inputs)
+        result = self._preflight_locked(conn, project_slug, workflow_id, task_id, principal, instance_id,
+                                        now_ts, checked_dependencies=(gates, inputs))
+        result["prerequisites"] = gates
+        return result
+
     def _preflight_locked(
         self, conn: sqlite3.Connection, project_slug: str, workflow_id: str, task_id: str,
         principal: Any, instance_id: str, now_ts: float, *,
         req_writes: Optional[Sequence[str]] = None,
         req_reads: Optional[Sequence[str]] = None,
         req_read_only: Optional[bool] = None,
+        checked_dependencies: Optional[Tuple[List[dict], List[dict]]] = None,
     ) -> Dict[str, Any]:
         task = conn.execute(
             "SELECT * FROM r6_tasks WHERE project_slug=? AND workflow_id=? AND task_id=?",
@@ -1505,8 +1683,8 @@ class R6Store:
             raise R6Error("task_not_found", 404, f"任务 {task_id} 不存在")
 
         # Check project-level exclusive claim (bidirectional mutex!)
-        conn.execute("DELETE FROM claims WHERE expires_at<=?", (now_ts,))
-        proj_claim = conn.execute("SELECT * FROM claims WHERE slug=?", (project_slug,)).fetchone()
+        proj_claim = conn.execute("SELECT * FROM claims WHERE slug=? AND expires_at>?",
+                                  (project_slug, now_ts)).fetchone()
         if proj_claim is not None:
             return {
                 "state": "conflict",
@@ -1569,20 +1747,17 @@ class R6Store:
                 }
 
         # Check incoming DAG dependencies
-        incoming = conn.execute(
-            "SELECT * FROM r6_edges WHERE project_slug=? AND workflow_id=? AND to_task=?",
-            (project_slug, workflow_id, task_id),
-        ).fetchall()
+        if checked_dependencies is None:
+            available_inputs: List[dict] = []
+            incoming = self._task_gates(conn, project_slug, workflow_id, task_id, available_inputs)
+        else:
+            incoming, available_inputs = checked_dependencies
         missing_all: List[str] = []
         waiting_from: List[str] = []
-        available_inputs: List[Dict[str, Any]] = []
         for edge in incoming:
-            sat, missing, avail = self._edge_satisfaction(conn, project_slug, workflow_id, edge)
-            if not sat:
-                waiting_from.append(edge["from_task"])
-                missing_all.extend(missing)
-            else:
-                available_inputs.extend(avail)
+            if not edge["met"]:
+                waiting_from.append(edge["from"])
+                missing_all.extend(edge["missing"])
         if waiting_from:
             return {
                 "state": "waiting_dependency",
@@ -1593,6 +1768,12 @@ class R6Store:
                 "missing": missing_all,
                 "claim_granted": False,
             }
+
+        pending = conn.execute("SELECT change_seq FROM r7_reviews WHERE project_slug=? AND workflow_id=? AND task_id=?",
+                               (project_slug, workflow_id, task_id)).fetchone()
+        if pending:
+            return {"state": "review", "reason": "review_required", "change_seq": pending[0],
+                    "claim_granted": False, "message": task["recheck_reason"]}
 
         # Check scope declaration completeness
         writes = [normalize_scope(s) for s in (req_writes if req_writes is not None else _json_load(task["writes_json"], [])) if normalize_scope(s)]
@@ -1608,9 +1789,18 @@ class R6Store:
                 "message": "任务尚未声明读写范围，请补齐后再领取",
             }
 
+        # A claim may not silently drop or replace the reviewed resource boundaries.
+        if workflow_id != ADHOC_WORKFLOW_ID and task["scope_status"] == "declared" and (
+            set(writes) != set(_json_load(task["writes_json"], []))
+            or set(reads) != set(_json_load(task["reads_json"], []))
+            or read_only != bool(task["read_only"])
+        ):
+            return {"state": "needs_scope", "reason": "scope_mismatch", "claim_granted": False,
+                    "message": "读写范围与已发布任务不符，请按原范围领取或先提交修改草案"}
+
         # Check active runs for same task OR overlapping resource scope (even across projects!)
         active_runs = conn.execute(
-            "SELECT * FROM r6_runs WHERE status IN ('working','waiting_human','waiting_dependency','paused','offline') "
+            "SELECT * FROM r6_runs WHERE status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline') "
             "AND expires_at > ?",
             (now_ts,),
         ).fetchall()
@@ -1698,7 +1888,7 @@ class R6Store:
             try:
                 self._require_project(conn, project_slug, principal, "read")
                 wf_id, _ = self._locate_task(conn, project_slug, task_id, workflow_id)
-                res = self._preflight_locked(conn, project_slug, wf_id, task_id, principal, inst, ts)
+                res = self._preflight_with_gates(conn, project_slug, wf_id, task_id, principal, inst, ts)
                 cursor_row = conn.execute("SELECT COALESCE(MAX(seq), 0) AS c FROM r6_task_events WHERE project_slug=?", (project_slug,)).fetchone()
                 res["cursor"] = f"c{int(cursor_row['c'])}"
                 res["ok"] = True
@@ -1714,8 +1904,8 @@ class R6Store:
         note: str = "", goal: str = "", eta: str = "", ttl_min: int = DEFAULT_LEASE_MIN,
         writes: Optional[Sequence[str]] = None, reads: Optional[Sequence[str]] = None,
         read_only: Optional[bool] = None, instruction_id: str = "",
-        rework_of_run_id: str = "", heartbeat_enabled: bool = False,
-        request_id: str = "", now_ts: Optional[float] = None,
+        rework_of_run_id: str = "", heartbeat_enabled: bool = False, expected_revision: Optional[int] = None,
+        request_id: str = "", now_ts: Optional[float] = None, takeover_run: str = "",
     ) -> Dict[str, Any]:
         """Atomically re-verify prerequisites & scopes and claim a task (creating a new run/epoch)."""
         ts = now_ts if now_ts is not None else time.time()
@@ -1725,7 +1915,8 @@ class R6Store:
         actor = self._actor_label(principal, by)
         ttl = max(1, min(240, int(ttl_min or DEFAULT_LEASE_MIN)))
         req_hash = _sha256({
-            "op": "claim", "project": project_slug, "wf": workflow_id, "task": task_id,
+            "op": "claim", **({"takeover": takeover_run} if takeover_run else {}), "project": project_slug, "wf": workflow_id, "task": task_id,
+            **({"expected_revision": expected_revision} if expected_revision is not None else {}),
             "note": note, "goal": goal, "ttl": ttl, "writes": list(writes or []),
             "reads": list(reads or []), "read_only": read_only,
         })
@@ -1740,18 +1931,34 @@ class R6Store:
                     return prior
                 self._expire_runs(conn, ts, iso)
                 wf_id, task = self._locate_task(conn, project_slug, task_id, workflow_id, create_adhoc=True, now_iso=iso)
+                if expected_revision is not None and task["workflow_revision"] != expected_revision:
+                    raise R6Error("revision_conflict", 409, "工作流已更新，请重新读取计划与交接包",
+                                  current_revision=task["workflow_revision"], claim_granted=False)
+                if takeover_run:
+                    if not self.is_human_approver(principal, project_slug, "approve_workflow") or not note.strip():
+                        raise R6Error("forbidden", 403, "需要有权用户填写接手原因")
+                    old = conn.execute("SELECT * FROM r6_runs WHERE run_id=? AND project_slug=? AND workflow_id=? AND task_id=?",
+                                       (takeover_run, project_slug, wf_id, task_id)).fetchone()
+                    if not old or old["status"] not in ACTIVE_RUN_STATES or old["expires_at"] <= ts:
+                        raise R6Error("run_closed", 409, "原执行已结束，请刷新")
+                    conn.execute("UPDATE r6_run_intervals SET end_ts=? WHERE run_id=? AND end_ts IS NULL", (ts, takeover_run))
+                    conn.execute("UPDATE r6_runs SET status='override_released',liveness='ended',ended_at=?,ended_ts=?,"
+                                 "updated_at=?,recovery_note=? WHERE run_id=?", (iso, ts, iso, note[:500], takeover_run))
+                    self._append_event(conn, project_slug, wf_id, task_id, "takeover", note,
+                                       run_id=takeover_run, actor_principal=pid, actor_label=self._actor_label(principal),
+                                       detail={"previous": old["principal_id"]})
                 check = self._preflight_locked(
                     conn, project_slug, wf_id, task["task_id"], principal, inst, ts,
                     req_writes=writes, req_reads=reads, req_read_only=read_only,
                 )
                 if check["state"] != "ready":
-                    conn.execute("COMMIT")
+                    conn.execute("ROLLBACK" if takeover_run else "COMMIT")
                     return {"ok": False, "status": 409, **check}
 
                 # Check if same (principal_id, instance_id) already holds this task => renew
                 existing = conn.execute(
                     "SELECT * FROM r6_runs WHERE project_slug=? AND workflow_id=? AND task_id=? "
-                    "AND status IN ('working','waiting_human','waiting_dependency','paused','offline') "
+                    "AND status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline') "
                     "AND expires_at > ? AND principal_id=? AND instance_id=? LIMIT 1",
                     (project_slug, wf_id, task["task_id"], ts, pid, inst),
                 ).fetchone()
@@ -1759,8 +1966,9 @@ class R6Store:
                 if existing is not None:
                     conn.execute(
                         "UPDATE r6_runs SET expires_at=?, last_report_ts=?, last_report_at=?, "
-                        "last_heartbeat_ts=?, liveness='live', updated_at=?, actor_label=? WHERE run_id=?",
+                        "last_heartbeat_ts=?, liveness=?, updated_at=?, actor_label=? WHERE run_id=?",
                         (expires_at, ts, iso, ts if heartbeat_enabled else existing["last_heartbeat_ts"],
+                         "claimed" if existing["status"] == "claimed" else ("live" if heartbeat_enabled else existing["liveness"]),
                          iso, actor, existing["run_id"]),
                     )
                     refreshed = conn.execute("SELECT * FROM r6_runs WHERE run_id=?", (existing["run_id"],)).fetchone()
@@ -1795,25 +2003,25 @@ class R6Store:
                     "WHERE project_slug=? AND workflow_id=? AND task_id=?",
                     (next_epoch, iso, project_slug, wf_id, task["task_id"]),
                 )
+                # Strict separation: claiming a task MUST NOT be equated with actively working.
                 conn.execute(
                     "INSERT INTO r6_runs(run_id, project_slug, workflow_id, task_id, workflow_revision, principal_id, "
                     "instance_id, actor_label, lease_epoch, status, liveness, goal, current_action, next_step, "
                     "basis_ref_json, eta, writes_json, reads_json, read_only, instruction_id, rework_of_run_id, "
                     "heartbeat_enabled, last_heartbeat_ts, last_report_ts, last_report_at, started_at, started_ts, "
                     "expires_at, updated_at) "
-                    "VALUES(?,?,?,?,?,?,?,?,?, 'working', ?, ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "VALUES(?,?,?,?,?,?,?,?,?, 'claimed', 'claimed', ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (run_id, project_slug, wf_id, task["task_id"], int(task["workflow_revision"]),
                      pid, inst, actor, next_epoch,
-                     "live" if heartbeat_enabled else "unmonitored",
-                     final_goal, (note or "开始执行").strip()[:300], "",
+                     final_goal, (note or "已领取，尚未上报开始执行").strip()[:300], "",
                      _canonical_json(basis_ref), eta,
                      _canonical_json(check["writes"]), _canonical_json(check["reads"]),
                      int(bool(check["read_only"])), instruction_id, eff_rework,
-                     int(bool(heartbeat_enabled)), ts if heartbeat_enabled else 0.0,
+                     int(bool(heartbeat_enabled)), 0.0,
                      ts, iso, iso, ts, expires_at, iso),
                 )
                 conn.execute(
-                    "INSERT INTO r6_run_intervals(run_id, kind, start_ts, note) VALUES(?, 'working', ?, 'claim')",
+                    "INSERT INTO r6_run_intervals(run_id, kind, start_ts, note) VALUES(?, 'claimed', ?, 'claim')",
                     (run_id, ts),
                 )
                 seq = self._append_event(
@@ -1860,15 +2068,17 @@ class R6Store:
             wf_id, task = self._locate_task(conn, project_slug, task_id, workflow_id)
             row = conn.execute(
                 "SELECT * FROM r6_runs WHERE project_slug=? AND workflow_id=? AND task_id=? "
-                "AND status IN ('working','waiting_human','waiting_dependency','paused','offline') "
+                "AND status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline') "
                 "ORDER BY lease_epoch DESC LIMIT 1",
                 (project_slug, wf_id, task["task_id"]),
             ).fetchone()
         if row is None:
             raise R6Error("not_claimed", 409, "当前任务没有活动执行")
+        if (task_id and row["task_id"] != task_id) or (workflow_id and row["workflow_id"] != workflow_id):
+            raise R6Error("run_mismatch", 409, "执行与任务不匹配")
         if not allow_expired and float(row["expires_at"]) <= now_ts:
             raise R6Error("lease_expired", 409, "执行租期已过期，请重新领取")
-        if not allow_expired and row["status"] not in ACTIVE_RUN_STATES:
+        if row["status"] not in ACTIVE_RUN_STATES:
             raise R6Error("run_closed", 409, f"执行已结束（状态: {row['status']}）")
         if lease_epoch is not None and int(row["lease_epoch"]) != int(lease_epoch):
             raise R6Error("stale_epoch", 409, f"执行代次已过期（请求 {lease_epoch}，当前 {row['lease_epoch']}）")
@@ -1942,20 +2152,25 @@ class R6Store:
                 run = self._require_owned_run(conn, project_slug, task_id, principal, inst,
                                               workflow_id=workflow_id, run_id=run_id, lease_epoch=lease_epoch, now_ts=ts)
                 old_state = run["status"]
-                new_state = state or old_state
+                new_state = state if state is not None else ("working" if old_state == "claimed" else old_state)
                 if new_state != old_state:
                     conn.execute("UPDATE r6_run_intervals SET end_ts=? WHERE run_id=? AND end_ts IS NULL", (ts, run["run_id"]))
                     conn.execute("INSERT INTO r6_run_intervals(run_id, kind, start_ts, note) VALUES(?,?,?,?)",
                                  (run["run_id"], new_state, ts, clean_text[:120]))
 
+                next_liveness = (
+                    "live" if new_state == "working"
+                    else ("claimed" if new_state == "claimed"
+                          else ("unknown" if new_state == "offline" else run["liveness"]))
+                )
                 conn.execute(
                     "UPDATE r6_runs SET status=?, current_action=?, next_step=?, eta=?, last_report_ts=?, "
                     "last_report_at=?, last_heartbeat_ts=?, liveness=?, updated_at=? WHERE run_id=?",
                     (new_state, clean_text,
                      (next_step.strip()[:300] if isinstance(next_step, str) else run["next_step"]),
                      (eta.strip()[:80] if isinstance(eta, str) else run["eta"]),
-                     ts, iso, ts if run["heartbeat_enabled"] else run["last_heartbeat_ts"],
-                     "live" if run["heartbeat_enabled"] else run["liveness"],
+                     ts, iso, ts if new_state == "working" else run["last_heartbeat_ts"],
+                     next_liveness,
                      iso, run["run_id"]),
                 )
                 seq = self._append_event(
@@ -2012,7 +2227,7 @@ class R6Store:
                         wf_id, task = self._locate_task(conn, project_slug, task_id, workflow_id)
                         run = conn.execute(
                             "SELECT * FROM r6_runs WHERE project_slug=? AND workflow_id=? AND task_id=? "
-                            "AND status IN ('working','waiting_human','waiting_dependency','paused','offline') "
+                            "AND status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline') "
                             "ORDER BY lease_epoch DESC LIMIT 1",
                             (project_slug, wf_id, task["task_id"]),
                         ).fetchone()

@@ -2,7 +2,7 @@
 
 2026-12-25　|　版本 R6　|　R6.1–R6.5 已对齐实现并通过自动化/双会话 MCP/四视口实屏验收，待用户复核提交（详见 [HANDOFF](HANDOFF.md)）
 
-[四页与两个交互状态](assets/r6-opc/README.md) · [工作流标准调研、整图提交与增量修改示例](r6-workflow-research.md) · [开发交接](HANDOFF.md)
+[四页与两个交互状态](assets/r6-opc/README.md) · [工作流标准调研、整图提交与增量修改示例](r6-workflow-research.md) · [组件架构、功能要求与开工检查](r6-agent-planning.md) · [开发交接](HANDOFF.md)
 
 ## 1. 这一版先解决什么
 

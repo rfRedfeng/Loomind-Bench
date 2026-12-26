@@ -1,5 +1,7 @@
 import { request } from '../api';
 
+export type R6DisplayState = 'open' | 'claimed' | 'working' | 'unknown' | 'submitted' | 'accepted';
+
 export type R6Timing = {
   claimed_elapsed_seconds: number;
   claimed_display?: string;
@@ -10,6 +12,8 @@ export type R6Timing = {
   paused_seconds: number;
   offline_seconds: number;
   liveness: string;
+  display_state?: R6DisplayState;
+  state_reason?: string;
   heartbeat_enabled: boolean;
   last_report_at: string;
   last_report_ago_seconds: number;
@@ -21,6 +25,8 @@ export type R6Run = {
   project_slug: string;
   project_name?: string;
   workflow_id: string;
+  workflow_title?: string;
+  source_ref?: Record<string, unknown>;
   task_id: string;
   task_title?: string;
   workflow_revision: number;
@@ -30,6 +36,8 @@ export type R6Run = {
   lease_epoch: number;
   status: string;
   liveness: string;
+  display_state?: R6DisplayState;
+  state_reason?: string;
   goal: string;
   current_action: string;
   next_step: string;
@@ -52,10 +60,15 @@ export type R6TaskCard = {
   project_slug: string;
   project_name: string;
   workflow_id: string;
+  workflow_title?: string;
   task_id: string;
   title: string;
   status: string;
   ui_state: string;
+  outputs?: string[];
+  display_state?: R6DisplayState;
+  state_reason?: string;
+  unread_feedback_count?: number;
   writes: string[];
   reads: string[];
   read_only: boolean;
@@ -67,13 +80,16 @@ export type R6TaskCard = {
   needs_recheck: boolean;
   recheck_reason: string;
   preflight: {
+    change_seq?: number;
     state: string;
     reason?: string;
     held_by_task?: string;
     held_by?: string;
+    held_project?: string;
     scope?: string;
     missing?: string[];
     from?: string | string[];
+    prerequisites?: (Omit<R6Edge, 'to'> & { met: boolean; missing: string[] })[];
   };
   active_run: R6Run | null;
 };
@@ -126,6 +142,7 @@ export type R6Handoff = {
 };
 
 export type R6Draft = {
+  can_approve?: boolean;
   draft_id: string;
   project_slug: string;
   project_name: string;
@@ -136,6 +153,7 @@ export type R6Draft = {
   conflicts: Array<{ tasks: string[]; kind: string; scope: string }>;
   warnings: Array<{ code: string; message: string }>;
   diff: {
+    architecture_changed?: boolean;
     added_tasks: string[];
     changed_tasks: string[];
     removed_tasks: string[];
@@ -175,6 +193,7 @@ export type R6Collaboration = {
   ok: boolean;
   snapshot_at: string;
   auth_version: string;
+  state_counts?: Partial<Record<R6DisplayState, number>>;
   active_runs: R6Run[];
   workflows: R6Workflow[];
   tasks: R6TaskCard[];
@@ -187,6 +206,9 @@ export type R6Collaboration = {
 };
 
 export type R6TaskDetail = {
+  viewer_id: string;
+  can_work: boolean;
+  can_accept?: boolean;
   ok: boolean;
   project_slug: string;
   project_name: string;
@@ -195,6 +217,7 @@ export type R6TaskDetail = {
   workflow_revision: number;
   task: R6TaskCard & { description?: string; outputs?: string[] };
   preflight: R6TaskCard['preflight'];
+  design?: { components: ArchitectureComponent[]; requirements: { id: string; title: string; text: string; feature_id: string }[] };
   runs: R6Run[];
   messages: Array<{
     message_id: string;
@@ -220,6 +243,7 @@ export type R6TaskDetail = {
     created_at: string;
   }>;
   events: Array<{
+    detail?: {occurred_at?:string; source?:string; registered_by?:string; changed_by?:string; executor?:string; expected_action?:string};
     seq: number;
     kind: string;
     actor_label: string;
@@ -229,7 +253,23 @@ export type R6TaskDetail = {
   can_approve: boolean;
 };
 
+export type ArchitectureComponent = {
+  id: string; title: string; layer: string; description: string; tasks: string[];
+};
+export type ArchitectureLink = { from: string; to: string; label: string };
+export type ArchitectureFeature = {
+  id: string; title: string; requirements: { id: string; text: string; tasks: string[] }[];
+};
+export type ArchitectureSource = {
+  workflow_id: string; title: string; revision: number;
+  architecture: null | {
+    components: ArchitectureComponent[];
+    links: ArchitectureLink[];
+    features: ArchitectureFeature[];
+  };
+};
 export type R6ProjectPanel = {
+  architecture_sources?: ArchitectureSource[];
   ok: boolean;
   project_slug: string;
   tasks: R6TaskCard[];
@@ -268,7 +308,12 @@ export type R6ScheduleItem = {
   workflow_id: string;
   task_id: string;
   title: string;
-  kind: 'delivery' | 'verification' | 'review' | 'handoff' | 'task' | string;
+  kind: 'delivery' | 'verification' | 'review' | 'handoff' | 'task' | 'personal' | 'deadline' | string;
+  source_kind?: string;
+  target_route?: string;
+  editable?: boolean;
+  note?: string;
+  status?: string;
   due: string;
   original_due: string;
   date: string;
@@ -283,6 +328,7 @@ export type R6Schedule = {
   ok: boolean;
   timezone: string;
   today: string;
+  schedule_revision?: number;
   items: R6ScheduleItem[];
   unscheduled: R6ScheduleItem[];
 };
@@ -290,6 +336,12 @@ export type R6Schedule = {
 const CSRF_HEADERS = { 'X-Loomind-CSRF': '1' };
 
 export const r6Api = {
+  workflowInput: (slug: string, workflow: string, revision: number) =>
+    request<{graph: Record<string, unknown>}>(`/api/v1/r6/workflows/${encodeURIComponent(slug)}/${encodeURIComponent(workflow)}?revision=${revision}`),
+  previewWorkflow: <T,>(slug: string, graph: unknown, changes?: unknown[]) =>
+    request<T>(`/api/v1/r6/workflows/${encodeURIComponent(slug)}/preview`, {
+      method: 'POST', headers: CSRF_HEADERS, body: JSON.stringify({ graph, changes }),
+    }),
   collaboration: (projectSlug = '') =>
     request<R6Collaboration>(`/api/v1/r6/collaboration${projectSlug ? `?project_slug=${encodeURIComponent(projectSlug)}` : ''}`),
   mcpInfo: () =>

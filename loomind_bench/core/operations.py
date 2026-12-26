@@ -82,6 +82,32 @@ class OperationService:
             datasets_dir = Path("instance/datasets")
         return DatasetStore(datasets_dir)
 
+    def _task_reference_error(self, resource_id, values, principal):
+        from .r5_store import R5Store
+        with self.db._connect() as conn:
+            if not conn.execute("SELECT 1 FROM sqlite_master WHERE name='r7_bindings'").fetchone():
+                return None
+            rows = conn.execute("SELECT * FROM r7_bindings WHERE json_extract(config,'$.source')=?", (resource_id,)).fetchall()
+            for row in rows:
+                cfg = json.loads(row["config"])
+                ref = values.get(cfg["task_ref_field"])
+                if ref is None or ref == "":
+                    continue
+                store = R5Store(self.db, self._dataset_store().datasets_dir.parent)
+                if not isinstance(ref, str) or not store.can(principal, row["project_slug"], "read"):
+                    return _error("invalid_task_reference", 422)
+                key = (row["project_slug"], row["workflow_id"])
+                if cfg.get("revision"):
+                    valid = conn.execute("SELECT 1 FROM r6_workflow_versions v, json_each(v.graph_json,'$.tasks') t "
+                                         "WHERE v.project_slug=? AND v.workflow_id=? AND v.revision=? "
+                                         "AND json_extract(t.value,'$.id')=?", (*key,cfg["revision"],ref)).fetchone()
+                else:
+                    valid = conn.execute("SELECT 1 FROM r6_tasks WHERE project_slug=? AND workflow_id=? AND task_id=? "
+                                         "AND status!='removed'", (*key, ref)).fetchone()
+                if not valid:
+                    return _error("invalid_task_reference", 422, field=cfg["task_ref_field"])
+        return None
+
     def _execute_dataset(self, resource_id: str, request: dict[str, Any], principal: Principal) -> dict[str, Any]:
         operation = str(request.get("operation") or "").strip()
         if operation not in DATASET_ALL_OPERATIONS:
@@ -178,6 +204,10 @@ class OperationService:
                     metric_op=str(params.get("metric_op") or "count"),
                     metric_field=params.get("metric_field"),
                 )
+            if operation in {"create", "update", "sync"} and isinstance(request.get("data"), dict):
+                problem = self._task_reference_error(resource_id, request["data"], principal)
+                if problem:
+                    return problem
             if operation == "sync":
                 if request.get("id") is not None:
                     return _error("invalid_operation", 422, message="sync 不接受 id，请通过 match_by 匹配记录")

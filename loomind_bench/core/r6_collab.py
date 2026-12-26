@@ -6,6 +6,7 @@ import binascii
 import hashlib
 import json
 import re
+import sqlite3
 import time
 import uuid
 from datetime import date, datetime, timedelta
@@ -14,6 +15,7 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 from zoneinfo import ZoneInfo
 
 from loomind_bench.core.db import iso_from_ts
+from .r7_work import WorkExtensions
 from loomind_bench.core.r6_store import (
     ACTIVE_RUN_STATES,
     BUDGET_CHANGES_BYTES,
@@ -27,7 +29,7 @@ from loomind_bench.core.r6_store import (
     _sha256,
     measure_utf8_bytes,
 )
-from loomind_bench.core.r6_workflow import export_mermaid_flowchart
+from loomind_bench.core.r6_workflow import export_mermaid_flowchart, parallel_batch, task_design
 
 MESSAGE_KINDS = frozenset({"info", "help", "blocked", "delivery", "reply"})
 ARTIFACT_KINDS = frozenset({"git", "r5_media", "r5_doc", "file", "url", "local_path", "report", "package"})
@@ -87,7 +89,7 @@ def _tokenize_query(text: str) -> List[str]:
     return list(dict.fromkeys(tokens))
 
 
-class R6Service(R6Store):
+class R6Service(WorkExtensions, R6Store):
     """Unified R6 service combining R6.1–R6.5 operations."""
 
     # ── R6.3 Controlled Artifacts ───────────────────────────────────────
@@ -317,6 +319,11 @@ class R6Service(R6Store):
                 }
                 if entry not in impacted:
                     impacted.append(entry)
+        for dst in impacted:
+            for row in conn.execute("SELECT workflow_id FROM r6_tasks WHERE project_slug=? AND task_id=? "
+                                    "AND (?='' OR workflow_id=?)", (dst["project_slug"], dst["task_id"],
+                                                                  dst["workflow_id"], dst["workflow_id"])):
+                self._require_recheck(conn, dst["project_slug"], row[0], dst["task_id"], reason, now_iso)
         return impacted
 
     # ── R6.3 Submissions, Verify/Accept/Return & Handoffs ───────────────
@@ -374,6 +381,19 @@ class R6Service(R6Store):
             })
         return created
 
+    def _delivery_state(self, conn, source, handoffs, principal, ts):
+        targets = list(dict.fromkeys(h["to_task"] for h in handoffs))
+        ready = [t for t in targets if self._candidate(conn, source["project_slug"], source["workflow_id"], t, principal, ts)]
+        return {"handoff_available": targets, "unlocked": ready, "ready": ready}
+
+    def _candidate(self, conn, project, workflow, task, principal, ts):
+        row = conn.execute("SELECT status,needs_recheck FROM r6_tasks WHERE project_slug=? AND workflow_id=? AND task_id=?",
+                           (project, workflow, task)).fetchone()
+        if not self.can(principal,project,"edit") or not row or row["needs_recheck"] or row["status"] not in ("open", "returned"):
+            return False
+        pf = self._preflight_locked(conn, project, workflow, task, principal, "", ts)
+        return pf["state"] == "ready" and not pf.get("warnings")
+
     def submit_task(
         self, project_slug: str, task_id: str, principal: Any, *,
         workflow_id: str = "", run_id: str = "", instance_id: str = "", lease_epoch: Optional[int] = None,
@@ -414,12 +434,17 @@ class R6Service(R6Store):
                     raise R6Error("input_changed_pause", 409,
                                   "上游输入或工作流已变化，请先核对新版本后再提交")
 
+                pending = conn.execute("SELECT 1 FROM r7_reviews WHERE project_slug=? AND workflow_id=? AND task_id=?",
+                                       (project_slug, run["workflow_id"], run["task_id"])).fetchone()
+                if pending or any(not gate["met"] for gate in self._task_gates(conn,project_slug,run["workflow_id"],run["task_id"])):
+                    raise R6Error("input_changed_pause",409,"请复核最新输入")
+
                 # Check artifact references are valid and belong to authorized projects
                 for item in art_list:
                     aid = str(item.get("artifact_id") or "").strip()
                     if aid:
                         art = conn.execute("SELECT * FROM r6_artifacts WHERE artifact_id=?", (aid,)).fetchone()
-                        if art is None or art["revoked"]:
+                        if art is None or art["revoked"] or not self.can(principal, art["project_slug"], "read"):
                             raise R6Error("artifact_missing", 422, f"引用的产物 {aid} 不存在或已撤销")
 
                 # Only human approvers or runs with explicit verification_evidence may mark verified
@@ -472,19 +497,16 @@ class R6Service(R6Store):
                         (project_slug, run["workflow_id"], run["task_id"]),
                     ).fetchall()
                     for edge in edges:
-                        conn.execute(
-                            "UPDATE r6_tasks SET needs_recheck=1, recheck_reason=?, updated_at=? "
-                            "WHERE project_slug=? AND workflow_id=? AND task_id=?",
-                            (f"前置任务 {run['task_id']} 已提交新版本 {sub_id}，待复核", iso,
-                             project_slug, run["workflow_id"], edge["to_task"]),
-                        )
-                        conn.execute(
-                            "UPDATE r6_runs SET input_changed=1, input_changed_reason=?, updated_at=? "
-                            "WHERE project_slug=? AND workflow_id=? AND task_id=? "
-                            "AND status IN ('working','waiting_human','waiting_dependency','paused','offline')",
-                            (f"上游 {run['task_id']} 提交版本已变更至 {sub_id}", iso,
-                             project_slug, run["workflow_id"], edge["to_task"]),
-                        )
+                        used = conn.execute(
+                            "SELECT 1 FROM r6_handoffs h JOIN r6_submissions s ON h.source_submission_id=s.submission_id "
+                            "WHERE s.superseded_by=? AND h.target_task=? AND (h.status='accepted' OR EXISTS "
+                            "(SELECT 1 FROM r6_runs r WHERE r.project_slug=h.target_project AND r.workflow_id=h.target_workflow "
+                            "AND r.task_id=h.target_task AND r.started_ts>=h.created_ts))",
+                            (sub_id, edge["to_task"])).fetchone()
+                        if not used:
+                            continue
+                        self._require_recheck(conn, project_slug, run["workflow_id"], edge["to_task"],
+                                              f"上游 {run['task_id']} 提交版本已变更至 {sub_id}", iso)
 
                 sub_row = conn.execute("SELECT * FROM r6_submissions WHERE submission_id=?", (sub_id,)).fetchone()
                 handoffs = self._create_handoffs_locked(conn, sub_row, ts, iso)
@@ -504,12 +526,13 @@ class R6Service(R6Store):
                     conn.execute("UPDATE r6_runs SET status='submitted', liveness='ended', ended_at=?, ended_ts=?, updated_at=? WHERE run_id=?",
                                  (iso, ts, iso, run["run_id"]))
 
+                delivery = self._delivery_state(conn, run, handoffs, principal, ts)
                 seq = self._append_event(
                     conn, project_slug, run["workflow_id"], run["task_id"], "submit",
                     f"提交 {run['task_id']}（{ver_status}）：{summary.strip()[:100]}",
                     run_id=run["run_id"], lease_epoch=run["lease_epoch"],
                     actor_principal=pid, actor_instance=inst, actor_label=actor,
-                    detail={"submission_id": sub_id, "unlocked": [h["to_task"] for h in handoffs], "missing": missing_out},
+                    detail={"submission_id": sub_id, **delivery, "missing": missing_out},
                     now_ts=ts, now_iso=iso, mirror_workspace=True,
                 )
                 result = {
@@ -519,7 +542,7 @@ class R6Service(R6Store):
                     "verification_status": ver_status,
                     "submitted": list(out_map.keys()),
                     "missing": missing_out,
-                    "unlocked": [h["to_task"] for h in handoffs],
+                    **delivery,
                     "handoffs": handoffs,
                     "cursor": f"c{seq}",
                     "duplicate": False,
@@ -551,6 +574,11 @@ class R6Service(R6Store):
                 if sub is None:
                     raise R6Error("record_not_found", 404, "提交记录不存在")
                 self._require_project(conn, sub["project_slug"], principal, "work")
+                if conn.execute("SELECT 1 FROM r7_reviews WHERE project_slug=? AND workflow_id=? AND task_id=?",
+                                (sub["project_slug"], sub["workflow_id"], sub["task_id"])).fetchone():
+                    raise R6Error("review_required",409,"请先确认最新依据")
+                if sub["superseded_by"] or sub["accepted_status"] == "returned":
+                    raise R6Error("stale_submission",409,"请读取最新成果")
                 conn.execute(
                     "UPDATE r6_submissions SET verification_status='verified', verification_evidence=?, verified_by=?, verified_at=? "
                     "WHERE submission_id=?",
@@ -562,12 +590,13 @@ class R6Service(R6Store):
                 )
                 fresh = conn.execute("SELECT * FROM r6_submissions WHERE submission_id=?", (submission_id,)).fetchone()
                 handoffs = self._create_handoffs_locked(conn, fresh, ts, iso)
+                delivery = self._delivery_state(conn, sub, handoffs, principal, ts)
                 seq = self._append_event(
                     conn, sub["project_slug"], sub["workflow_id"], sub["task_id"], "verified",
                     f"{sub['task_id']} 验证通过",
                     run_id=sub["run_id"], lease_epoch=sub["lease_epoch"],
                     actor_principal=pid, actor_label=actor,
-                    detail={"submission_id": submission_id, "unlocked": [h["to_task"] for h in handoffs]},
+                    detail={"submission_id": submission_id, **delivery},
                     now_ts=ts, now_iso=iso, mirror_workspace=True,
                 )
                 conn.execute("COMMIT")
@@ -576,7 +605,7 @@ class R6Service(R6Store):
                 return exc.as_dict()
         self.db._publish("r6_update", {"project_slug": sub["project_slug"], "task_id": sub["task_id"], "kind": "verified"})
         return {"ok": True, "submission_id": submission_id, "verification_status": "verified",
-                "unlocked": [h["to_task"] for h in handoffs], "handoffs": handoffs, "cursor": f"c{seq}"}
+                **delivery, "handoffs": handoffs, "cursor": f"c{seq}"}
 
     def accept_submission(
         self, submission_id: str, decision: str, principal: Any, *, note: str = "", by: str = "",
@@ -606,6 +635,12 @@ class R6Service(R6Store):
                     "WHERE submission_id=?",
                     (decision, pid, iso, note.strip()[:1000], submission_id),
                 )
+                if decision == "accepted" and conn.execute(
+                    "SELECT 1 FROM r7_reviews WHERE project_slug=? AND workflow_id=? AND task_id=?",
+                    (sub["project_slug"], sub["workflow_id"], sub["task_id"])).fetchone():
+                    raise R6Error("review_required",409,"请先确认最新依据")
+                if sub["superseded_by"] or (decision == "accepted" and sub["accepted_status"] == "returned"):
+                    raise R6Error("stale_submission",409,"请读取最新成果")
                 if decision == "accepted":
                     conn.execute(
                         "UPDATE r6_tasks SET status='accepted', updated_at=? WHERE project_slug=? AND workflow_id=? AND task_id=?",
@@ -625,19 +660,22 @@ class R6Service(R6Store):
                         "SELECT to_task FROM r6_edges WHERE project_slug=? AND workflow_id=? AND from_task=?",
                         (sub["project_slug"], sub["workflow_id"], sub["task_id"]),
                     ):
-                        conn.execute(
-                            "UPDATE r6_tasks SET needs_recheck=1, recheck_reason=?, updated_at=? "
-                            "WHERE project_slug=? AND workflow_id=? AND task_id=?",
-                            (f"前置任务 {sub['task_id']} 被退回返工：{note.strip()[:120]}", iso,
-                             sub["project_slug"], sub["workflow_id"], edge["to_task"]),
-                        )
+                        used = conn.execute("SELECT 1 FROM r6_handoffs h WHERE h.source_submission_id=? AND h.target_task=? "
+                                            "AND (h.status='accepted' OR EXISTS (SELECT 1 FROM r6_runs r "
+                                            "WHERE r.project_slug=h.target_project AND r.workflow_id=h.target_workflow "
+                                            "AND r.task_id=h.target_task AND r.started_ts>=h.created_ts))",
+                                            (submission_id,edge["to_task"])).fetchone()
+                        if used:
+                            self._require_recheck(conn, sub["project_slug"], sub["workflow_id"], edge["to_task"],
+                                                  f"前置任务 {sub['task_id']} 被退回返工：{note.strip()[:120]}", iso)
+                delivery = self._delivery_state(conn, sub, handoffs, principal, ts)
                 seq = self._append_event(
                     conn, sub["project_slug"], sub["workflow_id"], sub["task_id"],
                     "accepted" if decision == "accepted" else "returned",
                     f"{sub['task_id']} {'验收通过' if decision == 'accepted' else '退回返工'}",
                     run_id=sub["run_id"], lease_epoch=sub["lease_epoch"],
                     actor_principal=pid, actor_label=actor,
-                    detail={"submission_id": submission_id, "note": note, "unlocked": [h["to_task"] for h in handoffs]},
+                    detail={"submission_id": submission_id, "note": note, **delivery},
                     now_ts=ts, now_iso=iso, mirror_workspace=True,
                 )
                 conn.execute("COMMIT")
@@ -647,7 +685,7 @@ class R6Service(R6Store):
         self.db._publish("r6_update", {"project_slug": sub["project_slug"], "task_id": sub["task_id"], "kind": decision})
         return {
             "ok": True, "submission_id": submission_id, "accepted_status": decision,
-            "unlocked": [h["to_task"] for h in handoffs], "handoffs": handoffs, "cursor": f"c{seq}",
+            **delivery, "handoffs": handoffs, "cursor": f"c{seq}",
         }
 
     def acknowledge_handoff(
@@ -669,6 +707,11 @@ class R6Service(R6Store):
                 if not self.can(principal, hf["source_project"], "read"):
                     raise R6Error("forbidden", 403, "源项目权限已撤回，无法读取交接输入")
                 eff_target = target_task or hf["target_task"]
+                if eff_target != hf["target_task"]:
+                    raise R6Error("handoff_mismatch",409,"目标任务不匹配")
+                if conn.execute("SELECT 1 FROM r6_submissions WHERE submission_id=? "
+                                "AND (superseded_by!='' OR accepted_status='returned')",(hf["source_submission_id"],)).fetchone():
+                    raise R6Error("stale_handoff",409,"请读取最新交接")
                 existing = conn.execute(
                     "SELECT * FROM r6_handoff_acks WHERE handoff_id=? AND target_project=? AND target_workflow=? AND target_task=?",
                     (handoff_id, hf["target_project"], hf["target_workflow"], eff_target),
@@ -784,13 +827,14 @@ class R6Service(R6Store):
     ) -> Dict[str, Any]:
         """Incremental delta reader with auth_version invalidation and strict byte budget."""
         since_seq, cur_auth = _parse_cursor(cursor)
-        current_auth = self.auth_version()
         with self.db._connect() as conn:
+            conn.execute("BEGIN")
+            current_auth = self.scope_key(conn, principal, project_slug, workflow_id, task_id)
             try:
                 self._require_project(conn, project_slug, principal, "read")
             except R6Error as exc:
                 return exc.as_dict()
-            if cur_auth and cur_auth != current_auth:
+            if (cursor and not re.fullmatch(r"(?:v[0-9a-z-]+:)?c?[0-9]+", cursor)) or (cur_auth and cur_auth != current_auth):
                 return {
                     "ok": False, "reason": "cursor_invalidated", "status": 409,
                     "auth_version": current_auth,
@@ -802,46 +846,154 @@ class R6Service(R6Store):
                 extra_sql += " AND workflow_id=?"
                 params.append(workflow_id)
             if task_id:
-                extra_sql += " AND task_id=?"
+                extra_sql += " AND (task_id=? OR task_id='')"
                 params.append(task_id)
-            rows = conn.execute(
-                f"SELECT * FROM r6_task_events WHERE project_slug=? AND seq>? {extra_sql} ORDER BY seq ASC LIMIT 100",
-                tuple(params),
-            ).fetchall()
-            latest_seq = int(rows[-1]["seq"]) if rows else since_seq
-            next_cursor = _format_cursor(latest_seq, current_auth)
-
-            if not rows:
-                return {"ok": True, "cursor": next_cursor, "unchanged": True, "events": []}
-
-            events: List[Dict[str, Any]] = []
-            ready_tasks: List[str] = []
-            truncated = False
-            for r in rows:
-                item = {
-                    "seq": int(r["seq"]), "task": r["task_id"], "kind": r["kind"],
-                    "by": r["actor_label"], "summary": r["summary"][:160], "at": r["created_at"],
-                }
+            where = f"FROM r6_task_events WHERE project_slug=? AND seq>? {extra_sql}"
+            total = conn.execute("SELECT COUNT(*) " + where, params).fetchone()[0]
+            result = dict(ok=True, cursor=_format_cursor(since_seq, current_auth), unchanged=not total, events=[])
+            if not total:
+                return result
+            result.update(ready=[], handoff_available=[], total=total, has_more=True)
+            seen = set()
+            for r in conn.execute("SELECT * " + where + " ORDER BY seq LIMIT 100", params):
+                task, wf = r["task_id"], r["workflow_id"]
+                item = dict(seq=r["seq"], task=task, wf=wf, kind=r["kind"], by=r["actor_label"],
+                            summary=r["summary"][:160], at=r["created_at"])
                 detail = _json_load(r["detail_json"], {})
                 if detail.get("handoff_id"):
                     item["handoff"] = detail["handoff_id"]
-                candidate = {"ok": True, "cursor": next_cursor, "events": events + [item], "ready": ready_tasks}
-                if events and measure_utf8_bytes(candidate) > max(512, max_bytes):
-                    truncated = True
-                    next_cursor = _format_cursor(int(events[-1]["seq"]), current_auth)
+                if r["kind"] in {"record_change", "recheck", "workflow_published"}:
+                    item.update({k: detail[k] for k in ("impact", "changed_by", "source", "expected_action", "revision") if k in detail})
+                candidate = dict(result, cursor=_format_cursor(r["seq"], current_auth), events=result["events"]+[item],
+                                 has_more=len(result["events"])+1 < total)
+                if r["kind"] == "handoff_available" and task and (wf, task) not in seen:
+                    seen.add((wf, task))
+                    candidate["handoff_available"] = result["handoff_available"] + [task]
+                    item["ready"] = self._candidate(conn, project_slug, wf, task, principal, time.time())
+                    if item["ready"]:
+                        candidate["ready"] = result["ready"] + [task]
+                size = measure_utf8_bytes(candidate)
+                if size > max(512, max_bytes):
+                    if not result["events"]:
+                        return R6Error("budget_too_small", 422, "增加 max_bytes", min_bytes=size).as_dict()
                     break
-                events.append(item)
-                if r["kind"] == "handoff_available" and r["task_id"] and r["task_id"] not in ready_tasks:
-                    ready_tasks.append(r["task_id"])
+                result = candidate
+            return result
 
-        return {
-            "ok": True,
-            "cursor": next_cursor,
-            "unchanged": False,
-            "events": events,
-            "ready": ready_tasks,
-            "has_more": truncated,
-        }
+    def project_architecture(self, project_slug: str, principal: Any, workflow_id: str = "") -> Dict[str, Any]:
+        """Only published workflow versions contribute to the project design."""
+        with self.db._connect() as conn:
+            try:
+                self._require_project(conn, project_slug, principal, "read")
+            except R6Error as exc:
+                return exc.as_dict()
+            rows = conn.execute(
+                "SELECT w.workflow_id, w.title, w.current_revision, v.graph_json FROM r6_workflows w "
+                "LEFT JOIN r6_workflow_versions v ON v.project_slug=w.project_slug AND v.workflow_id=w.workflow_id "
+                "AND v.revision=w.current_revision WHERE w.project_slug=? AND w.current_revision>0 "
+                "AND (?='' OR w.workflow_id=?) ORDER BY w.workflow_id",
+                (project_slug, workflow_id, workflow_id),
+            ).fetchall()
+        if workflow_id and not rows:
+            return R6Error("workflow_not_found", 404, "工作流不存在").as_dict()
+        return {"ok": True, "project_slug": project_slug, "workflows": [
+            {"workflow_id": r["workflow_id"], "title": r["title"], "revision": r["current_revision"],
+             "architecture": _json_load(r["graph_json"], {}).get("architecture")} for r in rows
+        ]}
+
+    def work_plan(self, project_slug: str, principal: Any, *, workflow_id: str = "",
+                  feature_id: str = "", task_id: str = "", now_ts: Optional[float] = None) -> Dict[str, Any]:
+        """Read a consistent snapshot. A suggested batch does not reserve any task."""
+        if not workflow_id:
+            if feature_id or task_id:
+                return R6Error("workflow_required", 422, "请指定 workflow_id").as_dict()
+            result = self.project_architecture(project_slug, principal)
+            for wf in result.get("workflows", []):
+                design = wf.pop("architecture") or {}
+                wf["features"] = [{"id": f["id"], "title": f["title"]} for f in design.get("features", [])]
+                wf["component_count"] = len(design.get("components", []))
+            return result
+
+        ts = now_ts if now_ts is not None else time.time()
+        with self.db._connect() as conn:
+            conn.execute("BEGIN")
+            try:
+                self._require_project(conn, project_slug, principal, "read")
+                graph = self._current_graph_dict(conn, project_slug, workflow_id)
+                if not graph:
+                    raise R6Error("workflow_not_found", 404, "工作流未发布")
+                design = graph.get("architecture", {})
+                features = design.get("features", [])
+                feature = next((f for f in features if f["id"] == feature_id), None)
+                if feature_id and not feature:
+                    raise R6Error("feature_not_found", 404, "功能未登记")
+                targets = {tid for r in feature["requirements"] for tid in r["tasks"]} if feature else None
+                tasks = {r["task_id"]: r for r in conn.execute(
+                    "SELECT task_id, status, needs_recheck, recheck_reason FROM r6_tasks "
+                    "WHERE project_slug=? AND workflow_id=? AND status!='removed'", (project_slug, workflow_id))}
+                if task_id and (task_id not in tasks or (targets is not None and task_id not in targets)):
+                    raise R6Error("task_not_found", 404, "没有对应任务")
+                selected = [t for t in graph["tasks"] if t["id"] in tasks and
+                            (targets is None or t["id"] in targets) and (not task_id or task_id == t["id"])]
+                holders = {r["task_id"]: self._serialize_run(conn, r, ts) for r in conn.execute(
+                    "SELECT * FROM r6_runs WHERE project_slug=? AND workflow_id=? AND expires_at>? "
+                    "AND status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline')",
+                    (project_slug, workflow_id, ts))}
+                rows = []
+                ready = []
+                for t in selected:
+                    tid = t["id"]
+                    task = tasks[tid]
+                    # Empty instance ensures even our own running task isn't offered twice.
+                    pf = self._preflight_locked(conn, project_slug, workflow_id, tid, principal, "", ts)
+                    state = pf["state"]
+                    holder = holders.get(tid)
+                    if holder:
+                        state = "review" if holder["input_changed"] else holder["display_state"]
+                    elif task["status"] in {"submitted", "verified", "accepted"}:
+                        state = task["status"]
+                    elif state == "ready":
+                        if not (t["reads"] or t["writes"]):
+                            state = "needs_scope"
+                        elif task["needs_recheck"] or pf.get("warnings"):
+                            state = "review"
+                        else:
+                            ready.append(t)
+                    item = {"id": tid, "title": t["title"], "state": state,
+                            **{k: pf[k] for k in ("reason", "held_by_task", "scope", "missing", "warnings",
+                                                  "question", "decision_id") if k in pf}}
+                    if holder:
+                        item["run"] = {k: holder[k] for k in ("actor_label", "current_action", "next_step",
+                                                             "status", "input_changed", "input_changed_reason")}
+                    if task["needs_recheck"]:
+                        item["recheck_reason"] = task["recheck_reason"]
+                    gates = self._task_gates(conn, project_slug, workflow_id, tid)
+                    if gates:
+                        item["prerequisites"] = gates
+                    if task_id or feature_id:
+                        item.update({k: t[k] for k in ("description", "acceptance", "outputs", "reads", "writes",
+                                                       "read_only", "due", "source_ref", "inputs") if t.get(k)})
+                        item["components"] = [c["id"] for c in design.get("components", []) if tid in c["tasks"]]
+                    rows.append(item)
+                revision = conn.execute("SELECT current_revision FROM r6_workflows WHERE project_slug=? AND workflow_id=?",
+                                        (project_slug, workflow_id)).fetchone()[0]
+            except R6Error as exc:
+                return exc.as_dict()
+            finally:
+                conn.rollback()
+
+        batch, alternatives = parallel_batch(ready)
+        result = {"ok": True, "project_slug": project_slug, "workflow_id": workflow_id, "revision": revision,
+                  "tasks": rows, "parallel_candidates": batch, "alternatives": alternatives,
+                  "claim_granted": False, "next": "resume_pack → preflight → claim(expected_revision=revision) (require claim_granted=true)"}
+        if feature:
+            result["feature"] = feature
+            result["unassigned_requirements"] = [r["id"] for r in feature["requirements"] if not r["tasks"]]
+        elif not task_id:
+            result["features"] = [{"id": f["id"], "title": f["title"]} for f in features]
+        if task_id:
+            result["design"] = task_design(design, task_id)
+        return result
 
     def task_resume_pack(
         self, project_slug: str, task_id: str, principal: Any, *,
@@ -850,6 +1002,7 @@ class R6Service(R6Store):
         """Single low-token handoff/recovery pack for a brand new Agent session."""
         ts = now_ts if now_ts is not None else time.time()
         with self.db._connect() as conn:
+            conn.execute("BEGIN")
             try:
                 self._require_project(conn, project_slug, principal, "read")
                 wf_id, task = self._locate_task(conn, project_slug, task_id, workflow_id)
@@ -877,6 +1030,40 @@ class R6Service(R6Store):
                     (project_slug, wf_id, task["task_id"]),
                 )
             ]
+            unread_human_msgs = [
+                {"id": m["id"], "from": m["from"], "kind": m["kind"], "body": m["body"], "at": m["at"]}
+                for m in msgs if m["status"] == "unread"
+            ]
+            project_notes: List[Dict[str, Any]] = []
+            has_r5_req = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='r5_requests'"
+            ).fetchone()
+            if has_r5_req:
+                try:
+                    req_rows = conn.execute(
+                        "SELECT id, text, status, created_at FROM r5_requests "
+                        "WHERE project_slug=? AND status IN ('open','pending','new') ORDER BY created_at DESC LIMIT 3",
+                        (project_slug,),
+                    ).fetchall()
+                    project_notes = [
+                        {"id": rr["id"], "text": str(rr["text"] or "")[:200], "status": rr["status"], "at": rr["created_at"]}
+                        for rr in req_rows
+                    ]
+                except Exception:
+                    project_notes = []
+            return_note = ""
+            if last_sub and last_sub["accepted_status"] == "returned":
+                sub_extra = conn.execute(
+                    "SELECT acceptance_note FROM r6_submissions WHERE submission_id=?",
+                    (last_sub["submission_id"],),
+                ).fetchone()
+                return_note = (sub_extra["acceptance_note"] if sub_extra else "") or ""
+            human_feedback = {
+                "unread_messages": unread_human_msgs,
+                "return_note": return_note[:300],
+                "recheck_reason": (task["recheck_reason"] or "")[:300] if task["needs_recheck"] else "",
+                "project_notes": project_notes,
+            }
             handoffs = [
                 {"handoff_id": h["handoff_id"], "from_task": h["source_task"], "status": h["status"],
                  "summary": h["summary"][:280], "inputs": _json_load(h["inputs_json"], []),
@@ -891,7 +1078,15 @@ class R6Service(R6Store):
             pf = self._preflight_locked(conn, project_slug, wf_id, task["task_id"], principal,
                                         self._instance_id(principal, instance_id), ts)
             ev_seq = conn.execute("SELECT COALESCE(MAX(seq),0) AS c FROM r6_task_events WHERE project_slug=?", (project_slug,)).fetchone()
-            cursor = _format_cursor(int(ev_seq["c"]), self.auth_version())
+            cursor = _format_cursor(int(ev_seq["c"]), self.scope_key(conn, principal, project_slug))
+            changes = conn.execute("SELECT seq,summary,detail_json FROM r6_task_events WHERE project_slug=? "
+                                   "AND workflow_id=? AND task_id=? AND kind IN ('record_change','recheck') "
+                                   "ORDER BY seq DESC LIMIT 3", (project_slug, wf_id, task["task_id"])).fetchall()
+            if changes:
+                human_feedback["changes"] = [dict(seq=c["seq"], text=c["summary"], **_json_load(c["detail_json"], {})) for c in changes]
+            graph = self._current_graph_dict(conn, project_slug, wf_id) or {}
+            context = task_design(graph.get("architecture", {}), task["task_id"])
+            gates = self._task_gates(conn, project_slug, wf_id, task["task_id"])
 
         pack: Dict[str, Any] = {
             "ok": True,
@@ -926,7 +1121,19 @@ class R6Service(R6Store):
             } if last_sub else None,
             "handoffs": handoffs,
             "messages": msgs,
+            "human_feedback": human_feedback,
         }
+        pack["task"]["outputs"] = _json_load(task["outputs_json"], [])
+        pack["workflow_revision"] = task["workflow_revision"]
+        pack["plan_lookup"] = {"action": "plan", "project_slug": project_slug, "workflow_id": wf_id, "task_id": task["task_id"]}
+        if gates:
+            pack["prerequisites"] = gates
+        if any(context.values()):
+            pack["design"] = context
+        if measure_utf8_bytes(pack) > BUDGET_START_PACK_BYTES - 32:
+            pack.pop("design", None)
+            pack.pop("prerequisites", None)
+            pack["read_plan_for_details"] = True
         pack["byte_size"] = measure_utf8_bytes(pack)
         return pack
 
@@ -1193,20 +1400,28 @@ class R6Service(R6Store):
                 placeholders = ",".join("?" for _ in target_slugs)
                 run_rows = conn.execute(
                     f"SELECT * FROM r6_runs WHERE project_slug IN ({placeholders}) "
-                    "AND status IN ('working','waiting_human','waiting_dependency','paused','offline') "
+                    "AND status IN ('claimed','working','waiting_human','waiting_dependency','paused','offline') "
                     "AND expires_at > ? ORDER BY started_ts ASC",
                     (*target_slugs, ts),
                 ).fetchall()
                 for rr in run_rows:
                     item = self._serialize_run(conn, rr, ts)
                     t_row = conn.execute(
-                        "SELECT title, due, acceptance FROM r6_tasks WHERE project_slug=? AND workflow_id=? AND task_id=?",
+                        "SELECT title, due, acceptance, source_ref_json FROM r6_tasks WHERE project_slug=? AND workflow_id=? AND task_id=?",
                         (rr["project_slug"], rr["workflow_id"], rr["task_id"]),
+                    ).fetchone()
+                    wf_meta = conn.execute(
+                        "SELECT title, source_ref_json FROM r6_workflows WHERE project_slug=? AND workflow_id=?",
+                        (rr["project_slug"], rr["workflow_id"]),
                     ).fetchone()
                     item["project_name"] = visible_slugs[rr["project_slug"]]["name"]
                     item["task_title"] = t_row["title"] if t_row else rr["task_id"]
                     item["due"] = (t_row["due"] if t_row else "") or rr["eta"]
                     item["acceptance"] = t_row["acceptance"] if t_row else ""
+                    item["workflow_title"] = (wf_meta["title"] if wf_meta else "") or rr["workflow_id"]
+                    task_src = _json_load(t_row["source_ref_json"], {}) if t_row else {}
+                    wf_src = _json_load(wf_meta["source_ref_json"], {}) if wf_meta else {}
+                    item["source_ref"] = task_src or wf_src
                     active_runs.append(item)
 
                 wf_rows = conn.execute(
@@ -1230,7 +1445,7 @@ class R6Service(R6Store):
                     ]
                     serialized_tasks = []
                     for t in tasks:
-                        pf = self._preflight_locked(
+                        pf = self._preflight_with_gates(
                             conn, wf["project_slug"], wf["workflow_id"], t["task_id"],
                             principal, "", ts,
                         )
@@ -1239,13 +1454,44 @@ class R6Service(R6Store):
                              and r["workflow_id"] == wf["workflow_id"] and r["task_id"] == t["task_id"]),
                             None,
                         )
+                        latest_sub = conn.execute(
+                            "SELECT submission_id, verification_status, accepted_status, acceptance_note FROM r6_submissions "
+                            "WHERE project_slug=? AND workflow_id=? AND task_id=? AND superseded_by='' "
+                            "ORDER BY created_ts DESC LIMIT 1",
+                            (wf["project_slug"], wf["workflow_id"], t["task_id"]),
+                        ).fetchone()
+                        unread_count = int(conn.execute(
+                            "SELECT COUNT(*) FROM r6_messages WHERE project_slug=? AND workflow_id=? AND to_task=? AND status='unread'",
+                            (wf["project_slug"], wf["workflow_id"], t["task_id"]),
+                        ).fetchone()[0])
+
+                        # Strict 6-state lifecycle: open | claimed | working | unknown | submitted | accepted
+                        state_reason = ""
+                        if holder is not None:
+                            display_state = holder.get("display_state") or "claimed"
+                            state_reason = holder.get("state_reason") or ""
+                            if pf["state"] == "conflict" and pf.get("held_by_task") != t["task_id"]:
+                                state_reason = state_reason or "conflict"
+                        elif latest_sub is not None and latest_sub["accepted_status"] == "accepted":
+                            display_state = "accepted"
+                        elif latest_sub is not None and latest_sub["accepted_status"] == "pending":
+                            display_state = "submitted"
+                            state_reason = "verified" if latest_sub["verification_status"] == "verified" else "pending_verification"
+                        elif latest_sub is not None and latest_sub["accepted_status"] == "returned":
+                            display_state = "open"
+                            state_reason = "returned"
+                        else:
+                            display_state = "open"
+                            if pf["state"] in {"conflict", "waiting_dependency", "blocked_decision", "needs_scope"}:
+                                state_reason = pf["state"]
+
                         ui_state = (
-                            "working" if holder and holder["liveness"] == "live"
-                            else ("unknown" if holder and holder["liveness"] in {"unknown", "unmonitored", "expired"}
-                                  else ("conflict" if pf["state"] == "conflict"
-                                        else ("waiting_dependency" if pf["state"] == "waiting_dependency"
-                                              else ("blocked_decision" if pf["state"] == "blocked_decision"
-                                                    else t["status"]))))
+                            "working" if display_state == "working"
+                            else ("claimed" if display_state == "claimed"
+                                  else ("unknown" if display_state == "unknown"
+                                        else ("accepted" if display_state == "accepted"
+                                              else ("submitted" if display_state == "submitted"
+                                                    else (state_reason or t["status"])))))
                         )
                         if pf["state"] == "conflict" and not holder:
                             conflicts.append({
@@ -1262,17 +1508,22 @@ class R6Service(R6Store):
                             "project_slug": wf["project_slug"],
                             "project_name": visible_slugs[wf["project_slug"]]["name"],
                             "workflow_id": wf["workflow_id"],
+                            "workflow_title": wf["title"] or wf["workflow_id"],
                             "task_id": t["task_id"],
                             "title": t["title"],
                             "status": t["status"],
                             "ui_state": ui_state,
+                            "outputs": _json_load(t["outputs_json"], []),
+                            "display_state": display_state,
+                            "state_reason": state_reason,
+                            "unread_feedback_count": unread_count,
                             "writes": _json_load(t["writes_json"], []),
                             "reads": _json_load(t["reads_json"], []),
                             "read_only": bool(t["read_only"]),
                             "due": t["due"],
                             "original_due": t["original_due"],
                             "acceptance": t["acceptance"],
-                            "source_ref": _json_load(t["source_ref_json"], {}),
+                            "source_ref": _json_load(t["source_ref_json"], {}) or _json_load(wf["source_ref_json"], {}),
                             "inputs": _json_load(t["inputs_json"], []),
                             "needs_recheck": bool(t["needs_recheck"]),
                             "recheck_reason": t["recheck_reason"],
@@ -1327,6 +1578,7 @@ class R6Service(R6Store):
                 for d in draft_rows:
                     drafts.append({
                         "draft_id": d["draft_id"],
+                        "can_approve": self.is_human_approver(principal, d["project_slug"], "approve_workflow"),
                         "project_slug": d["project_slug"],
                         "project_name": visible_slugs[d["project_slug"]]["name"],
                         "workflow_id": d["workflow_id"],
@@ -1363,10 +1615,19 @@ class R6Service(R6Store):
             else:
                 recent_events = []
 
+        state_counts = {
+            "open": 0, "claimed": 0, "working": 0,
+            "unknown": 0, "submitted": 0, "accepted": 0,
+        }
+        for tc in task_cards:
+            ds = tc.get("display_state") or "open"
+            state_counts[ds] = state_counts.get(ds, 0) + 1
+
         return {
             "ok": True,
             "snapshot_at": iso,
             "auth_version": self.auth_version(),
+            "state_counts": state_counts,
             "active_runs": active_runs,
             "workflows": workflows,
             "tasks": task_cards,
@@ -1374,7 +1635,7 @@ class R6Service(R6Store):
             "handoffs": handoffs,
             "drafts": drafts,
             "recent_events": recent_events,
-            "can_approve": any(self.is_human_approver(principal, s, "review") for s in target_slugs),
+            "can_approve": any(self.is_human_approver(principal, s, "approve_workflow") for s in target_slugs),
             "projects": [{"slug": s, "name": visible_slugs[s]["name"]} for s in target_slugs],
         }
 
@@ -1423,6 +1684,9 @@ class R6Service(R6Store):
                 )
             ]
             pf = self._preflight_locked(conn, project_slug, wf_id, task["task_id"], principal, "", ts)
+            pf["prerequisites"] = self._task_gates(conn, project_slug, wf_id, task["task_id"])
+            graph = self._current_graph_dict(conn, project_slug, wf_id) or {}
+            context = task_design(graph.get("architecture", {}), task["task_id"])
             wf = conn.execute("SELECT current_revision, title FROM r6_workflows WHERE project_slug=? AND workflow_id=?",
                               (project_slug, wf_id)).fetchone()
         return {
@@ -1443,11 +1707,15 @@ class R6Service(R6Store):
                 "needs_recheck": bool(task["needs_recheck"]),
             },
             "preflight": pf,
+            "design": context,
             "runs": runs,
             "messages": messages,
             "submissions": submissions,
             "events": events,
-            "can_approve": self.is_human_approver(principal, project_slug, "review"),
+            "can_approve": self.is_human_approver(principal, project_slug, "approve_workflow"),
+            "can_work": self.can(principal, project_slug, "edit"),
+            "viewer_id": self._principal_id(principal),
+            "can_accept": self.is_human_approver(principal, project_slug, "accept"),
         }
 
     def convert_idea_to_task(
@@ -1549,6 +1817,7 @@ class R6Service(R6Store):
         return {
             "ok": True,
             "project_slug": project_slug,
+            "architecture_sources": self.project_architecture(project_slug, principal).get("workflows", []),
             "tasks": collab["tasks"],
             "conflicts": collab["conflicts"],
             "handoffs": collab["handoffs"],
@@ -1558,7 +1827,7 @@ class R6Service(R6Store):
         }
 
     def schedule_r6_view(self, principal: Any, *, tz_name: str = "Asia/Shanghai") -> Dict[str, Any]:
-        """Unified schedule combining task due dates, handoffs, verifications, reviews & deliveries."""
+        """Unified 4-source schedule: personal schedules + R6 tasks/handoffs + R5 deliverables + project deadlines."""
         try:
             tz = ZoneInfo(tz_name)
         except Exception:
@@ -1566,11 +1835,16 @@ class R6Service(R6Store):
         today_str = datetime.now(tz).date().isoformat()
         items: List[Dict[str, Any]] = []
         unscheduled: List[Dict[str, Any]] = []
+        seen_deadlines: set[tuple[str, str]] = set()
+        schedule_revision = 0
 
         collab = self.collaboration_view(principal)
         if not collab.get("ok"):
             return collab
 
+        visible_projects = {p["slug"]: p["name"] for p in (collab.get("projects") or [])}
+
+        # 1. R6 workflow tasks
         for t in collab["tasks"]:
             due = (t.get("due") or "").strip()
             kind = (
@@ -1586,20 +1860,28 @@ class R6Service(R6Store):
                 "task_id": t["task_id"],
                 "title": t["title"],
                 "kind": kind,
+                "source_kind": kind,
+                "target_route": f"/collaboration?project={t['project_slug']}&task={t['task_id']}&wf={t['workflow_id']}",
+                "editable": False,
+                "note": "",
+                "status": t.get("display_state") or t["ui_state"],
                 "due": due,
                 "original_due": t.get("original_due") or due,
                 "date": due[:10] if len(due) >= 10 else "",
                 "time": due[11:16] if "T" in due and len(due) >= 16 else "",
-                "state": t["ui_state"],
+                "state": t.get("display_state") or t["ui_state"],
                 "actor": (t.get("active_run") or {}).get("actor_label", ""),
                 "at_risk": bool(t["ui_state"] in {"waiting_dependency", "conflict", "blocked_decision"} or t.get("needs_recheck")),
                 "slipped": bool(due and t.get("original_due") and due != t["original_due"]),
             }
             if entry["date"]:
                 items.append(entry)
+                if kind == "delivery":
+                    seen_deadlines.add((t["project_slug"], entry["date"]))
             else:
                 unscheduled.append(entry)
 
+        # 2. R6 handoffs
         for hf in collab["handoffs"]:
             created = hf.get("created_at") or ""
             items.append({
@@ -1610,6 +1892,11 @@ class R6Service(R6Store):
                 "task_id": hf["target_task"],
                 "title": f"交接：{hf['source_task'] or '外部'} → {hf['target_task']}",
                 "kind": "handoff",
+                "source_kind": "handoff",
+                "target_route": f"/collaboration?project={hf['target_project']}&task={hf['target_task']}&wf={hf['target_workflow']}",
+                "editable": False,
+                "note": hf.get("summary") or "",
+                "status": hf["status"],
                 "due": created,
                 "original_due": created,
                 "date": created[:10] if len(created) >= 10 else "",
@@ -1620,11 +1907,137 @@ class R6Service(R6Store):
                 "slipped": False,
             })
 
+        # 3. R5 deliverables (due_review & due_delivery)
+        if self.r5 is not None:
+            try:
+                for deliv in (self.r5.deliverables() or []):
+                    slug = deliv.get("project_slug") or ""
+                    if slug not in visible_projects:
+                        continue
+                    pname = visible_projects[slug]
+                    due_rev = str(deliv.get("due_review") or "").strip()
+                    due_del = str(deliv.get("due_delivery") or "").strip()
+                    if due_rev and len(due_rev) >= 10:
+                        items.append({
+                            "id": f"r5-rev-{deliv['id']}",
+                            "project_slug": slug,
+                            "project_name": pname,
+                            "workflow_id": "",
+                            "task_id": "",
+                            "title": f"审阅：{deliv.get('title') or '交付物'}",
+                            "kind": "review",
+                            "source_kind": "review",
+                            "target_route": f"/projects/{slug}",
+                            "editable": False,
+                            "note": deliv.get("current_step") or "",
+                            "status": deliv.get("status") or "",
+                            "due": due_rev,
+                            "original_due": due_rev,
+                            "date": due_rev[:10],
+                            "time": due_rev[11:16] if "T" in due_rev and len(due_rev) >= 16 else "",
+                            "state": deliv.get("status") or "open",
+                            "actor": deliv.get("owner") or "",
+                            "at_risk": due_rev[:10] < today_str and "完成" not in str(deliv.get("status") or ""),
+                            "slipped": False,
+                        })
+                    if due_del and len(due_del) >= 10:
+                        seen_deadlines.add((slug, due_del[:10]))
+                        items.append({
+                            "id": f"r5-del-{deliv['id']}",
+                            "project_slug": slug,
+                            "project_name": pname,
+                            "workflow_id": "",
+                            "task_id": "",
+                            "title": f"交付：{deliv.get('title') or '交付物'}",
+                            "kind": "delivery",
+                            "source_kind": "delivery",
+                            "target_route": f"/projects/{slug}",
+                            "editable": False,
+                            "note": deliv.get("current_step") or "",
+                            "status": deliv.get("status") or "",
+                            "due": due_del,
+                            "original_due": due_del,
+                            "date": due_del[:10],
+                            "time": due_del[11:16] if "T" in due_del and len(due_del) >= 16 else "",
+                            "state": deliv.get("status") or "open",
+                            "actor": deliv.get("owner") or "",
+                            "at_risk": due_del[:10] < today_str and "完成" not in str(deliv.get("status") or ""),
+                            "slipped": False,
+                        })
+            except Exception:
+                pass
+
+        # 4. Personal schedules (site_kv.schedule) & project deadlines
+        with self.db._connect() as conn:
+            kv_row = conn.execute("SELECT value_json, revision FROM site_kv WHERE key='schedule'").fetchone()
+            if kv_row:
+                schedule_revision = int(kv_row["revision"] or 0)
+                env = _json_load(kv_row["value_json"], {})
+                for entry in (env.get("items") or []):
+                    if not isinstance(entry, dict):
+                        continue
+                    edate = str(entry.get("date") or "").strip()
+                    if not edate:
+                        continue
+                    etime = str(entry.get("time") or "").strip()
+                    items.append({
+                        "id": str(entry.get("id") or ""),
+                        "project_slug": "",
+                        "project_name": "个人日程",
+                        "workflow_id": "",
+                        "task_id": "",
+                        "title": str(entry.get("title") or ""),
+                        "kind": "personal",
+                        "source_kind": "personal",
+                        "target_route": "",
+                        "editable": True,
+                        "note": str(entry.get("note") or ""),
+                        "status": str(entry.get("status") or "scheduled"),
+                        "due": f"{edate}T{etime}:00" if etime else edate,
+                        "original_due": f"{edate}T{etime}:00" if etime else edate,
+                        "date": edate[:10],
+                        "time": etime,
+                        "state": str(entry.get("status") or "scheduled"),
+                        "actor": "",
+                        "at_risk": False,
+                        "slipped": False,
+                    })
+            for p_slug, p_name in visible_projects.items():
+                p_row = conn.execute("SELECT deadline, status FROM projects WHERE slug=?", (p_slug,)).fetchone()
+                if not p_row:
+                    continue
+                dl = str(p_row["deadline"] or "").strip()[:10]
+                if not dl or (p_slug, dl) in seen_deadlines:
+                    continue
+                items.append({
+                    "id": f"deadline-{p_slug}",
+                    "project_slug": p_slug,
+                    "project_name": p_name,
+                    "workflow_id": "",
+                    "task_id": "",
+                    "title": f"项目截止：{p_name}",
+                    "kind": "deadline",
+                    "source_kind": "deadline",
+                    "target_route": f"/projects/{p_slug}",
+                    "editable": False,
+                    "note": "",
+                    "status": p_row["status"] or "",
+                    "due": dl,
+                    "original_due": dl,
+                    "date": dl,
+                    "time": "",
+                    "state": p_row["status"] or "",
+                    "actor": "",
+                    "at_risk": dl < today_str and "完成" not in str(p_row["status"] or "") and "归档" not in str(p_row["status"] or ""),
+                    "slipped": False,
+                })
+
         items.sort(key=lambda x: (x["date"], x["time"], x["id"]))
         return {
             "ok": True,
             "timezone": tz_name,
             "today": today_str,
+            "schedule_revision": schedule_revision,
             "items": items,
             "unscheduled": unscheduled,
         }

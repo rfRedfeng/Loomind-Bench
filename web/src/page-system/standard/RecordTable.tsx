@@ -1,3 +1,4 @@
+import { BoundTask } from '../../r6/PanelBindings';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { ComponentProps } from '../types';
 import {
@@ -625,7 +626,9 @@ export default function RecordTable({ config }: ComponentProps) {
                             ))}
                           </span>
                         ) : (
-                          formatCellValue(f, rec.fields[f.id], rec)
+                          <BoundTask source={source} field={f.id} value={rec.fields[f.id]}>
+                            {formatCellValue(f, rec.fields[f.id], rec)}
+                          </BoundTask>
                         )}
                       </td>
                     ))}

@@ -5,11 +5,9 @@ import './r6.css';
 export default function McpBridgeDialog({
   open,
   onClose,
-  projectSlug = '',
 }: {
   open: boolean;
   onClose: () => void;
-  projectSlug?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [info, setInfo] = useState<R6McpInfo | null>(null);
@@ -37,12 +35,6 @@ export default function McpBridgeDialog({
       },
     },
   }, null, 2);
-
-  const planPrompt = [
-    `请连接 Loomind-Bench MCP：${mcpUrl}`,
-    projectSlug ? `目标项目：${projectSlug}` : '先调用 loomind_app(action="discover", view="project_compact") 查看当前授权项目。',
-    '请先调用 loomind_work(action="inbox") 读取当前协作状态，再使用 loomind_workflow(action="propose") 提交工作流草案供我确认，不要直接覆盖正在执行的任务。',
-  ].join('\n');
 
   const copy = async (label: string, text: string) => {
     try {
@@ -137,14 +129,9 @@ export default function McpBridgeDialog({
           <pre className="r6-code-box">{configJson}</pre>
         </div>
 
-        <div>
-          <div className="flex items-center justify-between mb-1.5">
-            <span className="text-xs font-semibold r6-muted">发给外部 AI 的开工提示词</span>
-            <button type="button" className="r6-btn" onClick={() => copy('prompt', planPrompt)}>
-              {copied === 'prompt' ? '已复制提示词' : '复制提示词'}
-            </button>
-          </div>
-          <pre className="r6-code-box">{planPrompt}</pre>
+        <div className="r6-handoff-item">
+          <strong>外部 Agent 工作流程</strong>
+          <p className="r6-muted">通过 loomind_workflow 登记功能、组件和任务。发布后，Agent 用 loomind_work 的 plan 查看前置条件与并行候选，预检并领取成功后再开工。</p>
         </div>
 
         {info && info.tools.length > 0 && (

@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { r6Api, type R6ProjectPanel as PanelData } from './api';
+import { Delegation } from './TaskActions';
+import ProjectArchitecture from './ProjectArchitecture';
 import './r6.css';
 
 const STATE_LABEL: Record<string, string> = {
   working: '执行中',
+  claimed: '已领取',
   unknown: '状态未知',
   waiting_dependency: '等待前置',
   conflict: '写入冲突',
@@ -25,8 +28,12 @@ export default function ProjectR6Panel({ projectSlug }: { projectSlug: string })
   }, [projectSlug]);
 
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    window.addEventListener('loomind:live-update',load);
+    return () => window.removeEventListener('loomind:live-update',load);
+  }, [load]);
 
-  if (!data || (data.tasks.length === 0 && data.reuse_links.length === 0 && data.capabilities.length === 0)) {
+  if (!data) {
     return null;
   }
 
@@ -41,7 +48,10 @@ export default function ProjectR6Panel({ projectSlug }: { projectSlug: string })
   };
 
   return (
-    <section className="r6-card r6-panel-host mt-5" aria-label="项目协作与跨项目关联">
+    <>
+    {!!data.architecture_sources?.length && <ProjectArchitecture key={projectSlug} data={data} />}
+    <Delegation key={projectSlug} slug={projectSlug} />
+    <section id="collab" className="r6-card r6-panel-host mt-5" aria-label="项目协作与跨项目关联">
       <div className="r6-card-head">
         <div className="r6-card-title">
           项目协作与复用
@@ -119,5 +129,6 @@ export default function ProjectR6Panel({ projectSlug }: { projectSlug: string })
         </div>
       </div>
     </section>
+    </>
   );
 }

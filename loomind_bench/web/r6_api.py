@@ -10,7 +10,7 @@ from loomind_bench.core.r6_store import R6Error
 from loomind_bench.web.auth import check_csrf, extract_role_from_request, principal_from_request
 
 
-def create_r6_router(cfg, r6) -> APIRouter:
+def create_r6_router(cfg, r6, builder=None) -> APIRouter:
     router = APIRouter(prefix="/api/v1/r6")
 
     def auth(request: Request, min_role: str = "read"):
@@ -55,8 +55,8 @@ def create_r6_router(cfg, r6) -> APIRouter:
             "active_agent_count": len(collab.get("active_runs") or []),
             "recent_events": (collab.get("recent_events") or [])[:15],
             "tools": [
-                {"name": "loomind_workflow", "summary": "提交/校验/读回/导出 Mermaid 或 JSON 工作流"},
-                {"name": "loomind_work", "summary": "预检、领取、进度回报、留言、提交、交接与跨项目发现"},
+                {"name": "loomind_workflow", "summary": "登记组件和功能要求、读取项目架构、提议或修改任务依赖"},
+                {"name": "loomind_work", "summary": "查看功能计划与并行候选、预检、领取、进度回报、交接与跨项目发现"},
                 {"name": "loomind_requests", "summary": "拉取协作指令、认领并提交结构化提案"},
                 {"name": "loomind_claim", "summary": "项目独占或任务级并行领取（支持 heartbeat_enabled）"},
                 {"name": "loomind_progress", "summary": "上报任务级进展或项目级进度"},
@@ -82,6 +82,84 @@ def create_r6_router(cfg, r6) -> APIRouter:
         _role, principal = auth(request, "read")
         return _respond(r6.get_changes(project_slug, principal, cursor=cursor, workflow_id=workflow_id,
                                        task_id=task_id, max_bytes=max_bytes))
+
+    @router.get("/bindings/{app_id}")
+    def panel_bindings(app_id: str, request: Request):
+        _, p = auth(request)
+        if not builder or not p.allows("read", "page:"+app_id):
+            return {"bindings": []}
+        import json
+        with r6.db._connect() as conn:
+            rows = conn.execute("SELECT * FROM r7_bindings WHERE app_id=? ORDER BY rowid", (app_id,)).fetchall()
+        if not rows:
+            return {"bindings": []}
+        from loomind_bench.core.builder import BuilderError
+        try:
+            builder.discover(p, app_id)
+        except BuilderError:
+            return {"bindings": []}
+        result, live, designs = [], {}, {}
+        for row in rows:
+            project, wf = row["project_slug"], row["workflow_id"]
+            if not r6.can(p, project, "read"):
+                continue
+            cfg_view = json.loads(row["config"])
+            revision = cfg_view.get("revision")
+            entry = dict(cfg_view, project_slug=project)
+            if revision:
+                doc = r6.get_workflow(project, wf, p, revision=revision)
+                if not doc.get("ok"):
+                    continue
+                graph = doc["graph"]
+                tasks = [dict(t, task_id=t["id"], workflow_id=wf, project_slug=project, active_run=None,
+                              preflight={"state": "definition"}, ui_state="definition", status="definition")
+                         for t in graph["tasks"]]
+                flow = dict(workflow_id=wf, project_slug=project, title=graph.get("title", wf),
+                            revision=revision, tasks=tasks, edges=graph["edges"], mermaid=doc["mermaid"])
+                architecture = dict(workflow_id=wf, title=flow["title"], revision=revision,
+                                    architecture=graph.get("architecture"))
+            else:
+                if project not in live:
+                    live[project] = r6.collaboration_view(p, project_slug=project).get("workflows", [])
+                    designs[project] = r6.project_architecture(project, p).get("workflows", [])
+                flow = next((w for w in live[project] if w["workflow_id"] == wf), None)
+                architecture = next((w for w in designs[project] if w["workflow_id"] == wf), None)
+                if not flow or not architecture or architecture["revision"] != flow["revision"]:
+                    continue
+            if cfg_view.get("task_ref_field"):
+                entry["task_ids"] = [t["task_id"] for t in flow["tasks"]]
+            elif cfg_view["type"] == "WorkflowGraph":
+                entry["workflow"] = flow
+            else:
+                entry["panel"] = dict(ok=True, project_slug=project, architecture_sources=[architecture], tasks=flow["tasks"])
+            result.append(entry)
+        return {"bindings": result}
+
+    @router.get("/projects/{project_slug}/delegation")
+    def grants(project_slug: str, request: Request):
+        _, p = auth(request)
+        if not r6.can(p, project_slug, "manage") or r6.r5.get_scene_id() != "personal":
+            return {"agents": []}
+        with r6.db._connect() as conn:
+            granted = {r[0] for r in conn.execute("SELECT agent FROM r7_delegations WHERE project_slug=?", (project_slug,))}
+        return {"agents": [{"id": "agent:"+k, "enabled": "agent:"+k in granted}
+                           for k,v in cfg.auth.agents.items() if v.role=="write"]}
+
+    @router.post("/projects/{project_slug}/delegation")
+    def grant(project_slug: str, request: Request, body: Dict[str, Any]):
+        from loomind_bench.core.r7_registration import delegate
+        _, p = auth(request,"write")
+        return _respond(delegate(r6,project_slug,p,str(body.get("agent","")),body.get("enabled") is True))
+
+    @router.post("/tasks/{project_slug}/{task_id}/change")
+    def change(project_slug: str, task_id: str, request: Request, body: Dict[str, Any]):
+        _, p = auth(request, "write")
+        return _respond(r6.change_basis(project_slug, str(body.get("workflow_id","")), task_id, p,
+                        action=str(body.get("action","")), text=str(body.get("text","")),
+                        impact=str(body.get("impact","info")), instance_id=_instance(request,body),
+                        run_id=str(body.get("run_id","")), lease_epoch=body.get("lease_epoch"),
+                        expected_revision=body.get("expected_revision"), change_seq=body.get("change_seq"),
+                        request_id=str(body.get("request_id",""))))
 
     @router.post("/tasks/{project_slug}/{task_id}/submit")
     async def r6_submit_task(request: Request, project_slug: str, task_id: str):
@@ -148,6 +226,11 @@ def create_r6_router(cfg, r6) -> APIRouter:
                               format: str = Query(default="graph")):
         _role, principal = auth(request, "read")
         return _respond(r6.get_workflow(project_slug, workflow_id, principal, revision=revision, fmt=format))
+
+    @router.post("/workflows/{project_slug}/preview")
+    def r6_preview_workflow(request: Request, project_slug: str, body: Dict[str, Any]):
+        _role, principal = auth(request, "read")
+        return r6.preview_workflow(project_slug, principal, graph=body.get("graph"), changes=body.get("changes"))
 
     @router.post("/workflows/{project_slug}/validate")
     async def r6_validate_workflow(request: Request, project_slug: str):
@@ -240,6 +323,8 @@ def create_r6_router(cfg, r6) -> APIRouter:
             reads=body.get("reads"),
             read_only=body.get("read_only"),
             instruction_id=str(body.get("instruction_id") or ""),
+            expected_revision=body.get("expected_revision"),
+            takeover_run=str(body.get("takeover_run") or ""),
             heartbeat_enabled=bool(body.get("heartbeat_enabled")),
             request_id=str(body.get("request_id") or ""),
         ))

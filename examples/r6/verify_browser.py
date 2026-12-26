@@ -32,7 +32,7 @@ def _iso_offset(hours: float) -> str:
 
 
 def seed_demo(out_dir: Path):
-    from examples.r6.r6_workspace import DUAL_DISPLAY_GRAPH, TOKENS, build_r6_workspace
+    from examples.r6.r6_workspace import DUAL_DISPLAY_ARCHITECTURE, DUAL_DISPLAY_GRAPH, TOKENS, build_r6_workspace
     from loomind_bench.core.identity import Principal
 
     cfg, db, r5, r6, owner = build_r6_workspace(out_dir, with_auth=True)
@@ -47,6 +47,7 @@ def seed_demo(out_dir: Path):
 
     # Adjust due dates to today/tomorrow so schedule strip shows rich content
     graph = json.loads(json.dumps(DUAL_DISPLAY_GRAPH))
+    graph["architecture"] = DUAL_DISPLAY_ARCHITECTURE
     offsets = {"F01": 2, "F02": 4, "F03": 5, "F04": 3, "V01": 24, "D01": 27}
     for t in graph["tasks"]:
         t["due"] = _iso_offset(offsets.get(t["id"], 6))
@@ -138,6 +139,221 @@ def _login(page, base: str, token: str, path: str = "/collaboration") -> None:
         page.wait_for_timeout(600)
 
 
+def _check_full_graph(page, shots_dir: Path, results: dict) -> None:
+    page.get_by_role("tab", name="整图", exact=False).first.click()
+    stage = page.locator(".r6-dag-stage")
+    stage.locator('[data-task="V01"]').click()
+    page.get_by_text("尚缺交付项：", exact=False).first.wait_for()
+    for width in (1440, 1024, 680, 390, 320):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(200)
+        metrics = stage.evaluate("""stage => {
+          const base = stage.closest('.r6-viewport').getBoundingClientRect();
+          const cards = [...stage.querySelectorAll('[data-task]')].map(el => el.getBoundingClientRect());
+          const paths = [...stage.querySelectorAll('.r6-dag-svg > path')];
+          const crosses = paths.some(path => {
+            const length = path.getTotalLength();
+            for (let i = 0; i < length; i += 2) {
+              const {x, y} = path.getPointAtLength(i).matrixTransform(path.getScreenCTM());
+              if (cards.some(c => x > c.left + 1 && x < c.right - 1 && y > c.top + 1 && y < c.bottom - 1)) return true;
+            }
+            return false;
+          });
+          return {
+            count: cards.length, paths: paths.length, crosses,
+            fits: stage.scrollWidth <= stage.clientWidth + 1 &&
+              cards.every(c => c.left >= base.left - 1 && c.right <= base.right + 1 && c.top >= base.top - 1 && c.bottom <= base.bottom + 1) &&
+              document.documentElement.scrollWidth <= innerWidth + 1,
+          };
+        }""")
+        assert metrics["count"] == 6 and metrics["fits"] and not metrics["crosses"], (width, metrics)
+        assert metrics["paths"] == 6, (width, metrics)  # five dependencies and one conflict
+        if width in (1440, 680, 390):
+            shot = shots_dir / f"collaboration-full-{width}.png"
+            page.screenshot(path=str(shot), full_page=True)
+            results["shots"].append(str(shot))
+    page.set_viewport_size({"width": 1024, "height": 900})
+    page.get_by_role("button", name="收起", exact=True).first.click()
+    page.get_by_role("tab", name="聚焦", exact=True).first.click()
+
+
+def _check_large_canvas(page, r6, shots_dir: Path, results: dict) -> None:
+    """Render a real 8-stage graph with parallel branches, merges and long edges."""
+    from loomind_bench.core.identity import Principal
+
+    owner = Principal("human:owner", "human", frozenset({"read", "write", "admin"}), frozenset({"*"}), "cookie", "林溪")
+    stages = ["需求", "设计", "开发", "联调", "自测", "回归", "验收", "交付"]
+    areas = ["蓝牙", "双屏", "编辑器", "图库", "固件", "预览"]
+    tasks, edges = [], []
+    for i in range(48):
+        tid = f"T{i+1:02}"
+        tasks.append({"id": tid, "title": f"{areas[i % 6]} · {stages[i // 6]}",
+                      "writes": [f"repo:ink-frame/{tid}/"], "outputs": ["report"], "acceptance": "核对报告"})
+        parents = [i-6] if i >= 6 else []
+        if i >= 6 and i % 3 == 0:
+            parents.append(i-5)
+        if i >= 12 and i % 6 == 5:
+            parents.append(i-13)
+        for p in parents:
+            edges.append({"from": f"T{p+1:02}", "to": tid, "requires": "verified", "outputs": ["report"]})
+    graph = {"schema_version": 1, "title": "多模块交付验证", "tasks": tasks, "edges": edges}
+    draft = r6.propose_workflow("ink-frame", "large", owner, expected_revision=0, graph=graph)
+    assert draft["ok"], draft
+    published = r6.approve_draft(draft["draft_id"], owner)
+    assert published["ok"], published
+    page.set_viewport_size({"width": 1280, "height": 950})
+    page.reload(wait_until="domcontentloaded")
+    page.get_by_role("tab", name="多模块交付验证").click()
+    page.get_by_role("tab", name="整图 (48)").click()
+    frame = page.locator(".r6-viewport")
+    stage = frame.locator(".r6-dag-stage")
+    frame.scroll_into_view_if_needed()
+    page.wait_for_function("n => document.querySelectorAll('.r6-dag-svg > path').length === n", arg=len(edges))
+
+    def fits():
+        return frame.evaluate("""el => {
+          const r = el.getBoundingClientRect();
+          return [...el.querySelectorAll('[data-task]')].every(n => {
+            const b = n.getBoundingClientRect();
+            return b.left >= r.left && b.top >= r.top && b.right <= r.right && b.bottom <= r.bottom;
+          });
+        }""")
+
+    def capture(name):
+        path = shots_dir / f"canvas-{name}.png"
+        page.locator("section[aria-label='依赖与冲突']").screenshot(path=str(path))
+        results["shots"].append(str(path))
+
+    assert frame.locator("[data-task]").count() == 48 and fits()
+    capture("48")
+    scale = frame.locator("..").locator(".r6-scale")
+    initial = scale.inner_text()
+    page.get_by_role("button", name="放大", exact=True).click()
+    assert scale.inner_text() != initial
+    page.get_by_role("button", name="缩小", exact=True).click()
+    assert scale.inner_text() == initial
+    page.get_by_label("定位任务", exact=True).select_option(label="T22 · 图库 · 联调")
+    assert scale.inner_text() == "100%" and not fits()
+    node = stage.locator("[data-task=T22]")
+    b = node.bounding_box()
+    x, y = b["x"] + b["width"]/2, b["y"] + b["height"]/2
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x+60, y+35, steps=6)
+    page.mouse.up()
+    page.wait_for_timeout(120)
+    assert abs(node.bounding_box()["x"] - b["x"] - 60) < 2 and not page.locator(".r6-drawer").count()
+    page.mouse.wheel(0, -120)
+    page.wait_for_timeout(160)
+    assert int(scale.inner_text().rstrip("%")) > 100
+    frame.focus()
+    frame.press("0")
+    assert fits()
+    frame.press("+")
+    left = stage.bounding_box()["x"]
+    frame.press("ArrowRight")
+    assert stage.bounding_box()["x"] < left
+    page.get_by_role("button", name="适应画布", exact=True).click()
+    assert fits()
+    page.get_by_label("定位任务", exact=True).select_option(label="T22 · 图库 · 联调")
+    node.click()
+    page.get_by_text("开工检查", exact=True).wait_for()
+    capture("detail")
+    page.get_by_role("button", name="适应画布", exact=True).click()
+    assert fits()
+    results["canvas"] = {"tasks": len(tasks), "edges": len(edges), "fit": initial}
+
+    page.get_by_role("button", name="查看任务详情", exact=False).click()
+    assert page.locator("#r6-task-detail").evaluate("el => el === document.activeElement")
+    assert page.locator("#r6-task-detail").get_by_role("button", name="复制").count() == 0
+    page.get_by_role("button", name="收起", exact=True).first.click()
+
+    # Chromium touch input goes through real browser events, including pointer capture.
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(200)
+    frame.scroll_into_view_if_needed()
+    assert fits()
+    before = int(scale.inner_text().rstrip("%"))
+    rect = frame.bounding_box()
+    x, y = rect["x"] + rect["width"]/2, rect["y"] + rect["height"]/2
+    session = page.context.new_cdp_session(page)
+    session.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 2})
+    for event, span in [("touchStart", 25), ("touchMove", 44), ("touchMove", 65), ("touchEnd", 0)]:
+        points = [{"x": x + d, "y": y, "id": i} for i, d in enumerate([-span, span])] if span else []
+        session.send("Input.dispatchTouchEvent", {"type": event, "touchPoints": points})
+    page.wait_for_timeout(200)
+    assert int(scale.inner_text().rstrip("%")) > before and not page.locator(".r6-drawer").count()
+    session.detach()
+    page.get_by_role("button", name="适应画布", exact=True).click()
+    assert fits()
+    results["canvas"].update({"touch_zoom": True})
+
+
+def _check_render_input(page, shots_dir: Path, results: dict) -> None:
+    """Full input, isolated incremental rehearsal and dense DAG routing."""
+    page.set_viewport_size({"width": 1440, "height": 1050})
+    widget = page.locator(".r6-workflow")
+    widget.get_by_role("button", name="统一输入", exact=True).click()
+    select = widget.get_by_label("输入示例")
+    apply = widget.get_by_role("button", name="应用到预览")
+    select.select_option("dense")
+    apply.click()
+    widget.get_by_text("模拟预览", exact=False).first.wait_for()
+    assert widget.locator(".flow-workers button").count() == 8
+    assert widget.locator('[data-task="E01"] progress').get_attribute("max") == "12"
+    widget.get_by_role("button", name="前置 1/4").click()
+    assert widget.locator('[data-task="D04"]').count() == 1
+    widget.get_by_role("tab", name="整图 (96)").click()
+    page.wait_for_function("document.querySelectorAll('.r6-dag-svg > path').length === 284")
+    assert widget.locator(".r6-dag-svg > path:not([opacity='0'])").count() == 15
+    widget.get_by_role("button", name="显示全部连线").click()
+    stage = widget.locator(".flow-map")
+    for width in (1440, 1024, 390, 320):
+        page.set_viewport_size({"width": width, "height": 1050})
+        page.wait_for_timeout(180)
+        assert stage.evaluate("""stage => {
+            const frame = stage.closest('.r6-viewport').getBoundingClientRect();
+            const nodes = [...stage.querySelectorAll('[data-task]')].map(e => e.getBoundingClientRect());
+            if (nodes.length !== 96 || document.documentElement.scrollWidth > innerWidth + 1) return false;
+            return nodes.every((r,i) => r.left >= frame.left && r.right <= frame.right &&
+                r.top >= frame.top && r.bottom <= frame.bottom &&
+                !nodes.some((s,j) => i !== j && r.left < s.right && r.right > s.left &&
+                    r.top < s.bottom && r.bottom > s.top));
+        }"""), width
+    page.set_viewport_size({"width": 1440, "height": 1050})
+    page.wait_for_timeout(240)
+    assert stage.evaluate("""stage => {
+        const rects = [...stage.querySelectorAll('[data-task]')].map(el => el.getBoundingClientRect());
+        return [...stage.querySelectorAll('svg > path')].every(p => {
+          const m = p.getScreenCTM(), len = p.getTotalLength();
+          for (let i=0; i<len; i+=3) {
+            const {x,y} = p.getPointAtLength(i).matrixTransform(m);
+            if (rects.some(r => x>r.left+1 && x<r.right-1 && y>r.top+1 && y<r.bottom-1)) return false;
+          }
+          return true;
+        });
+    }""")
+    widget.get_by_role("button", name="仅看相关连线").click()
+    shot = shots_dir / "canvas-dense.png"
+    widget.screenshot(path=str(shot))
+    results["shots"].append(str(shot))
+    widget.get_by_role("button", name="统一输入", exact=False).click()
+    select.select_option("handoff")
+    apply.click()
+    widget.locator(".flow-workers button").nth(6).wait_for()
+    assert widget.locator(".flow-workers button").count() == 7
+    assert widget.locator('[data-task="E01"] progress').get_attribute("value") == "2"
+    widget.get_by_role("button", name="统一输入", exact=False).click()
+    editor = widget.get_by_label("工作流 JSON")
+    editor.fill('{"expected_revision":1,"changes":[{"op":"remove_task","id":"E01"}]}')
+    apply.click()
+    widget.get_by_text("版本不符", exact=False).wait_for()
+    widget.get_by_role("button", name="取消").click()
+    widget.get_by_role("button", name="返回实际工作流").click()
+    assert not widget.locator(".flow-simulation").count()
+    results["dense"] = {"tasks": 96, "edges": 284, "simulated_runs": 8, "handoff": True}
+
+
 def run_browser_checks(shots_dir: Path = DEFAULT_SHOTS) -> dict:
     import threading
     import uvicorn
@@ -198,21 +414,10 @@ def run_browser_checks(shots_dir: Path = DEFAULT_SHOTS) -> dict:
                     page.screenshot(path=str(shot), full_page=True)
                     results["shots"].append(str(shot))
 
-                # Capture full-width "整图" view too
-                full_tab = page.get_by_role("tab", name="整图", exact=False)
-                if full_tab.count():
-                    full_tab.first.click()
-                    page.wait_for_timeout(250)
-                    shot_full = shots_dir / "collaboration-full-1440.png"
-                    page.screenshot(path=str(shot_full), full_page=True)
-                    results["shots"].append(str(shot_full))
-                    focus_tab = page.get_by_role("tab", name="聚焦", exact=True)
-                    if focus_tab.count():
-                        focus_tab.first.click()
-                        page.wait_for_timeout(200)
+                _check_full_graph(page, shots_dir, results)
 
                 # Capture MCP bridge dialog
-                page.get_by_role("button", name="MCP 已就绪", exact=False).click()
+                page.get_by_role("button", name="MCP 接入说明", exact=True).click()
                 page.wait_for_selector("dialog.r6-dialog[open]")
                 page.wait_for_timeout(250)
                 shot_mcp = shots_dir / "mcp-bridge-1024.png"
@@ -250,6 +455,22 @@ def run_browser_checks(shots_dir: Path = DEFAULT_SHOTS) -> dict:
                 ]:
                     page.goto(base + route, wait_until="domcontentloaded")
                     page.wait_for_timeout(800)
+                    if route == "/projects/ink-frame":
+                        architecture = page.locator("#architecture")
+                        architecture.get_by_role("button", name="蓝牙发送服务 · 传输层").click(timeout=5000)
+                        assert architecture.locator(".arch-peer").count() == 3
+                        assert architecture.locator(".arch-req").count() == 3
+                        paths = architecture.locator("svg > path")
+                        assert paths.count() == 4 and paths.evaluate_all("ps => ps.every(p => p.getTotalLength() > 10)")
+                        for width in (1280, 390, 320):
+                            page.set_viewport_size({"width": width, "height": 1280})
+                            page.wait_for_timeout(180)
+                            assert architecture.evaluate("el => el.scrollWidth <= el.clientWidth + 1")
+                            if width != 320:
+                                target = shots_dir / f"architecture-{width}.png"
+                                architecture.screenshot(path=str(target))
+                                results["shots"].append(str(target))
+                        page.set_viewport_size({"width": 1024, "height": 900})
                     shot = shots_dir / shot_name
                     page.screenshot(path=str(shot), full_page=True)
                     results["shots"].append(str(shot))
@@ -263,6 +484,9 @@ def run_browser_checks(shots_dir: Path = DEFAULT_SHOTS) -> dict:
                 shot_dark = shots_dir / "collaboration-dark-1024.png"
                 page.screenshot(path=str(shot_dark), full_page=True)
                 results["shots"].append(str(shot_dark))
+
+                _check_large_canvas(page, app.state.r6, shots_dir, results)
+                _check_render_input(page, shots_dir, results)
 
                 # Filter out harmless favicon 404 and expected pre-login 401
                 real_console_errors = [

@@ -1,0 +1,1218 @@
+{
+  "architecture": {
+    "components": [
+      {
+        "description": "展示业务记录、长文、联调证据和执行者。",
+        "id": "App",
+        "layer": "交互",
+        "tasks": [
+          "D1",
+          "E1",
+          "E3"
+        ],
+        "title": "工作台与自定义面板"
+      },
+      {
+        "description": "两种语义、同一任务 ID，聚焦或整图。",
+        "id": "Canvas",
+        "layer": "交互",
+        "tasks": [
+          "D1",
+          "E2",
+          "E3"
+        ],
+        "title": "流程和架构画布"
+      },
+      {
+        "description": "接收登记、变更、读取和回执查询。",
+        "id": "MCP",
+        "layer": "入口",
+        "tasks": [
+          "B1",
+          "C1",
+          "D2"
+        ],
+        "title": "外部 Agent 接入"
+      },
+      {
+        "description": "校验委托、持久化步骤、恢复部分成功。",
+        "id": "Registration",
+        "layer": "服务",
+        "tasks": [
+          "B1",
+          "B2",
+          "B3",
+          "B4"
+        ],
+        "title": "登记协调"
+      },
+      {
+        "description": "重查范围和前置，管理执行代次、手工接手和交接。",
+        "id": "Work",
+        "layer": "服务",
+        "tasks": [
+          "A2",
+          "D1",
+          "D2",
+          "D3",
+          "D4"
+        ],
+        "title": "任务执行与复核"
+      },
+      {
+        "description": "按授权返回所需范围和续读位置。",
+        "id": "Delta",
+        "layer": "服务",
+        "tasks": [
+          "C1",
+          "C3",
+          "C4"
+        ],
+        "title": "增量查询与预算"
+      },
+      {
+        "description": "按稳定 ID 表达组件、开发要求与执行前置。",
+        "id": "Graph",
+        "layer": "记录",
+        "tasks": [
+          "A1",
+          "C2"
+        ],
+        "title": "版本化架构与依赖"
+      },
+      {
+        "description": "保持面板定义和业务记录的版本独立。",
+        "id": "Builder",
+        "layer": "记录",
+        "tasks": [
+          "B4",
+          "E1"
+        ],
+        "title": "面板配置与记录"
+      },
+      {
+        "description": "阶段报告与自动化结果独立于用户验收。",
+        "id": "QA",
+        "layer": "核验",
+        "tasks": [
+          "A3",
+          "G1",
+          "G2",
+          "G3",
+          "G4",
+          "G5"
+        ],
+        "title": "阶段证据与回归"
+      }
+    ],
+    "features": [
+      {
+        "id": "R7_1",
+        "requirements": [
+          {
+            "id": "A1",
+            "tasks": [
+              "A1"
+            ],
+            "text": "固定项目、工作流、任务、组件、功能和要求的稳定标识。要求按功能 ID 与要求 ID 联合定位，连线增加独立 ID。保留跨项目来源、版本、可见范围和原始资料引用。应用配置版本、工作流定义版本、数据记录版本、事件游标、执行租约代次分别管理。"
+          },
+          {
+            "id": "A2",
+            "tasks": [
+              "A2"
+            ],
+            "text": "将交接到达、前置满足、可并行候选和成功领取分开。新增明确的交接提示字段，兼容旧客户端时保留原字段并标注语义。所有入口复用服务端开工检查。领取事务重查审批、输入、版本、读写范围、活动租约和阻塞决定。"
+          },
+          {
+            "id": "A3",
+            "tasks": [
+              "A3"
+            ],
+            "text": "将两套样例和已知失败固定为回归用例。排查 R6 重启测试后的身份上下文污染，恢复每个测试的身份变量；分别在有、无可选 sqlite_vec 的隔离环境核对检索及降级。"
+          },
+          {
+            "id": "G1",
+            "tasks": [
+              "G1"
+            ],
+            "text": "- 样例 A 可按 ID 核对 14 个组件、16 条组件关系、6 组功能、18 条要求、17 项任务和 25 条依赖。X03 归属为空仍能读到 quality/R2。添加无任务要求时显示未分配。\n- V02 已验证且交接到达时，X03 的 preflight 仍逐项显示 X01、X02 缺证据，claim 返回 409 和 waiting_dependency。补齐一项仍拦截，两项都通过且无冲突才可领取。\n- 两会话同时争同一任务只有一个成功。父子路径写冲突及读写冲突被挡住，共享只读允许。预检后突然出现的新占用也必须挡住。身份不同、任务同名的两个项目互不串写。\n- 重启用例后连续运行 [Builder 基础](../tests/test_builder_minimal.py) 和 [补丁测试](../tests/test_builder_patch_and_d2.py)，两项历史顺序失败消失。可选检索未运行的用例单列，不计通过。"
+          }
+        ],
+        "title": "R7.1 · 对象、权限与开工判定"
+      },
+      {
+        "id": "R7_2",
+        "requirements": [
+          {
+            "id": "B1",
+            "tasks": [
+              "B1"
+            ],
+            "text": "建议增加一个薄入口 loomind_register，沿用 [登记设计](r6-mcp-registration-design.md) 的 discover → preview → apply → status。工具描述仅保留必要参数，完整声明按对象类型发现。新建接受 spec、graph、bindings 任意合法组合，已有对象只传 ID、基准版本和差异。服务端调用现有领域服务，旧工具继续可用。"
+          },
+          {
+            "id": "B2",
+            "tasks": [
+              "B2"
+            ],
+            "text": "预览返回变更对象、占用影响、缺失字段、待确认项、所需权限及有效期。登记回执持久化 registration_id、发起身份、请求摘要、各步骤的幂等键、对象 ID、实际版本、状态、错误与下一步。预览不写业务记录。apply 重新校验权限与版本。"
+          },
+          {
+            "id": "B3",
+            "tasks": [
+              "B3"
+            ],
+            "text": "个人模式支持按项目委托指定 Agent 新建、追加独立任务、更新非破坏性视图。未委托时按现有权限提案。影响活动执行、撤销前置、放宽验收或改变已定方向时列出影响并请求对应授权。服务按实际差异判定，不能靠客户端自报低风险。成果验收独立保留。"
+          },
+          {
+            "id": "B4",
+            "tasks": [
+              "B4"
+            ],
+            "text": "跨存储按依赖发布。先确保被引用对象可用，再安装绑定，最后回读。先保存分项进度，失败时只续办未成功步骤。若 Builder 预览过期，重做该项预览；影响变化时重新确认。不能通过删除数据或恢复旧配置覆盖别人的后续修改。"
+          },
+          {
+            "id": "G2",
+            "tasks": [
+              "G2"
+            ],
+            "text": "- 从样例 B 一句话创建联调表、两张图及绑定声明。只建表、只登记双图、给旧面板追加视图三条路径均能独立通过。此期绑定先验引用与权限，完整嵌入在 R7.5 验收。\n- 对相同内容重放请求只得到同一份回执。相同幂等键换内容被拒。模拟工作流已发布而面板失败、响应丢失、服务重启、预览过期和他人先修改，均能查明各部分实际结果，恢复后无多余表、重复任务或重复版本。\n- 个人模式下分别测试未委托、已委托、撤销委托、只读用户和项目受限凭据。正常新增可按委托发布；改动在办任务会提示受影响执行。仅有项目权限且无建表权限时明确指出缺失能力。不得冒用所有者或把登记完成当成人工验收。"
+          }
+        ],
+        "title": "R7.2 · MCP 统一登记与分项发布"
+      },
+      {
+        "id": "R7_3",
+        "requirements": [
+          {
+            "id": "C1",
+            "tasks": [
+              "C1"
+            ],
+            "text": "新会话先读目录，含项目目标、组织规则入口、有效决定、版本、关键期限、活动与阻塞摘要、未归属任务和未分配要求。沿用 plan 的功能和任务视角，增加 component_id 查询，返回职责、双向直接关系、关联任务、要求、前置和继续读取引用。按功能查看时返回整组要求，跨组件去重。"
+          },
+          {
+            "id": "C2",
+            "tasks": [
+              "C2"
+            ],
+            "text": "支持按 ID 增删改组件、关系和要求。补丁先在内存合成，再校验引用、环路、权限和当前版本。多处共同变更同批生效。保留 set_architecture 兼容旧调用。业务记录、执行动作、展示位置各走原有写入路径。"
+          },
+          {
+            "id": "C3",
+            "tasks": [
+              "C3"
+            ],
+            "text": "增量订阅覆盖工作流、面板配置、绑定、记录、人工变更和权限变化。优先复用各来源现有版本或游标，由服务返回分来源检查点。快照与起始检查点对齐，处理并保存整页后才推进。游标绑定服务、身份、授权版本和查询范围；换项目、撤权、过滤条件变化或游标失效时重新发现。"
+          },
+          {
+            "id": "C4",
+            "tasks": [
+              "C4"
+            ],
+            "text": "既有查询最多取 100 条，补齐分页结束判定，覆盖字节截断与恰好 100 条边界。超预算返回总数、已返回范围、下一页及未读标识。安全条件在服务端全量核验，不依赖模型主动翻完。响应默认返回变更字段和回执，正文、图片及历史按授权引用取用。"
+          },
+          {
+            "id": "G3",
+            "tasks": [
+              "G3"
+            ],
+            "text": "- 走遍组件只能得到本例 17 条不同要求，补查未归属的 X03 后应覆盖全部 18 条。核对 16 条组件关系与 25 条开发依赖无遗漏。目录明确提示已覆盖和未展开范围。改一条要求只传该差异及版本，其他组件与边保持相同。\n- 连续写 0、1、99、100、101、205 个事件，跨页插入、断线重放、对象删除、跨项目来源撤权都要覆盖。增量合并结果与同身份全量快照一致。撤权后不返回隐藏对象的标题、数量及摘要。\n- 只改视图列不重传工作流，只汇报进展不触发架构发布，只新增证据不改任务定义。按第 4 节记录读写两侧成本，不能靠遗漏前置或改为多次隐性全量调用达标。"
+          }
+        ],
+        "title": "R7.3 · 低 token 读取与局部维护"
+      },
+      {
+        "id": "R7_4",
+        "requirements": [
+          {
+            "id": "D1",
+            "tasks": [
+              "D1"
+            ],
+            "text": "流程节点与执行者列表共用活动记录。优先显示真实 current_action、执行者类型、已记录工作时长和最近上报。详情可见依据、读写范围、预计完成时间、承诺截止时间、下一步和等待原因。未报工、等待、暂停、无心跳、失联、超时分别展示，禁止用文件名猜动作或把占用时间当有效工时。"
+          },
+          {
+            "id": "D2",
+            "tasks": [
+              "D2"
+            ],
+            "text": "用户可以直接领取、主动接手或仅登记一次已做的修改。已占用任务走交接流程。拟增 loomind_work(record_change)，同一事件分开记录当前执行者、实际修改人、认证登记者、发生时间、登记时间、来源、受影响对象、依据版本和预期动作。人直接改页面时由成功写入回执生成事件，Agent 转述保留来源与可信状态，无法核实则标明据用户描述。"
+          },
+          {
+            "id": "D4",
+            "tasks": [
+              "D4"
+            ],
+            "text": "以任务为中心记录开工、动作切换、阻塞、恢复和交付。无变化仅续租。身份从认证主体取得，显示名只用于展示。提交后按实际结果释放占用，超时、释放及人工留言都不能作为交付证据。"
+          },
+          {
+            "id": "D3",
+            "tasks": [
+              "D3"
+            ],
+            "text": "纯说明仅通知。输入或验收依据变化时标记受影响执行待复核，阻断旧输入提交和相应新领取。已读不清除阻塞。执行者获取差异、更新依据并重新检查，仍有冲突时继续等待。下游只在实际输入版本失效时复核。消息、核验、交接、退回和人工验收保留原链路。"
+          },
+          {
+            "id": "G4",
+            "tasks": [
+              "G4"
+            ],
+            "text": "- 样例 B 两个不同实例和一个人工账户并行，网页与 MCP 读到同一任务、依据、动作和时间。模拟无心跳、暂停、掉线、重领和服务重启，时长无重复计入，旧 run_id 或旧 lease_epoch 写入被拒。\n- 用户手改 C01 后由 Agent 代录，时间线明确谁改、谁记、谁仍在执行。重复代录不重复通知。已读后旧提交仍失败，复核后可继续。C02、C03 保持运行。人工接手后原 Agent 不再能写入该执行。指令、已做修改、人工验收三者分别可追溯。\n- 新 Agent 从 resume_pack 找到未处理意见、最新依据和交接证据。退回后再次交付生成新版本，旧签收不能自动确认新版。未获授权的 Agent 无法代签。"
+          }
+        ],
+        "title": "R7.4 · 人和多 Agent 协作"
+      },
+      {
+        "id": "R7_5",
+        "requirements": [
+          {
+            "id": "E1",
+            "tasks": [
+              "E1"
+            ],
+            "text": "为 Builder 补齐架构视图、工作流视图的能力声明、配置校验、运行时数据源和权限。按项目与工作流绑定，默认跟随已发布版，历史对照固定版本。联调表的 task_ref 从普通文本升级为可校验的授权引用。任务移除时保留历史说明。"
+          },
+          {
+            "id": "E2",
+            "tasks": [
+              "E2"
+            ],
+            "text": "分层总览先展示职责，聚焦组件只画直接关系并标注方向和交互内容。任务图保留整图、聚焦、列表、Mermaid、缩放、平移、双指、一键适应和定位。为长跳连线分配独立通道，避免线穿过节点文字。缩小时减少次要文字，点选可读完整内容。刷新状态保留所选任务和视口。"
+          },
+          {
+            "id": "E3",
+            "tasks": [
+              "E3"
+            ],
+            "text": "从概述、方案长文、决定、证据、截止日或执行者均能回到对应任务。复用暖色主题接口和现有导航。读取预算与回执按需查看，演示按钮、固定人物和模拟时长不进入正式界面。"
+          },
+          {
+            "id": "G5",
+            "tasks": [
+              "G5"
+            ],
+            "text": "- 逐张对照 [9 张效果图](assets/r7-mcp/README.md)，在 1440、1024、390、320 CSS 像素及明暗主题下留证。分别测试 17 节点 25 边、48 节点 62 边和现有单图上限 100 节点 300 边。全图可达、焦点不丢、页面无横向溢出，鼠标、触摸和键盘均能定位、读完正文及返回。超过上限有明确提示，不静默丢边。\n- 真实外部 MCP 宿主用两个独立 Agent 会话和一位用户走完第 1 节，另开干净会话接手。读写回执、任务状态、画布和业务记录逐项一致。再用非工程案例只登记教学进度表与周讯，确认不强加代码路径、工程图或团队入口。\n- 在旧实例的隔离副本演练升级和回退，旧面板、未发布草案、活动执行、旧版工具与权限仍有效。回退前停止新增登记并保存未完成回执，防止旧入口绕过仍有效的锁或复核要求。"
+          }
+        ],
+        "title": "R7.5 · 双图联动与交付演练"
+      }
+    ],
+    "links": [
+      {
+        "from": "App",
+        "label": "展示与定位",
+        "to": "Canvas"
+      },
+      {
+        "from": "App",
+        "label": "读取面板与记录",
+        "to": "Builder"
+      },
+      {
+        "from": "Canvas",
+        "label": "读取执行者与状态",
+        "to": "Work"
+      },
+      {
+        "from": "Canvas",
+        "label": "节点和关系",
+        "to": "Graph"
+      },
+      {
+        "from": "MCP",
+        "label": "提交声明与补丁",
+        "to": "Registration"
+      },
+      {
+        "from": "MCP",
+        "label": "按范围读取",
+        "to": "Delta"
+      },
+      {
+        "from": "MCP",
+        "label": "认领与代录",
+        "to": "Work"
+      },
+      {
+        "from": "Registration",
+        "label": "预览和发布视图",
+        "to": "Builder"
+      },
+      {
+        "from": "Registration",
+        "label": "校验版本和变更",
+        "to": "Graph"
+      },
+      {
+        "from": "Work",
+        "label": "核对开工依据",
+        "to": "Graph"
+      },
+      {
+        "from": "Delta",
+        "label": "读取执行变化",
+        "to": "Work"
+      },
+      {
+        "from": "Delta",
+        "label": "检查配置版本",
+        "to": "Builder"
+      },
+      {
+        "from": "Delta",
+        "label": "读取架构差异",
+        "to": "Graph"
+      },
+      {
+        "from": "QA",
+        "label": "回放登记与交接",
+        "to": "MCP"
+      }
+    ]
+  },
+  "direction": "LR",
+  "edges": [
+    {
+      "from": "A1",
+      "outputs": [
+        "identity_contract"
+      ],
+      "requires": "verified",
+      "to": "G1"
+    },
+    {
+      "from": "A2",
+      "outputs": [
+        "gate_matrix"
+      ],
+      "requires": "verified",
+      "to": "G1"
+    },
+    {
+      "from": "A3",
+      "outputs": [
+        "baseline"
+      ],
+      "requires": "verified",
+      "to": "G1"
+    },
+    {
+      "from": "G1",
+      "outputs": [
+        "report_G1"
+      ],
+      "requires": "verified",
+      "to": "B1"
+    },
+    {
+      "from": "B1",
+      "outputs": [
+        "register_contract"
+      ],
+      "requires": "verified",
+      "to": "B2"
+    },
+    {
+      "from": "G1",
+      "outputs": [
+        "report_G1"
+      ],
+      "requires": "verified",
+      "to": "B3"
+    },
+    {
+      "from": "B2",
+      "outputs": [
+        "receipt_store"
+      ],
+      "requires": "verified",
+      "to": "B4"
+    },
+    {
+      "from": "B3",
+      "outputs": [
+        "delegation_policy"
+      ],
+      "requires": "verified",
+      "to": "B4"
+    },
+    {
+      "from": "B4",
+      "outputs": [
+        "publish_recovery"
+      ],
+      "requires": "verified",
+      "to": "G2"
+    },
+    {
+      "from": "G1",
+      "outputs": [
+        "report_G1"
+      ],
+      "requires": "verified",
+      "to": "C1"
+    },
+    {
+      "from": "G1",
+      "outputs": [
+        "report_G1"
+      ],
+      "requires": "verified",
+      "to": "C2"
+    },
+    {
+      "from": "C1",
+      "outputs": [
+        "read_contract"
+      ],
+      "requires": "verified",
+      "to": "C3"
+    },
+    {
+      "from": "B2",
+      "outputs": [
+        "receipt_store"
+      ],
+      "requires": "verified",
+      "to": "C3"
+    },
+    {
+      "from": "C2",
+      "outputs": [
+        "design_patch"
+      ],
+      "requires": "verified",
+      "to": "C4"
+    },
+    {
+      "from": "C3",
+      "outputs": [
+        "delta_contract"
+      ],
+      "requires": "verified",
+      "to": "C4"
+    },
+    {
+      "from": "C4",
+      "outputs": [
+        "budget_report"
+      ],
+      "requires": "verified",
+      "to": "G3"
+    },
+    {
+      "from": "G1",
+      "outputs": [
+        "report_G1"
+      ],
+      "requires": "verified",
+      "to": "D1"
+    },
+    {
+      "from": "D1",
+      "outputs": [
+        "run_view"
+      ],
+      "requires": "verified",
+      "to": "D2"
+    },
+    {
+      "from": "B3",
+      "outputs": [
+        "delegation_policy"
+      ],
+      "requires": "verified",
+      "to": "D2"
+    },
+    {
+      "from": "C3",
+      "outputs": [
+        "delta_contract"
+      ],
+      "requires": "verified",
+      "to": "D2"
+    },
+    {
+      "from": "G1",
+      "outputs": [
+        "report_G1"
+      ],
+      "requires": "verified",
+      "to": "D4"
+    },
+    {
+      "from": "D2",
+      "outputs": [
+        "change_record"
+      ],
+      "requires": "verified",
+      "to": "D3"
+    },
+    {
+      "from": "D4",
+      "outputs": [
+        "handoff_contract"
+      ],
+      "requires": "verified",
+      "to": "D3"
+    },
+    {
+      "from": "C2",
+      "outputs": [
+        "design_patch"
+      ],
+      "requires": "verified",
+      "to": "D3"
+    },
+    {
+      "from": "D3",
+      "outputs": [
+        "review_gate"
+      ],
+      "requires": "verified",
+      "to": "G4"
+    },
+    {
+      "from": "G2",
+      "outputs": [
+        "report_G2"
+      ],
+      "requires": "verified",
+      "to": "G4"
+    },
+    {
+      "from": "G3",
+      "outputs": [
+        "report_G3"
+      ],
+      "requires": "verified",
+      "to": "G4"
+    },
+    {
+      "from": "G2",
+      "outputs": [
+        "report_G2"
+      ],
+      "requires": "verified",
+      "to": "E1"
+    },
+    {
+      "from": "G3",
+      "outputs": [
+        "report_G3"
+      ],
+      "requires": "verified",
+      "to": "E1"
+    },
+    {
+      "from": "G1",
+      "outputs": [
+        "report_G1"
+      ],
+      "requires": "verified",
+      "to": "E2"
+    },
+    {
+      "from": "E1",
+      "outputs": [
+        "view_bindings"
+      ],
+      "requires": "verified",
+      "to": "E3"
+    },
+    {
+      "from": "E2",
+      "outputs": [
+        "canvas_checks"
+      ],
+      "requires": "verified",
+      "to": "E3"
+    },
+    {
+      "from": "G4",
+      "outputs": [
+        "report_G4"
+      ],
+      "requires": "verified",
+      "to": "E3"
+    },
+    {
+      "from": "E3",
+      "outputs": [
+        "workspace_ux"
+      ],
+      "requires": "verified",
+      "to": "G5"
+    }
+  ],
+  "schema_version": 1,
+  "tasks": [
+    {
+      "acceptance": "稳定 ID、跨项目归属和五类版本互不混用；X03 未归属时仍能查到 quality/R2。",
+      "description": "R7.1 · 对象、权限与开工判定。固定项目、工作流、任务、组件、功能和要求的稳定标识。要求按功能 ID 与要求 ID 联合定位，连线增加独立 ID。保留跨项目来源、版本、可见范围和原始资料引用。应用配置版本、工作流定义版本、数据记录版本、事件游标、执行租约代次分别管理。",
+      "due": "",
+      "id": "A1",
+      "inputs": [],
+      "outputs": [
+        "identity_contract"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "A1",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.1"
+      },
+      "title": "对象标识与版本契约",
+      "writes": [
+        "repo:loomind-bench/loomind_bench/core/r6_workflow.py",
+        "repo:loomind-bench/docs/r7-contracts.md"
+      ]
+    },
+    {
+      "acceptance": "V02 交接后仍缺 X01 或 X02 时 X03 拒领；竞态唯一成功，父子路径互斥且共享读可并行。",
+      "description": "R7.1 · 对象、权限与开工判定。将交接到达、前置满足、可并行候选和成功领取分开。新增明确的交接提示字段，兼容旧客户端时保留原字段并标注语义。所有入口复用服务端开工检查。领取事务重查审批、输入、版本、读写范围、活动租约和阻塞决定。",
+      "due": "",
+      "id": "A2",
+      "inputs": [],
+      "outputs": [
+        "gate_matrix"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "A2",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.1"
+      },
+      "title": "交接提示与开工判定",
+      "writes": [
+        "repo:loomind-bench/loomind_bench/core/r6_store.py",
+        "repo:loomind-bench/loomind_bench/core/r6_collab.py",
+        "repo:loomind-bench/tests/test_r6_workflow_r62.py"
+      ]
+    },
+    {
+      "acceptance": "样例 A 保留核验快照、B 从零建图。消除两项 Builder 顺序失败，分别验证有无 sqlite_vec。",
+      "description": "R7.1 · 对象、权限与开工判定。将两套样例和已知失败固定为回归用例。排查 R6 重启测试后的身份上下文污染，恢复每个测试的身份变量；分别在有、无可选 sqlite_vec 的隔离环境核对检索及降级。",
+      "due": "",
+      "id": "A3",
+      "inputs": [],
+      "outputs": [
+        "baseline"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "A3",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.1"
+      },
+      "title": "固定样例与隔离回归",
+      "writes": [
+        "repo:loomind-bench/tests/test_r6_tasks_r61.py",
+        "repo:loomind-bench/tests/test_r6_handoff_r63.py",
+        "repo:loomind-bench/tests/test_semantic_discovery.py",
+        "repo:loomind-bench/examples/r7/fixtures"
+      ]
+    },
+    {
+      "acceptance": "- 样例 A 可按 ID 核对 14 个组件、16 条组件关系、6 组功能、18 条要求、17 项任务和 25 条依赖。X03 归属为空仍能读到 quality/R2。添加无任务要求时显示未分配。\n- V02 已验证且交接到达时，X03 的 preflight 仍逐项显示 X01、X02 缺证据，claim 返回 409 和 waiting_dependency。补齐一项仍拦截，两项都通过且无冲突才可领取。\n- 两会话同时争同一任务只有一个成功。父子路径写冲突及读写冲突被挡住，共享只读允许。预检后突然出现的新占用也必须挡住。身份不同、任务同名的两个项目互不串写。\n- 重启用例后连续运行 [Builder 基础](../tests/test_builder_minimal.py) 和 [补丁测试](../tests/test_builder_patch_and_d2.py)，两项历史顺序失败消失。可选检索未运行的用例单列，不计通过。",
+      "description": "对象、权限与开工判定。核查各项验证证据和未测项，提交阶段报告；不替用户验收。",
+      "due": "",
+      "id": "G1",
+      "inputs": [],
+      "outputs": [
+        "report_G1"
+      ],
+      "read_only": false,
+      "reads": [
+        "repo:loomind-bench/docs/r7-development-plan.md"
+      ],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.1 验收"
+      },
+      "title": "R7.1 阶段复验",
+      "writes": [
+        "repo:loomind-bench/docs/acceptance/r7/1"
+      ]
+    },
+    {
+      "acceptance": "外部 Agent 一句话可预览面板、双图或合法组合；旧工具仍可独立调用。",
+      "description": "R7.2 · MCP 统一登记与分项发布。建议增加一个薄入口 loomind_register，沿用 [登记设计](r6-mcp-registration-design.md) 的 discover → preview → apply → status。工具描述仅保留必要参数，完整声明按对象类型发现。新建接受 spec、graph、bindings 任意合法组合，已有对象只传 ID、基准版本和差异。服务端调用现有领域服务，旧工具继续可用。",
+      "due": "",
+      "id": "B1",
+      "inputs": [],
+      "outputs": [
+        "register_contract"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "B1",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.2"
+      },
+      "title": "统一登记入口",
+      "writes": [
+        "repo:loomind-bench/loomind_bench/agent/mcp.py",
+        "repo:loomind-bench/loomind_bench/core/registration/api.py"
+      ]
+    },
+    {
+      "acceptance": "预览零业务写入；相同请求重试同一回执，异内容拒绝；断线重启能接续。",
+      "description": "R7.2 · MCP 统一登记与分项发布。预览返回变更对象、占用影响、缺失字段、待确认项、所需权限及有效期。登记回执持久化 registration_id、发起身份、请求摘要、各步骤的幂等键、对象 ID、实际版本、状态、错误与下一步。预览不写业务记录。apply 重新校验权限与版本。",
+      "due": "",
+      "id": "B2",
+      "inputs": [],
+      "outputs": [
+        "receipt_store"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "B2",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.2"
+      },
+      "title": "持久化分项回执",
+      "writes": [
+        "repo:loomind-bench/loomind_bench/core/registration/store.py",
+        "repo:loomind-bench/loomind_bench/core/db.py"
+      ]
+    },
+    {
+      "acceptance": "未委托不得自批，授权追加按差异发布，撤权立即生效；不得擅改在办依据或代签成果。",
+      "description": "R7.2 · MCP 统一登记与分项发布。个人模式支持按项目委托指定 Agent 新建、追加独立任务、更新非破坏性视图。未委托时按现有权限提案。影响活动执行、撤销前置、放宽验收或改变已定方向时列出影响并请求对应授权。服务按实际差异判定，不能靠客户端自报低风险。成果验收独立保留。",
+      "due": "",
+      "id": "B3",
+      "inputs": [],
+      "outputs": [
+        "delegation_policy"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "B3",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.2"
+      },
+      "title": "按项目委托与变更授权",
+      "writes": [
+        "repo:loomind-bench/loomind_bench/core/r5_store.py",
+        "repo:loomind-bench/loomind_bench/core/registration/policy.py"
+      ]
+    },
+    {
+      "acceptance": "工作流已发布而面板失败时只重试失败项；计划过期重预览，冲突不覆盖，结果按项回读。",
+      "description": "R7.2 · MCP 统一登记与分项发布。跨存储按依赖发布。先确保被引用对象可用，再安装绑定，最后回读。先保存分项进度，失败时只续办未成功步骤。若 Builder 预览过期，重做该项预览；影响变化时重新确认。不能通过删除数据或恢复旧配置覆盖别人的后续修改。",
+      "due": "",
+      "id": "B4",
+      "inputs": [],
+      "outputs": [
+        "publish_recovery"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "B4",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.2"
+      },
+      "title": "跨存储发布与恢复",
+      "writes": [
+        "repo:loomind-bench/loomind_bench/core/registration/apply.py",
+        "repo:loomind-bench/loomind_bench/core/builder.py",
+        "repo:loomind-bench/tests/test_builder_patch_and_d2.py"
+      ]
+    },
+    {
+      "acceptance": "- 从样例 B 一句话创建联调表、两张图及绑定声明。只建表、只登记双图、给旧面板追加视图三条路径均能独立通过。此期绑定先验引用与权限，完整嵌入在 R7.5 验收。\n- 对相同内容重放请求只得到同一份回执。相同幂等键换内容被拒。模拟工作流已发布而面板失败、响应丢失、服务重启、预览过期和他人先修改，均能查明各部分实际结果，恢复后无多余表、重复任务或重复版本。\n- 个人模式下分别测试未委托、已委托、撤销委托、只读用户和项目受限凭据。正常新增可按委托发布；改动在办任务会提示受影响执行。仅有项目权限且无建表权限时明确指出缺失能力。不得冒用所有者或把登记完成当成人工验收。",
+      "description": "MCP 统一登记与分项发布。核查各项验证证据和未测项，提交阶段报告；不替用户验收。",
+      "due": "",
+      "id": "G2",
+      "inputs": [],
+      "outputs": [
+        "report_G2"
+      ],
+      "read_only": false,
+      "reads": [
+        "repo:loomind-bench/docs/r7-development-plan.md"
+      ],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.2 验收"
+      },
+      "title": "R7.2 阶段复验",
+      "writes": [
+        "repo:loomind-bench/docs/acceptance/r7/2"
+      ]
+    },
+    {
+      "acceptance": "索引覆盖完整 18 条要求及未归属 X03，组件只返直接关系，跨组件去重，目录与 Flow 首包合计不超过 900 token。",
+      "description": "R7.3 · 低 token 读取与局部维护。新会话先读目录，含项目目标、组织规则入口、有效决定、版本、关键期限、活动与阻塞摘要、未归属任务和未分配要求。沿用 plan 的功能和任务视角，增加 component_id 查询，返回职责、双向直接关系、关联任务、要求、前置和继续读取引用。按功能查看时返回整组要求，跨组件去重。",
+      "due": "",
+      "id": "C1",
+      "inputs": [],
+      "outputs": [
+        "read_contract"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "C1",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.3"
+      },
+      "title": "按组件和功能读取",
+      "writes": [
+        "repo:loomind-bench/loomind_bench/core/r7_read.py",
+        "repo:loomind-bench/tests/test_r6_architecture.py"
+      ]
+    },
+    {
+      "acceptance": "只改一条要求无需传整图；引用错误、执行环路或旧版本被拒；旧 set_architecture 保持兼容。",
+      "description": "R7.3 · 低 token 读取与局部维护。支持按 ID 增删改组件、关系和要求。补丁先在内存合成，再校验引用、环路、权限和当前版本。多处共同变更同批生效。保留 set_architecture 兼容旧调用。业务记录、执行动作、展示位置各走原有写入路径。",
+      "due": "",
+      "id": "C2",
+      "inputs": [],
+      "outputs": [
+        "design_patch"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "C2",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.3"
+      },
+      "title": "架构与要求局部补丁",
+      "writes": [
+        "repo:loomind-bench/loomind_bench/core/r6_workflow.py",
+        "repo:loomind-bench/tests/test_r7_arch_patch.py"
+      ]
+    },
+    {
+      "acceptance": "统一返回各来源检查点，撤权、切换身份和过滤条件使旧缓存失效；增量与授权快照一致。",
+      "description": "R7.3 · 低 token 读取与局部维护。增量订阅覆盖工作流、面板配置、绑定、记录、人工变更和权限变化。优先复用各来源现有版本或游标，由服务返回分来源检查点。快照与起始检查点对齐，处理并保存整页后才推进。游标绑定服务、身份、授权版本和查询范围；换项目、撤权、过滤条件变化或游标失效时重新发现。",
+      "due": "",
+      "id": "C3",
+      "inputs": [],
+      "outputs": [
+        "delta_contract"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "C3",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.3"
+      },
+      "title": "跨来源增量与撤权",
+      "writes": [
+        "repo:loomind-bench/loomind_bench/core/r7_changes.py",
+        "repo:loomind-bench/loomind_bench/core/r6_collab.py"
+      ]
+    },
+    {
+      "acceptance": "按计划第 4 节测双向成本，覆盖 0/1/99/100/101/205 条、长中文和断线；前置不漏，单次空轮询合计不超过 100 token。",
+      "description": "R7.3 · 低 token 读取与局部维护。既有查询最多取 100 条，补齐分页结束判定，覆盖字节截断与恰好 100 条边界。超预算返回总数、已返回范围、下一页及未读标识。安全条件在服务端全量核验，不依赖模型主动翻完。响应默认返回变更字段和回执，正文、图片及历史按授权引用取用。",
+      "due": "",
+      "id": "C4",
+      "inputs": [],
+      "outputs": [
+        "budget_report"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "C4",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.3"
+      },
+      "title": "分页与 token 预算",
+      "writes": [
+        "repo:loomind-bench/tests/test_r6_budgets_and_migration.py",
+        "repo:loomind-bench/examples/r7/budgets",
+        "repo:loomind-bench/loomind_bench/core/r7_changes.py"
+      ]
+    },
+    {
+      "acceptance": "- 走遍组件只能得到本例 17 条不同要求，补查未归属的 X03 后应覆盖全部 18 条。核对 16 条组件关系与 25 条开发依赖无遗漏。目录明确提示已覆盖和未展开范围。改一条要求只传该差异及版本，其他组件与边保持相同。\n- 连续写 0、1、99、100、101、205 个事件，跨页插入、断线重放、对象删除、跨项目来源撤权都要覆盖。增量合并结果与同身份全量快照一致。撤权后不返回隐藏对象的标题、数量及摘要。\n- 只改视图列不重传工作流，只汇报进展不触发架构发布，只新增证据不改任务定义。按第 4 节记录读写两侧成本，不能靠遗漏前置或改为多次隐性全量调用达标。",
+      "description": "低 token 读取与局部维护。核查各项验证证据和未测项，提交阶段报告；不替用户验收。",
+      "due": "",
+      "id": "G3",
+      "inputs": [],
+      "outputs": [
+        "report_G3"
+      ],
+      "read_only": false,
+      "reads": [
+        "repo:loomind-bench/docs/r7-development-plan.md"
+      ],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.3 验收"
+      },
+      "title": "R7.3 阶段复验",
+      "writes": [
+        "repo:loomind-bench/docs/acceptance/r7/3"
+      ]
+    },
+    {
+      "acceptance": "同时显示三方真实动作、依据、期限和上报时刻；未报工、失联和等待分别展示，不能虚增工时。",
+      "description": "R7.4 · 人和多 Agent 协作。流程节点与执行者列表共用活动记录。优先显示真实 current_action、执行者类型、已记录工作时长和最近上报。详情可见依据、读写范围、预计完成时间、承诺截止时间、下一步和等待原因。未报工、等待、暂停、无心跳、失联、超时分别展示，禁止用文件名猜动作或把占用时间当有效工时。",
+      "due": "",
+      "id": "D1",
+      "inputs": [],
+      "outputs": [
+        "run_view"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "D1",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.4"
+      },
+      "title": "执行者列表与真实计时",
+      "writes": [
+        "repo:loomind-bench/web/src/r6/WorkflowGraph.tsx",
+        "repo:loomind-bench/web/src/r6/CollaborationPage.tsx",
+        "repo:loomind-bench/web/src/r6/time.tsx"
+      ]
+    },
+    {
+      "acceptance": "操作者、执行者和登记者独立追溯，手改回执去重，转述不冒签，接手后旧实例不能再写。",
+      "description": "R7.4 · 人和多 Agent 协作。用户可以直接领取、主动接手或仅登记一次已做的修改。已占用任务走交接流程。拟增 loomind_work(record_change)，同一事件分开记录当前执行者、实际修改人、认证登记者、发生时间、登记时间、来源、受影响对象、依据版本和预期动作。人直接改页面时由成功写入回执生成事件，Agent 转述保留来源与可信状态，无法核实则标明据用户描述。",
+      "due": "",
+      "id": "D2",
+      "inputs": [],
+      "outputs": [
+        "change_record"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "D2",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.4"
+      },
+      "title": "人工接手与变更代录",
+      "writes": [
+        "repo:loomind-bench/loomind_bench/agent/mcp.py",
+        "repo:loomind-bench/loomind_bench/web/r6_api.py",
+        "repo:loomind-bench/loomind_bench/core/r7_manual.py"
+      ]
+    },
+    {
+      "acceptance": "无变化仅续租，提交和释放分开；退回重交后旧签收失效，超时不解锁下游。",
+      "description": "R7.4 · 人和多 Agent 协作。以任务为中心记录开工、动作切换、阻塞、恢复和交付。无变化仅续租。身份从认证主体取得，显示名只用于展示。提交后按实际结果释放占用，超时、释放及人工留言都不能作为交付证据。",
+      "due": "",
+      "id": "D4",
+      "inputs": [],
+      "outputs": [
+        "handoff_contract"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "D4",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.4"
+      },
+      "title": "执行生命周期与交接",
+      "writes": [
+        "repo:loomind-bench/loomind_bench/core/r6_store.py",
+        "repo:loomind-bench/tests/test_r6_handoff_r63.py"
+      ]
+    },
+    {
+      "acceptance": "C01 手改后只影响相关任务，已读仍拒绝旧依据提交；换依据后重新预检，C02 和 C03 不受阻。",
+      "description": "R7.4 · 人和多 Agent 协作。纯说明仅通知。输入或验收依据变化时标记受影响执行待复核，阻断旧输入提交和相应新领取。已读不清除阻塞。执行者获取差异、更新依据并重新检查，仍有冲突时继续等待。下游只在实际输入版本失效时复核。消息、核验、交接、退回和人工验收保留原链路。",
+      "due": "",
+      "id": "D3",
+      "inputs": [],
+      "outputs": [
+        "review_gate"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "D3",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.4"
+      },
+      "title": "影响分析与强制复核",
+      "writes": [
+        "repo:loomind-bench/loomind_bench/core/r6_store.py",
+        "repo:loomind-bench/loomind_bench/core/r6_collab.py",
+        "repo:loomind-bench/tests/test_r7_recheck.py"
+      ]
+    },
+    {
+      "acceptance": "- 样例 B 两个不同实例和一个人工账户并行，网页与 MCP 读到同一任务、依据、动作和时间。模拟无心跳、暂停、掉线、重领和服务重启，时长无重复计入，旧 run_id 或旧 lease_epoch 写入被拒。\n- 用户手改 C01 后由 Agent 代录，时间线明确谁改、谁记、谁仍在执行。重复代录不重复通知。已读后旧提交仍失败，复核后可继续。C02、C03 保持运行。人工接手后原 Agent 不再能写入该执行。指令、已做修改、人工验收三者分别可追溯。\n- 新 Agent 从 resume_pack 找到未处理意见、最新依据和交接证据。退回后再次交付生成新版本，旧签收不能自动确认新版。未获授权的 Agent 无法代签。",
+      "description": "人和多 Agent 协作。核查各项验证证据和未测项，提交阶段报告；不替用户验收。",
+      "due": "",
+      "id": "G4",
+      "inputs": [],
+      "outputs": [
+        "report_G4"
+      ],
+      "read_only": false,
+      "reads": [
+        "repo:loomind-bench/docs/r7-development-plan.md"
+      ],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.4 验收"
+      },
+      "title": "R7.4 阶段复验",
+      "writes": [
+        "repo:loomind-bench/docs/acceptance/r7/4"
+      ]
+    },
+    {
+      "acceptance": "按权限发现和嵌入双图，支持历史版本、任务引用校验与移除提示；只加计数保留原数据。",
+      "description": "R7.5 · 双图联动与交付演练。为 Builder 补齐架构视图、工作流视图的能力声明、配置校验、运行时数据源和权限。按项目与工作流绑定，默认跟随已发布版，历史对照固定版本。联调表的 task_ref 从普通文本升级为可校验的授权引用。任务移除时保留历史说明。",
+      "due": "",
+      "id": "E1",
+      "inputs": [],
+      "outputs": [
+        "view_bindings"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "E1",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.5"
+      },
+      "title": "面板绑定双图与证据",
+      "writes": [
+        "repo:loomind-bench/loomind_bench/core/builder.py",
+        "repo:loomind-bench/loomind_bench/core/page_runtime.py",
+        "repo:loomind-bench/web/src/page-system"
+      ]
+    },
+    {
+      "acceptance": "17/25、48/62、100/300 三档图可缩放定位；状态刷新视口不跳，窄屏不横溢，超限明确提示。",
+      "description": "R7.5 · 双图联动与交付演练。分层总览先展示职责，聚焦组件只画直接关系并标注方向和交互内容。任务图保留整图、聚焦、列表、Mermaid、缩放、平移、双指、一键适应和定位。为长跳连线分配独立通道，避免线穿过节点文字。缩小时减少次要文字，点选可读完整内容。刷新状态保留所选任务和视口。",
+      "due": "",
+      "id": "E2",
+      "inputs": [],
+      "outputs": [
+        "canvas_checks"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "E2",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.5"
+      },
+      "title": "画布布局与复杂图适配",
+      "writes": [
+        "repo:loomind-bench/web/src/r6/WorkflowCanvas.tsx",
+        "repo:loomind-bench/web/src/r6/ProjectArchitecture.tsx",
+        "repo:loomind-bench/web/src/r6/r6.css"
+      ]
+    },
+    {
+      "acceptance": "从长文、证据、决定、执行者和日程可定位任务并返回。四视口、明暗主题与教学非工程场景通过。",
+      "description": "R7.5 · 双图联动与交付演练。从概述、方案长文、决定、证据、截止日或执行者均能回到对应任务。复用暖色主题接口和现有导航。读取预算与回执按需查看，演示按钮、固定人物和模拟时长不进入正式界面。",
+      "due": "",
+      "id": "E3",
+      "inputs": [],
+      "outputs": [
+        "workspace_ux"
+      ],
+      "read_only": false,
+      "reads": [],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "item": "E3",
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.5"
+      },
+      "title": "项目正文与双图联动",
+      "writes": [
+        "repo:loomind-bench/web/src/r5/ProjectPage.tsx",
+        "repo:loomind-bench/web/src/r6/ProjectR6Panel.tsx",
+        "repo:loomind-bench/web/src/pages/UnifiedSchedulePage.tsx",
+        "repo:loomind-bench/examples/r7/browser"
+      ]
+    },
+    {
+      "acceptance": "- 逐张对照 [9 张效果图](assets/r7-mcp/README.md)，在 1440、1024、390、320 CSS 像素及明暗主题下留证。分别测试 17 节点 25 边、48 节点 62 边和现有单图上限 100 节点 300 边。全图可达、焦点不丢、页面无横向溢出，鼠标、触摸和键盘均能定位、读完正文及返回。超过上限有明确提示，不静默丢边。\n- 真实外部 MCP 宿主用两个独立 Agent 会话和一位用户走完第 1 节，另开干净会话接手。读写回执、任务状态、画布和业务记录逐项一致。再用非工程案例只登记教学进度表与周讯，确认不强加代码路径、工程图或团队入口。\n- 在旧实例的隔离副本演练升级和回退，旧面板、未发布草案、活动执行、旧版工具与权限仍有效。回退前停止新增登记并保存未完成回执，防止旧入口绕过仍有效的锁或复核要求。",
+      "description": "双图联动与交付演练。核查各项验证证据和未测项，提交阶段报告；不替用户验收。",
+      "due": "",
+      "id": "G5",
+      "inputs": [],
+      "outputs": [
+        "report_G5"
+      ],
+      "read_only": false,
+      "reads": [
+        "repo:loomind-bench/docs/r7-development-plan.md"
+      ],
+      "recommended_by": "",
+      "scope_status": "declared",
+      "source_ref": {
+        "plan": "docs/r7-development-plan.md",
+        "section": "R7.5 验收"
+      },
+      "title": "R7.5 集成交付复验",
+      "writes": [
+        "repo:loomind-bench/docs/acceptance/r7/5"
+      ]
+    }
+  ],
+  "timezone": "Asia/Shanghai",
+  "title": "R7 · MCP 统一登记、低 token 维护与多 Agent 协作"
+}

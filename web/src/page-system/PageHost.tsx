@@ -1,4 +1,5 @@
 import { lazy, Suspense, useCallback, useRef, useState, type ReactNode } from 'react';
+import PanelBindings from '../r6/PanelBindings';
 import Layout from '../components/Layout';
 import { ErrorBox, Loading } from '../components/States';
 import { useApi } from '../hooks/useApi';
@@ -24,7 +25,9 @@ function PageView({ page, refresh, stale, onEdit, extra }: {
     {extra}
     <div ref={hostRef} className="page-host-body">
       {stale && <p role="status" className="mb-3 text-xs text-dim">后台更新暂不可用；当前内容已保留。</p>}
-      <ReadOnlyCanvas page={page} bp={bp} headerSlot={headerSlot} refresh={refresh} />
+      <PanelBindings key={page.id} id={page.id}>
+        <ReadOnlyCanvas page={page} bp={bp} headerSlot={headerSlot} refresh={refresh} />
+      </PanelBindings>
     </div>
   </Layout>;
 }

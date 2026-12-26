@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import hashlib
+from copy import deepcopy
 from datetime import datetime
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from zoneinfo import ZoneInfo
@@ -385,6 +387,24 @@ def scope_conflict_reason(
     return None
 
 
+def parallel_batch(ready: Sequence[Dict[str, Any]]) -> Tuple[List[str], List[dict]]:
+    """Greedy independent set in declared task order, with a reason for each excluded choice."""
+    batch: List[dict] = []
+    alternatives = []
+    for task in ready:
+        for other in batch:
+            reason = scope_conflict_reason(task["writes"], task["reads"], other["writes"], other["reads"],
+                                           req_read_only=task["read_only"], held_read_only=other["read_only"])
+            if not reason and any(detect_merge_risk(a, b) for a in task["writes"] for b in other["writes"]):
+                reason = {"kind": "merge_risk"}
+            if reason:
+                alternatives.append({"id": task["id"], "with": other["id"], **reason})
+                break
+        else:
+            batch.append(task)
+    return [t["id"] for t in batch], alternatives
+
+
 def detect_cycles(task_ids: Iterable[str], edges: Sequence[Dict[str, Any]]) -> List[List[str]]:
     """Detect directed cycles using DFS; returns list of cycle node lists."""
     nodes = list(dict.fromkeys(task_ids))
@@ -469,6 +489,83 @@ def _normalize_scope_list(raw: Any, path: str, errors: List[Dict[str, Any]]) -> 
         if norm not in out:
             out.append(norm)
     return out
+
+
+def validate_architecture(raw: Any, task_ids: Set[str]) -> Dict[str, Any]:
+    """Validate design relationships independently of the acyclic execution graph."""
+    def invalid(path: str, message: str) -> None:
+        raise WorkflowError("invalid_architecture", f"{path}: {message}",
+                            errors=[{"path": "/graph/architecture/" + path, "message": message}])
+
+    def items(value: Any, path: str, limit: int = MAX_NODES) -> List[Dict[str, Any]]:
+        if not isinstance(value, list) or len(value) > limit or not all(isinstance(x, dict) for x in value):
+            invalid(path, f"必须是最多 {limit} 项的对象数组")
+        return value
+
+    def text(item: dict, key: str, path: str, limit: int = 200) -> str:
+        value = item.get(key)
+        if not isinstance(value, str) or not 0 < len(value.strip()) <= limit:
+            invalid(f"{path}/{key}", f"需要 1–{limit} 字的文本")
+        return value.strip()
+
+    def identifier(item: dict, seen: Set[str], path: str) -> str:
+        value = text(item, "id", path)
+        if not _ID_RE.fullmatch(value) or value in seen:
+            invalid(path, "标识符不合法或重复")
+        seen.add(value)
+        return value
+
+    def refs(item: dict, path: str) -> List[str]:
+        ids = item.get("tasks", [])
+        if not isinstance(ids, list) or not all(isinstance(t, str) and t in task_ids for t in ids):
+            invalid(path + "/tasks", "只能引用当前工作流内存在的任务 ID")
+        return list(dict.fromkeys(ids))
+
+    if not isinstance(raw, dict) or set(raw) - {"components", "links", "features"}:
+        invalid("", "支持 components、links 和 features")
+    components, links, features = [], [], []
+    component_ids: Set[str] = set()
+    feature_ids: Set[str] = set()
+    for i, c in enumerate(items(raw.get("components", []), "components")):
+        path = f"components/{i}"
+        components.append({"id": identifier(c, component_ids, path), "title": text(c, "title", path),
+                           "layer": text(c, "layer", path, 60), "description": text(c, "description", path, 2000),
+                           "tasks": refs(c, path)})
+    link_ids: Set[str] = set()
+    for i, link in enumerate(items(raw.get("links", []), "links", MAX_EDGES)):
+        path = f"links/{i}"
+        src, dst = text(link, "from", path), text(link, "to", path)
+        if src not in component_ids or dst not in component_ids or src == dst:
+            invalid(path, "关系两端必须引用不同的已登记组件")
+        entry = {"from": src, "to": dst, "label": text(link, "label", path)}
+        if "id" in link:
+            entry["id"] = identifier(link, link_ids, path)
+        links.append(entry)
+    for i, f in enumerate(items(raw.get("features", []), "features")):
+        path = f"features/{i}"
+        req_ids: Set[str] = set()
+        requirements = []
+        for j, req in enumerate(items(f.get("requirements"), path + "/requirements")):
+            key = f"{path}/requirements/{j}"
+            requirements.append({"id": identifier(req, req_ids, key), "text": text(req, "text", key, 4000),
+                                 "tasks": refs(req, key)})
+        if not requirements:
+            invalid(path, "至少需要一条功能要求，可暂不分配任务")
+        features.append({"id": identifier(f, feature_ids, path), "title": text(f, "title", path),
+                         "requirements": requirements})
+    return {"components": components, "links": links, "features": features}
+
+
+def task_design(architecture: Dict[str, Any], task_id: str) -> Dict[str, Any]:
+    """Project just the part of an approved design that is binding on this task."""
+    components = [c for c in architecture.get("components", []) if task_id in c["tasks"]]
+    ids = {c["id"] for c in components}
+    return {
+        "components": components,
+        "links": [link for link in architecture.get("links", []) if ids.intersection((link["from"], link["to"]))],
+        "requirements": [{"feature_id": f["id"], "title": f["title"], **r}
+                         for f in architecture.get("features", []) for r in f["requirements"] if task_id in r["tasks"]],
+    }
 
 
 def validate_workflow_graph(
@@ -715,6 +812,9 @@ def validate_workflow_graph(
         "edges": canonical_edges,
     }
 
+    if "architecture" in graph:
+        canonical_graph["architecture"] = validate_architecture(graph["architecture"], set(task_map))
+
     if incomplete_fields and not allow_incomplete:
         raise WorkflowError(
             "draft_incomplete",
@@ -789,6 +889,50 @@ def merge_mermaid_with_fields(
     }
 
 
+def identified_links(links):
+    """Stable handles for legacy links, without changing published documents."""
+    used = {link["id"] for link in links if "id" in link}
+    for link in links:
+        if "id" in link:
+            yield dict(link)
+            continue
+        key = "|".join(link[k] for k in ("from", "to", "label"))
+        name = "L" + hashlib.sha256(key.encode()).hexdigest()[:14]
+        while name in used:
+            name += "x"
+        used.add(name)
+        yield dict(link, id=name)
+
+
+def patch_design(design, action, kind, change):
+    group = design
+    if kind == "requirement":
+        group = next((f for f in design.get("features", []) if f["id"] == change.get("feature_id")), None)
+        if group is None:
+            raise WorkflowError("feature_not_found", "请指定已有 feature_id")
+    key = kind + "s"
+    if kind == "link":
+        group[key] = list(identified_links(group.get(key, [])))
+    rows = group.setdefault(key, [])
+    value = change.get(kind) if action == "add" else change.get("set", {})
+    if not isinstance(value, dict):
+        raise WorkflowError("invalid_architecture", f"{kind} 缺少对象")
+    target = value.get("id") if action == "add" else change.get("id")
+    row = next((r for r in rows if r.get("id") == target), None)
+    if action == "add":
+        if row is not None or not target:
+            raise WorkflowError("invalid_architecture", f"{kind} 需要唯一 id")
+        rows.append(deepcopy(value))
+    elif row is None:
+        raise WorkflowError("invalid_architecture", f"{kind} 不存在")
+    elif action == "remove":
+        rows.remove(row)
+    elif "id" in value or not value or set(value) - set(row):
+        raise WorkflowError("invalid_architecture", "只能更新已有字段，不能修改 id")
+    else:
+        row.update(deepcopy(value))
+
+
 def apply_patch_changes(base_graph: Dict[str, Any], changes: Sequence[Dict[str, Any]]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """Apply patch operations to a copy of base_graph, returning (patched_graph, change_summary)."""
     if not isinstance(changes, list) or not changes:
@@ -806,11 +950,21 @@ def apply_patch_changes(base_graph: Dict[str, Any], changes: Sequence[Dict[str, 
     removed_edges: List[str] = []
     changed_edges: List[str] = []
 
+    architecture = deepcopy(base_graph.get("architecture"))
     for idx, ch in enumerate(changes):
         if not isinstance(ch, dict):
             raise WorkflowError("validation_failed", f"changes[{idx}] 必须是对象")
         op = str(ch.get("op") or "").strip()
-        if op == "add_task":
+        action, _, kind = op.partition("_")
+        if action in {"add", "update", "remove"} and kind in {"component", "feature", "requirement", "link"}:
+            if architecture is None:
+                architecture = {}
+            patch_design(architecture, action, kind, ch)
+        elif op == "set_architecture":
+            if "architecture" not in ch:
+                raise WorkflowError("invalid_architecture", "set_architecture 缺少 architecture")
+            architecture = deepcopy(ch["architecture"])
+        elif op == "add_task":
             task_data = ch.get("task") if isinstance(ch.get("task"), dict) else ch
             tid = validate_task_id(str(task_data.get("id") or ""))
             if tid in tasks:
@@ -873,6 +1027,7 @@ def apply_patch_changes(base_graph: Dict[str, Any], changes: Sequence[Dict[str, 
         "title": base_graph.get("title", ""),
         "timezone": base_graph.get("timezone", "Asia/Shanghai"),
         "direction": base_graph.get("direction", "LR"),
+        **({"architecture": architecture} if architecture is not None else {}),
         "tasks": list(tasks.values()),
         "edges": list(edges.values()),
     }
@@ -908,6 +1063,12 @@ def diff_graphs(old_graph: Optional[Dict[str, Any]], new_graph: Dict[str, Any],
         if old_edges[ek] != new_edges[ek]
     )
 
+    old_design, new_design = (old_graph or {}).get("architecture", {}), new_graph.get("architecture", {})
+    if old_design != new_design:
+        changed_tasks = sorted(set(changed_tasks) | {
+            tid for tid in set(old_tasks) & set(new_tasks)
+            if task_design(old_design, tid) != task_design(new_design, tid)
+        })
     touched = set(added_tasks) | set(changed_tasks) | set(removed_tasks)
     for ek in added_edges + removed_edges + changed_edges:
         _, dst = ek.split(">", 1)
@@ -926,6 +1087,7 @@ def diff_graphs(old_graph: Optional[Dict[str, Any]], new_graph: Dict[str, Any],
         "changed_edges": changed_edges,
         "removed_edges": removed_edges,
         "affected_downstream": affected_downstream,
+        "architecture_changed": old_design != new_design,
         "impacted_runs": impacted_runs,
         "preserved_runs": preserved_runs,
     }

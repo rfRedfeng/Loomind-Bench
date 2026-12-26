@@ -47,15 +47,15 @@ export default function AgentRequests({ slug, requests, proposals, canWrite, onC
       setWithdrawing('');
     }
   };
-  const statusText = (status: string) => status === 'claimed' ? '已由 Agent 领取' : status === 'proposed' ? '提案待确认' : '待领取';
+  const statusText = (status: string) => status === 'claimed' ? '已由 Agent 读取' : status === 'proposed' ? '提案待确认' : '待 Agent 读取';
   return (
-    <section className="r5-agent-requests" aria-label="Agent 协作指令">
-      <h2>Agent 协作指令</h2>
+    <section className="r5-agent-requests" aria-label="项目协作备忘与提案">
+      <h2>项目协作备忘与提案</h2>
       {canWrite && <form className="r5-request-form" onSubmit={submit} aria-busy={busy}>
-        <input className="r5-request-input" aria-label="协作指令" placeholder={slug ? "写下需要外部 Agent 处理的项目事项" : "写下需要外部 Agent 处理的建板需求"}
+        <input className="r5-request-input" aria-label="协作备忘" placeholder={slug ? "记录项目备注或修改需求（持久化供外部 Agent 下次读取）" : "记录工作区备忘（持久化供外部 Agent 下次读取）"}
           value={message} onChange={(e) => setMessage(e.target.value)} maxLength={200} disabled={!canWrite} />
-        <span className="r5-request-hint">由外部 Agent 通过 MCP 领取</span>
-        <button className="r5-btn r5-btn-accent" type="submit" disabled={busy || !canWrite}>登记指令</button>
+        <span className="r5-request-hint">持久化留存，不会主动唤醒 Agent</span>
+        <button className="r5-btn r5-btn-accent" type="submit" disabled={busy || !canWrite}>保存备忘</button>
       </form>}
       {error && <p role="alert" className="r5-inline-error">{error}</p>}
       {notice && <p role="status" className="r5-inline-note">{notice}</p>}

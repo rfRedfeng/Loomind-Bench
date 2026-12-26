@@ -4,18 +4,46 @@ import Layout from '../components/Layout';
 import { ErrorBox, Loading } from '../components/States';
 import { useLiveRefresh } from '../hooks/useLiveRefresh';
 import CollaborationInbox from '../r5/CollaborationInbox';
-import { r6Api, type R6Collaboration, type R6Draft, type R6TaskCard, type R6TaskDetail } from './api';
+import { r6Api, type R6Collaboration, type R6DisplayState, type R6Draft, type R6Run, type R6TaskCard, type R6TaskDetail } from './api';
 import McpBridgeDialog from './McpBridgeDialog';
 import { TimeTag, formatAgo, formatDueCountdown, formatMinutesZh } from './time';
+import TaskActions from './TaskActions';
 import WorkflowGraph from './WorkflowGraph';
 import './r6.css';
 
+const SIX_STATE_META: Array<{ key: R6DisplayState; label: string; dot: string }> = [
+  { key: 'open', label: '待领取', dot: 'unknown' },
+  { key: 'claimed', label: '已领取', dot: 'info' },
+  { key: 'working', label: '工作中', dot: 'ok' },
+  { key: 'unknown', label: '状态未知', dot: 'warn' },
+  { key: 'submitted', label: '已提交', dot: 'info' },
+  { key: 'accepted', label: '已验收', dot: 'ok' },
+];
+
+function runDisplayBadge(run: R6Run) {
+  const ds = run.display_state || (run.status === 'claimed' ? 'claimed' : run.liveness === 'live' ? 'working' : 'unknown');
+  if (ds === 'working') return { dot: 'ok', pill: 'working', label: '工作中' };
+  if (ds === 'claimed') return { dot: 'info', pill: 'claimed', label: '已领取（未开工）' };
+  if (run.liveness === 'expired') return { dot: 'bad', pill: 'conflict', label: '租期过期' };
+  if (run.liveness === 'unmonitored') return { dot: 'unknown', pill: 'unmonitored', label: '无心跳' };
+  return { dot: 'warn', pill: 'unknown', label: '状态未知' };
+}
+
 function livenessMeta(liveness: string) {
   if (liveness === 'live') return { dot: 'ok', pill: 'working', label: '工作中' };
-  if (liveness === 'unknown') return { dot: 'unknown', pill: 'unknown', label: '状态未知' };
+  if (liveness === 'claimed') return { dot: 'info', pill: 'claimed', label: '已领取' };
+  if (liveness === 'unknown') return { dot: 'warn', pill: 'unknown', label: '状态未知' };
   if (liveness === 'expired') return { dot: 'bad', pill: 'conflict', label: '租期过期' };
   // unmonitored => neutral, NEVER green!
   return { dot: 'unknown', pill: 'unmonitored', label: '无心跳' };
+}
+
+function readableBasis(run: R6Run): string {
+  const src = run.source_ref || {};
+  const docTitle = typeof src.doc_title === 'string' ? src.doc_title : (typeof src.idea_slug === 'string' ? `想法 ${src.idea_slug}` : '');
+  const wfTitle = run.workflow_title || run.workflow_id;
+  if (docTitle) return `${wfTitle} · 依据：${docTitle}`;
+  return `${wfTitle} · v${run.workflow_revision}`;
 }
 
 function actorInitial(label: string): string {
@@ -29,6 +57,19 @@ type ConfirmState =
   | { kind: 'draft_reject'; title: string; detail: string; draft: R6Draft }
   | { kind: 'submission_accept'; title: string; detail: string; submissionId: string }
   | { kind: 'submission_return'; title: string; detail: string; submissionId: string };
+
+function agentStep({ task, preflight: check }: R6TaskDetail) {
+  if (check.state === 'review') return '请先复核最新依据。';
+  if (task.status === 'accepted') return '已验收，可读取成果。';
+  if (['submitted', 'verified'].includes(task.status)) return '已提交，等待验证或人工验收。';
+  if (check.state === 'waiting_dependency') return '等待前置交付，暂不能领取。';
+  if (check.state === 'blocked_decision') return '等待人工决策，暂不能领取。';
+  if (check.state === 'needs_scope') return '先明确读写范围，再尝试领取。';
+  if (check.state === 'conflict') return check.reason === 'already_claimed'
+    ? `${check.held_by || '其他 Agent'} 已领取，请通过留言协作。`
+    : '存在占用，请先协调写入范围。';
+  return check.state === 'ready' ? '可申请领取，以服务端实时检查为准。' : '请先读取交接包并核对状态。';
+}
 
 export default function CollaborationPage() {
   const [searchParams, setSearchParams] = useSearchParams();
@@ -48,9 +89,9 @@ export default function CollaborationPage() {
   const [showEvents, setShowEvents] = useState(false);
   const [mcpOpen, setMcpOpen] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [copiedTask, setCopiedTask] = useState(false);
-  const [activeWfKey, setActiveWfKey] = useState('');
-  const [wideGraph, setWideGraph] = useState(false);
+  const [activeWfKey, setActiveWfKey] = useState(initialProject && initialWf ? initialProject + '/' + initialWf : '');
+  const [wideGraph, setWideGraph] = useState(true);
+  const [stateFilter, setStateFilter] = useState<R6DisplayState | ''>('');
 
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
@@ -74,7 +115,9 @@ export default function CollaborationPage() {
       // Also refresh currently opened task drawer on live SSE updates
       const cur = selectedRef.current;
       if (cur) {
-        r6Api.taskDetail(cur.project, cur.task, cur.wf).then(setDetail).catch(() => {});
+        r6Api.taskDetail(cur.project, cur.task, cur.wf).then(result => {
+          if (selectedRef.current === cur) setDetail(result);
+        }).catch(() => {});
       }
     } catch (e) {
       setError(e instanceof Error ? e.message : '加载协作视图失败');
@@ -86,14 +129,18 @@ export default function CollaborationPage() {
   useLiveRefresh(load, true);
 
   const openTask = useCallback(async (project: string, wf: string, task: string) => {
-    setSelected({ project, wf, task });
+    const target = { project, wf, task };
+    selectedRef.current = target;
+    setSelected(target);
+    setDetail(null);
     setActiveWfKey(`${project}/${wf}`);
     setDetailErr('');
     setActionNote('');
     try {
       const res = await r6Api.taskDetail(project, task, wf);
-      setDetail(res);
+      if (selectedRef.current === target) setDetail(res);
     } catch (e) {
+      if (selectedRef.current !== target) return;
       setDetail(null);
       setDetailErr(e instanceof Error ? e.message : '读取任务详情失败');
     }
@@ -101,10 +148,10 @@ export default function CollaborationPage() {
 
   // Support deep linking from Project / Idea / Schedule pages
   useEffect(() => {
-    if (initialProject && initialTask && !selected) {
+    if (initialProject && initialTask) {
       openTask(initialProject, initialWf, initialTask);
     }
-  }, [initialProject, initialTask, initialWf, selected, openTask]);
+  }, [initialProject, initialTask, initialWf, openTask]);
 
   // Smart default workflow tab: prefer one with conflicts, otherwise the largest DAG
   const activeWorkflow = useMemo(() => {
@@ -118,6 +165,13 @@ export default function CollaborationPage() {
     if (withConflict) return withConflict;
     return [...list].sort((a, b) => b.tasks.length - a.tasks.length)[0];
   }, [data, activeWfKey]);
+
+  const hasWorkflow = !!activeWorkflow;
+  useEffect(() => {
+    if (hasWorkflow && window.location.hash === '#workflow') {
+      document.getElementById('workflow')?.scrollIntoView();
+    }
+  }, [hasWorkflow]);
 
   const openConfirm = (state: ConfirmState) => {
     setConfirmState(state);
@@ -186,25 +240,6 @@ export default function CollaborationPage() {
     }
   };
 
-  const handleCopyTaskPrompt = async () => {
-    if (!detail || !selected) return;
-    const mcpUrl = `${window.location.origin}/mcp`;
-    const prompt = [
-      `请连接 Loomind-Bench MCP：${mcpUrl}`,
-      `接手任务：project_slug="${selected.project}", workflow_id="${selected.wf}", task_id="${selected.task}"（${detail.task.title}）`,
-      `1. 先调用 loomind_work(action="resume_pack", project_slug="${selected.project}", workflow_id="${selected.wf}", task_id="${selected.task}") 获取交接上下文`,
-      `2. 调用 loomind_work(action="preflight", ...) 确认可领取后再 claim`,
-      `3. 执行期间用 progress 上报真实进展，完成后用 submit 提交产物与验证依据`,
-    ].join('\n');
-    try {
-      await navigator.clipboard.writeText(prompt);
-      setCopiedTask(true);
-      window.setTimeout(() => setCopiedTask(false), 2000);
-    } catch {
-      setActionNote('无法访问剪贴板，请检查浏览器权限');
-    }
-  };
-
   const handleCreateTaskRequest = async (e: FormEvent) => {
     e.preventDefault();
     if (!newText.trim()) return;
@@ -250,61 +285,96 @@ export default function CollaborationPage() {
     setSearchParams(next, { replace: true });
   };
 
-  const events = data?.recent_events || [];
+    const events = data?.recent_events || [];
+    const filteredRuns = (data?.active_runs || []).filter(run => {
+      if (!stateFilter) return true;
+      const ds = run.display_state || (run.status === 'claimed' ? 'claimed' : run.liveness === 'live' ? 'working' : 'unknown');
+      return ds === stateFilter;
+    });
+    const stateCounts = data?.state_counts || {
+      open: 0, claimed: 0, working: 0, unknown: 0, submitted: 0, accepted: 0,
+    };
+    const filteredTasks = stateFilter
+      ? (data?.tasks || []).filter(t => (t.display_state || 'open') === stateFilter)
+      : [];
 
-  return (
-    <Layout
-      title="协作"
-      actions={
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            className="r6-mcp-pill"
-            onClick={() => setMcpOpen(true)}
-            title="查看 MCP 接入配置与真实握手测试"
-          >
-            <span className="r6-dot ok" aria-hidden="true" />
-            <span>MCP 已就绪 · /mcp</span>
-          </button>
-          <button type="button" className="r6-btn" onClick={() => setShowInbox(v => !v)}>
-            {showInbox ? '收起指令' : '指令与提案'}
-          </button>
-          <button
-            type="button"
-            className="r6-btn primary"
-            onClick={() => {
-              setNewProj(projectFilter || data?.projects[0]?.slug || '');
-              setCreateErr('');
-              createDialogRef.current?.showModal();
-            }}
-          >
-            + 发布任务
-          </button>
-        </div>
-      }
-    >
-      <div className="r6-page">
-        <div className="r6-topbar">
+    return (
+      <Layout
+        title="协作"
+        actions={
           <div className="flex flex-wrap items-center gap-2">
-            <select
-              aria-label="筛选项目"
-              className="r6-select"
-              value={projectFilter}
-              onChange={e => handleFilterChange(e.target.value)}
+            <button
+              type="button"
+              className="r6-btn r6-btn-sm"
+              onClick={() => setMcpOpen(true)}
+              title="查看外部 Agent 接入的 MCP 配置说明"
             >
-              <option value="">全部项目</option>
-              {(data?.projects || []).map(p => (
-                <option key={p.slug} value={p.slug}>{p.name}</option>
-              ))}
-            </select>
-            <button type="button" className="r6-btn" onClick={load}>刷新</button>
+              MCP 接入说明
+            </button>
+            <button type="button" className="r6-btn r6-btn-sm" onClick={() => setShowInbox(v => !v)}>
+              {showInbox ? '收起备忘' : '协作备忘'}
+            </button>
+            <button
+              type="button"
+              className="r6-btn r6-btn-sm primary"
+              onClick={() => {
+                setNewProj(projectFilter || data?.projects[0]?.slug || '');
+                setCreateErr('');
+                createDialogRef.current?.showModal();
+              }}
+            >
+              + 记协作备忘
+            </button>
           </div>
+        }
+      >
+        <div className="r6-page">
+          <div className="r6-topbar">
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                aria-label="筛选项目"
+                className="r6-select"
+                value={projectFilter}
+                onChange={e => handleFilterChange(e.target.value)}
+              >
+                <option value="">全部项目</option>
+                {(data?.projects || []).map(p => (
+                  <option key={p.slug} value={p.slug}>{p.name}</option>
+                ))}
+              </select>
+              <button type="button" className="r6-btn r6-btn-sm" onClick={load}>刷新</button>
+            </div>
+            {data && (
+              <span className="r6-muted">
+                人机共享信息中心 · 快照 <TimeTag iso={data.snapshot_at} mode="time" />
+              </span>
+            )}
+          </div>
+
           {data && (
-            <span className="r6-muted">
-              实时同步 · 快照 <TimeTag iso={data.snapshot_at} mode="time" />
-            </span>
+            <div className="r6-state-strip" role="group" aria-label="按任务状态筛选">
+              {SIX_STATE_META.map(meta => {
+                const count = stateCounts[meta.key] ?? 0;
+                const active = stateFilter === meta.key;
+                return (
+                  <button
+                    key={meta.key}
+                    type="button"
+                    className={`r6-state-chip ${active ? 'is-active' : ''}`}
+                    aria-pressed={active}
+                    onClick={() => setStateFilter(cur => (cur === meta.key ? '' : meta.key))}
+                  >
+                    <span className={`r6-dot ${meta.dot}`} aria-hidden="true" />
+                    <span>{meta.label}</span>
+                    <strong>{count}</strong>
+                  </button>
+                );
+              })}
+              {stateFilter && (
+                <button type="button" className="r6-link-btn" onClick={() => setStateFilter('')}>清除筛选</button>
+              )}
+            </div>
           )}
-        </div>
 
         {error && <ErrorBox message={error} onRetry={load} />}
         {!data && !error && <Loading what="加载协作状态" />}
@@ -329,6 +399,7 @@ export default function CollaborationPage() {
                     </span>
                   </div>
                   <div className="r6-muted">
+                    {draft.diff.architecture_changed && <strong>架构或功能要求有变更 · </strong>}
                     新增 {draft.diff.added_tasks.length} / 变更 {draft.diff.changed_tasks.length} / 移除 {draft.diff.removed_tasks.length} 任务
                     {draft.diff.preserved_runs.length > 0 && ` · 保留执行中: ${draft.diff.preserved_runs.join(', ')}`}
                     {draft.diff.impacted_runs.length > 0 && ` · 受影响执行: ${draft.diff.impacted_runs.join(', ')}`}
@@ -338,7 +409,7 @@ export default function CollaborationPage() {
                       缺项：{Object.entries(draft.incomplete_fields).map(([k, v]) => `${k}(${v.join('/')})`).join('、')}
                     </div>
                   )}
-                  {data.can_approve && (
+                  {(draft.can_approve ?? data.can_approve) && (
                     <div className="flex gap-2">
                       <button
                         type="button"
@@ -376,7 +447,7 @@ export default function CollaborationPage() {
 
         {/* Expandable task / conflict detail drawer (details live HERE, never cluttering cards!) */}
         {selected && (
-          <section className="r6-drawer" aria-label="任务详情">
+          <section id="r6-task-detail" className="r6-drawer" aria-label="任务详情" tabIndex={-1}>
             <div className="r6-card-head">
               <div className="flex flex-wrap items-center gap-2">
                 <Link className="r6-muted hover:underline" to={`/projects/${selected.project}`}>
@@ -391,11 +462,6 @@ export default function CollaborationPage() {
                 )}
               </div>
               <div className="flex flex-wrap gap-2">
-                {detail && (
-                  <button type="button" className="r6-btn r6-btn-sm" onClick={handleCopyTaskPrompt}>
-                    {copiedTask ? '已复制指令' : '复制给 AI 执行'}
-                  </button>
-                )}
                 <button type="button" className="r6-btn r6-btn-sm" onClick={() => { setSelected(null); setDetail(null); setActionNote(''); }}>收起</button>
               </div>
             </div>
@@ -408,6 +474,29 @@ export default function CollaborationPage() {
                   {' · '}截止：<TimeTag iso={detail.task.due} mode="datetime" />
                   {' · '}工作流 v{detail.workflow_revision}
                 </div>
+                <div className="r6-handoff-item">
+                  <strong>开工检查</strong> · {agentStep(detail)}
+                  {detail.preflight.prerequisites?.map(gate => (
+                    <div key={gate.from} className="r6-muted mt-1">
+                      {gate.met ? '已满足' : '等待'} · {gate.from} {{ accepted: '人工验收', verified: '验证通过', submitted: '提交' }[gate.requires]}
+                      {gate.outputs.length > 0 && ` · ${gate.outputs.join('、')}`}
+                    </div>
+                  ))}
+                </div>
+                <TaskActions key={[detail.project_slug,detail.workflow_id,detail.task.task_id,detail.runs[0]?.run_id].join('/')} detail={detail} reload={load}/>
+                {detail.design && (detail.design.components.length > 0 || detail.design.requirements.length > 0) && (
+                  <div className="text-sm">
+                    <Link className="r6-link-btn" to={`/projects/${selected.project}?wf=${encodeURIComponent(detail.workflow_id)}&task=${encodeURIComponent(detail.task.task_id)}#architecture`}>
+                      项目架构 · {detail.design.components.map(c => c.title).join('、') || '查看功能要求'} ↗
+                    </Link>
+                    {detail.design.requirements.map(r => <p className="mt-1" key={r.feature_id + '/' + r.id}>{r.title} · {r.id}　{r.text}</p>)}
+                  </div>
+                )}
+                {!!detail.preflight.missing?.length && (
+                  <div className="text-sm" style={{ color: 'rgb(var(--c-warn))' }}>
+                    尚缺交付项：{detail.preflight.missing.join('、')}
+                  </div>
+                )}
                 {detail.task.acceptance && <div className="text-sm"><strong>验收条件：</strong>{detail.task.acceptance}</div>}
 
                 {detail.runs[0] && (
@@ -461,15 +550,20 @@ export default function CollaborationPage() {
                 )}
 
                 <div>
-                  <div className="text-xs font-semibold mb-2 r6-muted">任务间留言（{detail.messages.length}）</div>
+                  <div className="text-xs font-semibold mb-2 r6-muted">人工批注与协作留言（{detail.messages.length}）</div>
                   <div className="flex flex-col gap-2 mb-2">
-                    {detail.messages.length === 0 && <div className="r6-muted">暂无留言。</div>}
+                    {detail.messages.length === 0 && <div className="r6-muted">暂无批注或留言。</div>}
                     {detail.messages.map(m => (
                       <div key={m.message_id} className={`r6-msg ${m.kind}`}>
-                        <strong>{m.from_task || m.sender_label} → {m.to_task}</strong>
-                        <span className="r6-muted ml-2">
-                          <TimeTag iso={m.created_at} mode="time" /> · {m.status}
-                        </span>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span>
+                            <strong>{m.from_task || m.sender_label} → {m.to_task}</strong>
+                            <span className="r6-muted ml-2"><TimeTag iso={m.created_at} mode="time" /></span>
+                          </span>
+                          <span className={`r6-pill ${m.status === 'unread' ? 'waiting' : 'accepted'}`}>
+                            {m.status === 'unread' ? '待 Agent 读取' : 'Agent 已读取'}
+                          </span>
+                        </div>
                         <div className="mt-0.5">{m.body}</div>
                       </div>
                     ))}
@@ -478,14 +572,15 @@ export default function CollaborationPage() {
                     <input
                       className="r6-input flex-1 min-w-[200px]"
                       required
-                      aria-label="任务留言内容"
-                      placeholder="写下协作留言或协调说明..."
+                      aria-label="人工批注或留言内容"
+                      placeholder="写下批注、修改意见或约束说明（持久化供 Agent 下次访问 MCP 时读取）..."
                       value={msgText}
                       onChange={e => setMsgText(e.target.value)}
                       enterKeyHint="send"
                     />
-                    <button type="submit" className="r6-btn primary" aria-busy={busy} disabled={busy}>发送留言</button>
+                    <button type="submit" className="r6-btn primary" aria-busy={busy} disabled={busy}>保存批注</button>
                   </form>
+                  <div className="r6-muted mt-1">以上反馈已持久化，外部 Agent 下次通过 MCP 拉取交接包或变更时将自动发现（面板不会主动唤醒 Agent）。</div>
                 </div>
 
                 {detail.submissions.length > 0 && (
@@ -501,7 +596,7 @@ export default function CollaborationPage() {
                             </span>
                           </div>
                           {s.verification_evidence && <div className="r6-muted">验证依据：{s.verification_evidence}</div>}
-                          {detail.can_approve && s.accepted_status === 'pending' && (
+                          {(detail.can_accept ?? detail.can_approve) && s.accepted_status === 'pending' && (
                             <div className="flex gap-2">
                               <button
                                 type="button"
@@ -541,38 +636,74 @@ export default function CollaborationPage() {
           </section>
         )}
 
-        {/* Active Agents table */}
-        {data && (
-          <section className="r6-card" aria-label="正在工作的 Agent">
+        {/* Filtered state list (when user clicks a chip in the 6-state bar) */}
+        {data && stateFilter && (
+          <section className="r6-card" aria-label="按状态筛选的任务">
             <div className="r6-card-head">
               <div className="r6-card-title">
-                <span className={`r6-dot ${data.active_runs.some(r => r.liveness === 'live') ? 'ok' : 'unknown'}`} />
-                正在工作 <span className="r6-muted font-normal">{data.active_runs.length} 个 Agent</span>
+                状态筛选：{SIX_STATE_META.find(m => m.key === stateFilter)?.label || stateFilter}
+                <span className="r6-muted font-normal">{filteredTasks.length} 项任务</span>
+              </div>
+              <button type="button" className="r6-btn r6-btn-sm" onClick={() => setStateFilter('')}>显示全部</button>
+            </div>
+            {filteredTasks.length === 0 ? (
+              <div className="r6-muted">当前没有处于该状态的任务。</div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                {filteredTasks.map(t => (
+                  <button
+                    key={`${t.project_slug}/${t.workflow_id}/${t.task_id}`}
+                    type="button"
+                    className="r6-list-item text-left"
+                    onClick={() => openTask(t.project_slug, t.workflow_id, t.task_id)}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span><strong>{t.project_name}</strong> · <span className="r6-mono">{t.task_id}</span> {t.title}</span>
+                      <span className="flex items-center gap-1.5">
+                        {Boolean(t.unread_feedback_count) && <span className="r6-pill waiting">{t.unread_feedback_count} 条待读批注</span>}
+                        <span className={`r6-pill ${t.display_state || 'unknown'}`}>{SIX_STATE_META.find(m => m.key === t.display_state)?.label || t.display_state}</span>
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Active Agents table (strictly separating claimed vs working vs unknown) */}
+        {data && (
+          <section className="r6-card" aria-label="任务领取与执行状态">
+            <div className="r6-card-head">
+              <div className="r6-card-title">
+                <span className={`r6-dot ${data.active_runs.some(r => r.display_state === 'working') ? 'ok' : data.active_runs.some(r => r.display_state === 'claimed') ? 'info' : 'unknown'}`} />
+                任务领取与执行状态 <span className="r6-muted font-normal">{filteredRuns.length} 条记录</span>
               </div>
               <button type="button" className="r6-link-btn" onClick={() => setMcpOpen(true)}>
-                连接外部 Agent →
+                查看 MCP 接入配置
               </button>
             </div>
 
-            {data.active_runs.length === 0 ? (
-              <div className="r6-muted py-4">当前没有执行中的 Agent。可点击右上角「MCP 已就绪」复制配置给外部 AI。</div>
+            {filteredRuns.length === 0 ? (
+              <div className="r6-muted py-4">当前没有匹配条件的已领取或执行中任务。外部 Agent 通过 MCP 主动发现与领取后将显示在此。</div>
             ) : (
               <div className="r6-table-scroll">
                 <table className="r6-runs-table">
                   <thead>
                     <tr>
                       <th>执行者</th>
-                      <th>项目 / 任务依据</th>
-                      <th>当前动作</th>
-                      <th>已执行</th>
-                      <th>今日截止</th>
+                      <th>项目与任务依据</th>
+                      <th>当前状态与动作</th>
+                      <th>工作 / 领取时长</th>
+                      <th>任务期限</th>
                       <th>最近回报</th>
                     </tr>
                   </thead>
                   <tbody>
-                    {data.active_runs.map(run => {
-                      const lm = livenessMeta(run.liveness);
+                    {filteredRuns.map(run => {
+                      const lm = runDisplayBadge(run);
                       const countdown = formatDueCountdown(run.due || run.eta || '');
+                      const isClaimedOnly = (run.display_state || run.status) === 'claimed';
                       return (
                         <tr
                           key={run.run_id}
@@ -599,22 +730,25 @@ export default function CollaborationPage() {
                           </td>
                           <td>
                             <div><strong>{run.project_name || run.project_slug}</strong> <span className="r6-mono">{run.task_id}</span></div>
-                            <div className="r6-muted">{run.workflow_id} v{run.workflow_revision}</div>
+                            <div className="r6-muted">{readableBasis(run)}</div>
                           </td>
                           <td>
-                            <div>{run.current_action}</div>
+                            <div>{isClaimedOnly ? '已领取，尚未上报开工动作' : run.current_action}</div>
                             <div className="r6-muted">{run.task_title}</div>
                           </td>
                           <td>
                             <div className="font-semibold">
-                              {run.timing.heartbeat_enabled
-                                ? run.timing.active_display
-                                : (run.timing.claimed_display || `已领取 ${Math.floor(run.timing.claimed_elapsed_seconds / 60)} 分`)}
+                              {isClaimedOnly
+                                ? '有效工作 0 分'
+                                : (run.timing.heartbeat_enabled
+                                  ? `工作 ${run.timing.active_display}`
+                                  : run.timing.active_display)}
                             </div>
                             <div className="r6-muted">
+                              {run.timing.claimed_display || `已领取 ${Math.floor(run.timing.claimed_elapsed_seconds / 60)} 分`}
                               {run.timing.waiting_dependency_seconds + run.timing.waiting_human_seconds > 0
-                                ? `等待 ${formatMinutesZh(run.timing.waiting_dependency_seconds + run.timing.waiting_human_seconds)}`
-                                : (<>领取 <TimeTag iso={run.started_at} mode="time" /></>)}
+                                ? ` · 等待 ${formatMinutesZh(run.timing.waiting_dependency_seconds + run.timing.waiting_human_seconds)}`
+                                : ''}
                             </div>
                           </td>
                           <td>
@@ -642,10 +776,10 @@ export default function CollaborationPage() {
           </section>
         )}
 
-        {/* Two-column (auto-expands to full width when user toggles "整图"!) */}
+        {/* Diagrams use the available width. Lists can share a row with handoffs. */}
         {data && (
-          <div className={`r6-two-col ${wideGraph ? 'is-wide' : ''}`}>
-            <section className="r6-card" aria-label="依赖与冲突">
+          <div className={`r6-two-col ${wideGraph || data.handoffs.length === 0 ? 'is-wide' : ''}`}>
+            <section id="workflow" className="r6-card" aria-label="依赖与冲突">
               <div className="r6-card-head">
                 <div className="r6-card-title">依赖与冲突</div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -653,8 +787,8 @@ export default function CollaborationPage() {
                     <span className="r6-pill conflict">⚠ {data.conflicts.length} 处冲突</span>
                   )}
                   {activeWorkflow && (
-                    <Link className="r6-muted hover:underline" to={`/projects/${activeWorkflow.project_slug}`}>
-                      {activeWorkflow.project_name} ↗
+                    <Link className="r6-muted hover:underline" to={`/projects/${activeWorkflow.project_slug}?wf=${encodeURIComponent(activeWorkflow.workflow_id)}#architecture`}>
+                      {activeWorkflow.project_name} · 项目架构 ↗
                     </Link>
                   )}
                 </div>
@@ -673,7 +807,7 @@ export default function CollaborationPage() {
                         role="tab"
                         aria-selected={Boolean(isActive)}
                         className={`r6-btn r6-btn-sm ${isActive ? 'primary' : ''}`}
-                        onClick={() => { setActiveWfKey(key); setWideGraph(false); }}
+                        onClick={() => { setActiveWfKey(key); setWideGraph(true); }}
                       >
                         {wf.project_name} · {wf.title || wf.workflow_id}
                         {hasConflict ? ' ⚠' : ''}
@@ -691,19 +825,22 @@ export default function CollaborationPage() {
                   workflow={activeWorkflow}
                   selectedTaskId={selected && selected.project === activeWorkflow.project_slug && selected.wf === activeWorkflow.workflow_id ? selected.task : ''}
                   onSelectTask={handleSelectTaskCard}
-                  onModeChange={m => setWideGraph(m === 'full')}
+                  onModeChange={m => setWideGraph(m === 'full' || m === 'focus')}
                 />
               )}
             </section>
 
-            <section className="r6-card" aria-label="成果交接">
-              <div className="r6-card-head">
-                <div className="r6-card-title">成果交接</div>
-                <span className="r6-muted">{data.handoffs.length} 条记录</span>
+            {data.handoffs.length === 0 ? (
+              <div className="r6-empty-handoff-bar" aria-label="成果交接">
+                <span><strong>成果交接</strong> · 暂无待接收交接记录</span>
+                <span>上游任务提交并满足依赖条件后会自动生成交接单。</span>
               </div>
-              {data.handoffs.length === 0 ? (
-                <div className="r6-muted">尚无交接记录。上游任务提交并满足依赖条件后自动生成。</div>
-              ) : (
+            ) : (
+              <section className="r6-card" aria-label="成果交接">
+                <div className="r6-card-head">
+                  <div className="r6-card-title">成果交接</div>
+                  <span className="r6-muted">{data.handoffs.length} 条记录</span>
+                </div>
                 <div className="flex flex-col gap-3">
                   {data.handoffs.map(hf => (
                     <div key={hf.handoff_id} className="r6-handoff-item">
@@ -726,8 +863,8 @@ export default function CollaborationPage() {
                     </div>
                   ))}
                 </div>
-              )}
-            </section>
+              </section>
+            )}
           </div>
         )}
 
@@ -773,16 +910,16 @@ export default function CollaborationPage() {
       </div>
 
       {/* Real AI / MCP Bridge Dialog */}
-      <McpBridgeDialog open={mcpOpen} onClose={() => setMcpOpen(false)} projectSlug={projectFilter} />
+      <McpBridgeDialog open={mcpOpen} onClose={() => setMcpOpen(false)} />
 
-      {/* Native <dialog> for creating a new task instruction */}
+      {/* Native <dialog> for persisting human collaboration notes */}
       <dialog ref={createDialogRef} className="r6-dialog" aria-labelledby="r6-new-task-title">
         <div className="r6-dialog-head">
-          <h2 id="r6-new-task-title" className="text-base font-semibold">发布协作任务指令</h2>
+          <h2 id="r6-new-task-title" className="text-base font-semibold">登记人工协作备忘</h2>
           <button type="button" className="r6-btn" onClick={() => createDialogRef.current?.close()}>取消</button>
         </div>
         <p className="r6-muted mb-3">
-          登记一条协作指令，外部 Agent 会通过 MCP 拉取并整理成可执行任务或工作流草案供您确认。
+          备忘将持久化到项目协作收件箱，外部 Agent 下次通过 MCP 访问时将自动发现；面板不会主动唤醒、启动或调度外部 Agent。
         </p>
         <form onSubmit={handleCreateTaskRequest} className="flex flex-col gap-3">
           <label className="flex flex-col gap-1 text-sm">
@@ -793,11 +930,11 @@ export default function CollaborationPage() {
             </select>
           </label>
           <label className="flex flex-col gap-1 text-sm">
-            <span>目标与交付要求</span>
+            <span>需求备注 / 验收关注点</span>
             <textarea
               className="r6-textarea"
               required
-              placeholder="例如：明天下午六点前完成双屏预览验证并交付演示包"
+              placeholder="例如：希望本周内确认双屏预览边界，需要保留可复现的样图证据"
               value={newText}
               onChange={e => setNewText(e.target.value)}
             />
@@ -805,7 +942,7 @@ export default function CollaborationPage() {
           {createErr && <div className="text-xs" style={{ color: 'rgb(var(--c-bad))' }}>{createErr}</div>}
           <div className="r6-dialog-actions">
             <button type="button" className="r6-btn" onClick={() => createDialogRef.current?.close()}>取消</button>
-            <button type="submit" className="r6-btn primary" aria-busy={busy} disabled={busy}>提交指令</button>
+            <button type="submit" className="r6-btn primary" aria-busy={busy} disabled={busy}>保存备忘</button>
           </div>
         </form>
       </dialog>

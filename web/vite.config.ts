@@ -16,6 +16,7 @@ export default defineConfig({
     proxy: {
       // Cookie writes compare the browser Origin with the original Host.
       "/api": { target: "http://127.0.0.1:8130", changeOrigin: false },
+      "/mcp": { target: "http://127.0.0.1:8130", changeOrigin: false },
       "/healthz": "http://127.0.0.1:8130",
     },
   },

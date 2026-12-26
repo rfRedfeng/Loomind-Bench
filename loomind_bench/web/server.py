@@ -135,8 +135,8 @@ def create_app(
     app.state.mcp_info = mcp_info
     app.include_router(create_data_router(store, cfg, pages, provider_registry=builder.provider_registry))
     app.include_router(create_context_router(store, pages, cfg))
-    app.include_router(create_r5_router(cfg, r5))
-    app.include_router(create_r6_router(cfg, r6))
+    app.include_router(create_r5_router(cfg, r5, r6=r6))
+    app.include_router(create_r6_router(cfg, r6, builder))
     app.include_router(create_builder_router(cfg, builder))
 
     # CORS for local dev tools & MCP Inspector (credentials disabled to keep cookie auth strictly same-origin)

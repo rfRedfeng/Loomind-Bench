@@ -32,6 +32,30 @@ DUAL_DISPLAY_MERMAID = """flowchart LR
   V01 --> D01
   F04 --> D01"""
 
+# Synthetic design for the isolated browser and MCP demos only.
+DUAL_DISPLAY_ARCHITECTURE = {
+    "components": [
+        {"id": "Editor", "title": "双屏预览", "layer": "交互层", "description": "确定横竖屏的裁切与留白区域，输出预览图。", "tasks": ["F03"]},
+        {"id": "App", "title": "Android 投屏", "layer": "交互层", "description": "选择目标屏幕，提交图片并展示回执。", "tasks": ["F02"]},
+        {"id": "BLE", "title": "蓝牙发送服务", "layer": "传输层", "description": "维护发送队列、断连重试与回执去重。", "tasks": ["F01", "F04"]},
+        {"id": "Screen", "title": "双屏设备", "layer": "设备层", "description": "接收帧数据并刷新墨水屏，返回显示状态。", "tasks": ["V01", "D01"]},
+    ],
+    "links": [
+        {"from": "Editor", "to": "App", "label": "提供裁切后的图像"},
+        {"from": "App", "to": "BLE", "label": "提交发送请求"},
+        {"from": "BLE", "to": "Screen", "label": "发送图像帧"},
+        {"from": "Screen", "to": "BLE", "label": "返回刷新回执"},
+    ],
+    "features": [
+        {"id": "display", "title": "双屏投送", "requirements": [
+            {"id": "R1", "text": "两种屏幕均可预览原图的完整构图。", "tasks": ["F03", "V01"]},
+            {"id": "R2", "text": "投送接口返回状态，断连重试不会重复发送。", "tasks": ["F01", "F02", "F04"]},
+            {"id": "R3", "text": "保留同一构建的双屏实拍和演示包。", "tasks": ["V01", "D01"]},
+        ]},
+    ],
+}
+
+
 DUAL_DISPLAY_GRAPH: Dict[str, Any] = {
     "schema_version": 1,
     "title": "双屏适配与真机交付",

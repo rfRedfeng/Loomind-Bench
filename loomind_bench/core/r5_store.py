@@ -424,6 +424,9 @@ class R5Store:
             return rank >= ROLE_RANK["commenter"]
         if action == "edit":
             return rank >= ROLE_RANK["editor"]
+        if action == "approve_workflow":
+            # Personal owners can publish a task plan with document reviews disabled.
+            return kind in {"human", "service"} and (role == "owner" or self.can(principal, slug, "review", project))
         if action == "review":
             return (rank >= ROLE_RANK["reviewer"] and kind in {"human", "service"}
                     and bool(self.get_scene().get("review_enabled", True)))
@@ -2033,6 +2036,70 @@ class R5Store:
         featured = cards[0]
         others = sorted(cards[1:4], key=lambda c: (_date_part(c.get("due_delivery")) or "9999-99-99", c["name"]))
         timeline_order = {card["slug"]: index for index, card in enumerate([featured, *others])}
+        all_projects = [
+            {
+                "slug": c["slug"], "name": c["name"], "status": c["status"],
+                "domain": c["domain"], "owner": c["owner"],
+                "brief_short": c.get("brief_short") or c.get("what") or "",
+                "current_step": c.get("current_step") or "",
+                "due_delivery": c.get("due_delivery") or "",
+                "image_url": c.get("image_url") or "",
+                "is_main": bool(c.get("is_main")),
+                "doc_review_pending": bool(c.get("doc") and c["doc"].get("review_status") == "pending"),
+            }
+            for c in cards
+        ]
+        visible_slug_set = {c["slug"] for c in cards}
+        decisions_open: List[Dict[str, Any]] = []
+        try:
+            for dec in (self.db.list_decisions(status="open") or []):
+                if dec.get("project_slug") in visible_slug_set:
+                    decisions_open.append({
+                        "id": dec.get("id"), "project_slug": dec.get("project_slug"),
+                        "project_label": dec.get("project_label") or dec.get("project_slug"),
+                        "question": dec.get("question") or "",
+                        "blocking": bool(dec.get("blocking")),
+                        "evidence": (dec.get("evidence") or "")[:160],
+                        "options": dec.get("options") or [],
+                    })
+            decisions_open.sort(key=lambda d: (0 if d["blocking"] else 1, d.get("id") or ""))
+        except Exception:
+            decisions_open = []
+        recent_events: List[Dict[str, Any]] = []
+        try:
+            tl = self.db.get_timeline(days=14)
+            items = tl.get("items") if isinstance(tl, dict) else []
+            for ev in (items or []):
+                ev_slug = ev.get("slug") or ""
+                if not ev_slug or ev_slug in visible_slug_set:
+                    recent_events.append({
+                        "slug": ev_slug,
+                        "kind": ev.get("kind") or "",
+                        "actor": ev.get("actor_label") or ev.get("actor") or "",
+                        "summary": ev.get("summary") or "",
+                        "created_at": ev.get("created_at") or "",
+                    })
+                if len(recent_events) >= 10:
+                    break
+        except Exception:
+            recent_events = []
+        ideas_recent: List[Dict[str, Any]] = []
+        try:
+            for idea in (self.db.list_ideas() or []):
+                if idea.get("shelved"):
+                    continue
+                ideas_recent.append({
+                    "slug": idea.get("slug") or "",
+                    "title": idea.get("title") or "",
+                    "stage": idea.get("stage") or "",
+                    "summary": (idea.get("summary") or "")[:120],
+                    "project_slug": idea.get("project_slug") or "",
+                    "updated_at": idea.get("updated_at") or "",
+                })
+                if len(ideas_recent) >= 3:
+                    break
+        except Exception:
+            ideas_recent = []
         tz_name = "Asia/Shanghai"
         today = _today_str(tz_name)
         window_end = _add_days(today, 6)
@@ -2094,6 +2161,11 @@ class R5Store:
             "as_of": featured.get("brief_as_of") or "",
             "featured": featured,
             "projects": others,
+            "all_projects": all_projects,
+            "total_projects": len(all_projects),
+            "decisions_open": decisions_open[:8],
+            "recent_events": recent_events,
+            "ideas_recent": ideas_recent,
             "timeline": {"start_date": window_start, "end_date": window_end, "today": today,
                          "rows": rows, "unscheduled": unscheduled},
             "featured_doc": featured.get("doc"),
@@ -2172,6 +2244,43 @@ class R5Store:
         proposals = self.project_proposals(principal, project_slug=slug)
         requests = self._visible_requests(principal, slug=slug)
         changes = self.changes(slug, 30)
+        blocks = project.get("blocks") or []
+        parent_info = None
+        parent_slug = project.get("parent_slug") or ""
+        if parent_slug:
+            p_row = self.db.get_project(parent_slug)
+            if p_row and self.can(principal, parent_slug, "read", p_row):
+                parent_info = {"slug": parent_slug, "name": p_row.get("name") or parent_slug}
+        children_info: List[Dict[str, Any]] = []
+        try:
+            for child in (self.db.list_projects() or []):
+                if child.get("parent_slug") == slug and self.can(principal, child.get("slug", ""), "read", child):
+                    children_info.append({
+                        "slug": child.get("slug"),
+                        "name": child.get("name") or child.get("slug"),
+                        "status": child.get("status") or "",
+                        "doing": child.get("doing") or "",
+                        "deadline": child.get("deadline") or "",
+                    })
+        except Exception:
+            children_info = []
+        actions_list: List[Dict[str, Any]] = []
+        try:
+            actions_list = self.db.list_actions(slug) or []
+        except Exception:
+            actions_list = []
+        recent_items: List[Dict[str, Any]] = []
+        try:
+            tl = self.db.get_timeline(slug=slug, days=30)
+            recent_items = (tl.get("items") if isinstance(tl, dict) else []) or []
+        except Exception:
+            recent_items = []
+        active_claim = None
+        try:
+            claims = self.db.active_claims() or {}
+            active_claim = claims.get(slug) if isinstance(claims, dict) else None
+        except Exception:
+            active_claim = None
         return {
             "project": {
                 "slug": slug, "name": project.get("name") or slug,
@@ -2179,7 +2288,14 @@ class R5Store:
                 "what": project.get("what") or "", "path": project.get("path") or "",
                 "deadline": project.get("deadline") or "", "updated_at": project.get("updated_at") or "",
                 "is_main": bool(project.get("is_main")),
+                "doing": project.get("doing") or "", "next": project.get("next") or "",
+                "parent_slug": parent_slug,
             },
+            "parent": parent_info,
+            "children": children_info,
+            "blocks": blocks,
+            "actions": actions_list,
+            "active_claim": active_claim,
             "content": {
                 "owner": content.get("owner") or "",
                 "tagline": content.get("tagline") or project.get("domain") or "",
@@ -2214,7 +2330,7 @@ class R5Store:
             "can_review": can_review,
             "can_accept": can_accept,
             "can_manage": can_manage,
-            "recent": [],
+            "recent": recent_items,
         }
 
     def _derive_milestones(self, deliverables: List[Dict[str, Any]], evidence: List[Dict[str, Any]],

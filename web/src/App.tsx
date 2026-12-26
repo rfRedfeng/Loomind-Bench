@@ -17,8 +17,8 @@ import HomePage from './r5/HomePage';
 import ProjectPage from './r5/ProjectPage';
 import ReviewPage from './r5/ReviewPage';
 import CollaborationPage from './r6/CollaborationPage';
-import IdeaR6Panel from './r6/IdeaR6Panel';
-import ScheduleR6Strip from './r6/ScheduleR6Strip';
+import IdeasPage from './pages/IdeasPage';
+import UnifiedSchedulePage from './pages/UnifiedSchedulePage';
 
 function PageById() {
   const { id } = useParams();
@@ -58,7 +58,7 @@ export default function App() {
     {!isStatic && <Route path="/projects/:slug/review/:docId" element={<ReviewPage />} />}
     {!isStatic && <Route path="/projects/:slug" element={<ProjectPage />} />}
     {!isStatic && <Route path="/" element={<HomePage />} />}
-    {genericPages.map(page=><Route key={page.id} path={page.route} element={page.kind==='system'?(page.id==='settings'?<Settings />:<Connections />):page.kind==='legacy'?<CustomPage id={page.id} />:<PageHost key={page.id} id={page.id} extra={page.id==='calendar'?<ScheduleR6Strip />:(page.id==='ideas'&&!isStatic?<IdeaR6Panel />:undefined)} />} />)}
+    {genericPages.map(page=><Route key={page.id} path={page.route} element={page.kind==='system'?(page.id==='settings'?<Settings />:<Connections />):page.kind==='legacy'?<CustomPage id={page.id} />:(page.id==='ideas'&&!isStatic?<IdeasPage />:(page.id==='calendar'&&!isStatic?<UnifiedSchedulePage />:<PageHost key={page.id} id={page.id} />))} />)}
     <Route path="/p/:id" element={<PageById />} />
     {pages.find(p=>p.id==='overview')?.route!=='/overview'&&<Route path="/overview" element={<Navigate to={pages.find(p=>p.id==='overview')?.route||'/'} replace />} />}
     <Route path="*" element={<MissingPage />} />

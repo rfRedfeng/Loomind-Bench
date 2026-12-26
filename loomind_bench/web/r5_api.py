@@ -17,7 +17,7 @@ def display_author(principal) -> str:
     return principal.actor_label or principal.principal_id
 
 
-def create_r5_router(cfg, r5) -> APIRouter:
+def create_r5_router(cfg, r5, r6=None) -> APIRouter:
     router = APIRouter(prefix="/api/v1/r5")
 
     def auth(request: Request, min_role: str = "read"):
@@ -100,7 +100,40 @@ def create_r5_router(cfg, r5) -> APIRouter:
     @router.get("/home")
     async def r5_home(request: Request) -> Dict[str, Any]:
         _role, principal = auth(request, "read")
-        return r5.home_payload(principal)
+        payload = r5.home_payload(principal)
+        if r6 is not None:
+            try:
+                collab = r6.collaboration_view(principal)
+                if collab.get("ok"):
+                    payload["collab_summary"] = {
+                        "state_counts": collab.get("state_counts") or {},
+                        "active_run_count": len(collab.get("active_runs") or []),
+                        "conflict_count": len(collab.get("conflicts") or []),
+                        "draft_count": len(collab.get("drafts") or []),
+                        "handoff_available_count": sum(1 for h in (collab.get("handoffs") or []) if h.get("status") == "available"),
+                        "conflicts": (collab.get("conflicts") or [])[:4],
+                        "pending_submissions": [
+                            {
+                                "project_slug": t["project_slug"],
+                                "project_name": t["project_name"],
+                                "workflow_id": t["workflow_id"],
+                                "task_id": t["task_id"],
+                                "title": t["title"],
+                            }
+                            for t in (collab.get("tasks") or [])
+                            if t.get("display_state") == "submitted"
+                        ][:4],
+                    }
+                sched = r6.schedule_r6_view(principal)
+                if sched.get("ok"):
+                    today = sched.get("today") or payload.get("today") or ""
+                    payload["upcoming_schedule"] = [
+                        it for it in (sched.get("items") or [])
+                        if (it.get("date") or "") >= today and it.get("status") != "cancelled"
+                    ][:6]
+            except Exception:
+                pass
+        return payload
 
     @router.get("/projects")
     async def r5_projects(request: Request) -> Dict[str, Any]:

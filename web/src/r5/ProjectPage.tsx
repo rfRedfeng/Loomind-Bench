@@ -530,6 +530,119 @@ function MaintenancePanel({ slug, data, today, onReload }: { slug: string; data:
   );
 }
 
+function DecisionRow({ dec, canWrite, onReload }: {
+  dec: R5Project['decisions'][number]; canWrite: boolean; onReload: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<'resolve' | 'withdraw'>('resolve');
+  const [value, setValue] = useState('');
+  const [confirmation, setConfirmation] = useState('人工面板确认');
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!dec.id || !value.trim() || busy) return;
+    setBusy(true); setErr('');
+    try {
+      await request('/api/v1/data/decisions/operations', {
+        method: 'POST',
+        headers: { 'X-Loomind-CSRF': '1' },
+        body: JSON.stringify(
+          mode === 'resolve'
+            ? {
+              operation: 'resolve',
+              id: dec.id,
+              request_id: newRequestId('dec'),
+              expected_revision: dec.revision ?? 1,
+              data: { resolution: value.trim(), confirmation: confirmation.trim() || '人工面板确认' },
+            }
+            : {
+              operation: 'withdraw',
+              id: dec.id,
+              request_id: newRequestId('dec'),
+              expected_revision: dec.revision ?? 1,
+              data: { reason: value.trim() },
+            },
+        ),
+      });
+      setOpen(false); setValue('');
+      onReload();
+    } catch (ex) {
+      setErr((ex as Error).message || '提交决定失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const isClosed = dec.status === 'resolved' || dec.status === 'withdrawn';
+  return (
+    <div className="r5-decision-row">
+      <div className="r5-decision-head">
+        <strong>{dec.question}</strong>
+        <span className="flex items-center gap-1.5">
+          {dec.blocking && !isClosed && <span className="r5-pill r5-pill-warn">阻塞中</span>}
+          {isClosed && <span className="r5-pill r5-pill-ok">{dec.status === 'resolved' ? '已决定' : '已撤回'}</span>}
+          {canWrite && dec.id && !isClosed && (
+            <button type="button" className="r5-btn r5-btn-sm" onClick={() => { setOpen((v) => !v); setMode('resolve'); setErr(''); }}>
+              {open ? '收起' : '拍板处理'}
+            </button>
+          )}
+        </span>
+      </div>
+      {dec.evidence && <p>{dec.evidence}</p>}
+      {dec.resolution && <p className="text-xs text-dim mt-1">结论：{dec.resolution}</p>}
+      {Array.isArray(dec.options) && dec.options.length > 0 && (
+        <div className="r5-option-list">
+          {dec.options.map((opt, oi) => (
+            <button
+              key={oi}
+              type="button"
+              className="r5-option"
+              onClick={() => {
+                if (canWrite && dec.id && !isClosed) {
+                  setOpen(true); setMode('resolve'); setValue(opt);
+                }
+              }}
+            >
+              {opt}
+            </button>
+          ))}
+        </div>
+      )}
+      {open && (
+        <form className="mt-3 flex flex-col gap-2" onSubmit={submit}>
+          <div className="flex flex-wrap gap-2 text-xs">
+            <button type="button" className={`r5-btn r5-btn-sm ${mode === 'resolve' ? 'r5-btn-accent' : ''}`} onClick={() => setMode('resolve')}>确认决定</button>
+            <button type="button" className={`r5-btn r5-btn-sm ${mode === 'withdraw' ? 'r5-btn-accent' : ''}`} onClick={() => setMode('withdraw')}>撤回待决</button>
+          </div>
+          <input
+            className="r5-input"
+            required
+            placeholder={mode === 'resolve' ? '填写最终决定内容（或点击上方选项填入）' : '填写撤回原因'}
+            value={value}
+            onChange={(e) => setValue(e.target.value)}
+          />
+          {mode === 'resolve' && (
+            <input
+              className="r5-input"
+              placeholder="依据说明（默认：人工面板确认）"
+              value={confirmation}
+              onChange={(e) => setConfirmation(e.target.value)}
+            />
+          )}
+          {err && <p role="alert" className="r5-inline-error">{err}</p>}
+          <div>
+            <button type="submit" className="r5-btn r5-btn-sm r5-btn-accent" disabled={busy || !value.trim()}>
+              {busy ? '保存中…' : (mode === 'resolve' ? '确认并保存决定' : '确认撤回')}
+            </button>
+          </div>
+        </form>
+      )}
+    </div>
+  );
+}
+
 function MembersPanel({ slug, members, canManage, myRole, onReload }: {
   slug: string; members: R5Member[]; canManage: boolean; myRole?: string; onReload: () => void;
 }) {
@@ -570,7 +683,7 @@ function MembersPanel({ slug, members, canManage, myRole, onReload }: {
   };
   const roleLabels: Record<string, string> = { viewer: '只读成员', commenter: '评论者', editor: '编辑者', reviewer: '审阅者', acceptor: '验收者', owner: '所有者' };
   return (
-    <details className="r5-maintenance r5-members-panel" open>
+    <details className="r5-maintenance r5-members-panel">
       <summary><Icon name="lock" size={15} />成员与权限{myRole ? ` · 我的角色：${roleLabels[myRole] || myRole}` : ''}</summary>
       <div className="r5-maintenance-body">
         {members.length === 0 && <p className="r5-muted">尚未登记项目成员；非成员只能访问公开项目，且看不到私密批注。</p>}
@@ -624,13 +737,90 @@ function ProjectContent({ slug, data }: { slug: string; data: R5Project }) {
   const canWrite = Boolean(data.can_write);
   const canManage = Boolean(data.can_manage);
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
-  // Parent listens via custom event; hook is wired in ProjectPage.
+  const [quickOpen, setQuickOpen] = useState<'progress' | 'claim' | null>(null);
+  const [quickText, setQuickText] = useState('');
+  const [quickNext, setQuickNext] = useState('');
+  const [quickBusy, setQuickBusy] = useState(false);
+  const [quickMsg, setQuickMsg] = useState('');
+  const [quickErr, setQuickErr] = useState('');
+  const activeClaim = data.active_claim || null;
+  const blocks = data.blocks || [];
+  const children = data.children || [];
+  const actions = data.actions || [];
+  const recent = data.recent || [];
   const { overview, brief, weekly, stage, tagline } = data.content;
   const dueDateOnly = dateOnly(due);
   const dueInDays = dueDateOnly ? dayDiff(dueDateOnly, today) : NaN;
   const bigDue = dueSt === 'overdue' ? '已逾期' : dueSt === 'today' ? '今天' : due && dueInDays === 1 ? '明天' : due && dueInDays > 1 ? `${dueInDays} 天后` : '未设期限';
+
+  const submitQuickProgress = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!quickText.trim() || quickBusy) return;
+    setQuickBusy(true); setQuickErr(''); setQuickMsg('');
+    try {
+      await request('/api/v1/progress', {
+        method: 'POST',
+        headers: { 'X-Loomind-CSRF': '1' },
+        body: JSON.stringify({
+          slug, text: quickText.trim(), next: quickNext.trim() || undefined,
+          by: activeClaim?.by || 'web', release: false,
+        }),
+      });
+      setQuickText(''); setQuickNext(''); setQuickOpen(null); setQuickMsg('进展已记录。');
+      onReload();
+    } catch (ex) {
+      setQuickErr((ex as Error).message || '记录进展失败');
+    } finally {
+      setQuickBusy(false);
+    }
+  };
+  const toggleClaim = async () => {
+    if (quickBusy) return;
+    setQuickBusy(true); setQuickErr(''); setQuickMsg('');
+    try {
+      if (activeClaim) {
+        await request('/api/v1/release', {
+          method: 'POST',
+          headers: { 'X-Loomind-CSRF': '1' },
+          body: JSON.stringify({ slug, by: activeClaim.by || 'web', force: true }),
+        });
+        setQuickMsg('已结束跟进。');
+      } else {
+        await request('/api/v1/claim', {
+          method: 'POST',
+          headers: { 'X-Loomind-CSRF': '1' },
+          body: JSON.stringify({ slug, by: 'web', note: quickText.trim() }),
+        });
+        setQuickText(''); setQuickOpen(null); setQuickMsg('已标记跟进。');
+      }
+      onReload();
+    } catch (ex) {
+      setQuickErr((ex as Error).message || '操作失败');
+    } finally {
+      setQuickBusy(false);
+    }
+  };
+
   return (
     <div className="r5-page r5-project-page">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-faint">
+        <div className="flex flex-wrap items-center gap-2">
+          {data.parent ? (
+            <Link to={`/projects/${encodeURIComponent(data.parent.slug)}`} className="r5-btn r5-btn-sm">
+              ← 父项目：{data.parent.name}
+            </Link>
+          ) : (
+            <Link to="/projects" className="r5-btn r5-btn-sm">← 项目列表</Link>
+          )}
+          {activeClaim && (
+            <span className="r5-pill">{activeClaim.by || '当前'} 跟进中</span>
+          )}
+        </div>
+        {data.project.updated_at && (
+          <span>最近更新：{formatDateTime(data.project.updated_at)}</span>
+        )}
+      </div>
+
       <header className="r5-project-head">
         <div className="r5-project-head-main">
           <h1>{data.project.name}</h1>
@@ -651,16 +841,53 @@ function ProjectContent({ slug, data }: { slug: string; data: R5Project }) {
             ) : <span><small>尚未设置交付期限</small></span>}
           </div>
           {canWrite && (
-            <button type="button" className="r5-btn r5-btn-sm r5-due-edit-btn" onClick={() => setRescheduleOpen(true)}>调整期限</button>
+            <div className="flex flex-wrap gap-1.5">
+              <button type="button" className="r5-btn r5-btn-sm r5-btn-accent" onClick={() => { setQuickOpen((c) => c === 'progress' ? null : 'progress'); setQuickErr(''); }}>+ 记录进展</button>
+              <button type="button" className="r5-btn r5-btn-sm" disabled={quickBusy} onClick={() => void toggleClaim()}>
+                {activeClaim ? '结束跟进' : '开始跟进'}
+              </button>
+              <button type="button" className="r5-btn r5-btn-sm r5-due-edit-btn" onClick={() => setRescheduleOpen(true)}>调整期限</button>
+            </div>
           )}
         </div>
       </header>
 
+      {quickMsg && <p role="status" className="r5-inline-note">{quickMsg}</p>}
+      {quickErr && <p role="alert" className="r5-inline-error">{quickErr}</p>}
+      {canWrite && quickOpen === 'progress' && (
+        <form className="r5-materials-card flex flex-col gap-2" onSubmit={submitQuickProgress}>
+          <strong className="text-sm">记录项目进展</strong>
+          <textarea
+            className="r5-input"
+            rows={2}
+            required
+            placeholder="简要说明完成了什么、关键结论或产出"
+            value={quickText}
+            onChange={(e) => setQuickText(e.target.value)}
+          />
+          <input
+            className="r5-input"
+            placeholder="下一步计划（可选）"
+            value={quickNext}
+            onChange={(e) => setQuickNext(e.target.value)}
+          />
+          <div className="flex gap-2">
+            <button type="submit" className="r5-btn r5-btn-sm r5-btn-accent" disabled={quickBusy || !quickText.trim()}>
+              {quickBusy ? '保存中…' : '保存进展'}
+            </button>
+            <button type="button" className="r5-btn r5-btn-sm" onClick={() => setQuickOpen(null)}>取消</button>
+          </div>
+        </form>
+      )}
+
       <nav className="r5-project-toc" aria-label="项目内容导航">
         <a href="#overview">{nav.overview}</a>
         <a href="#weekly">{nav.weekly}</a>
-        <a href="#evidence">{nav.evidence}</a>
+        {(blocks.length > 0 || children.length > 0) && <a href="#roadmap">路线与模块</a>}
+        <a href="#architecture">项目架构</a>
+        <a href="#collab">协作与复用</a>
         <a href="#documents">{nav.documents}</a>
+        <a href="#evidence">{nav.evidence}</a>
         <a href="#materials">{nav.materials}</a>
       </nav>
 
@@ -706,10 +933,56 @@ function ProjectContent({ slug, data }: { slug: string; data: R5Project }) {
         <p>{stage.detail || '尚未填写当前阶段说明。'}</p>
       </section>
 
-      <EvidenceSection data={data} slug={slug} today={today} onReload={onReload} />
+      {(blocks.length > 0 || children.length > 0) && (
+        <section id="roadmap" className="r5-section" aria-label="技术路线与模块进展">
+          <div className="r5-section-head">
+            <h2>技术路线与模块进展</h2>
+            <span className="r5-section-sub">
+              {blocks.length > 0 ? `${blocks.length} 个模块分组` : ''}
+              {children.length > 0 ? `${blocks.length > 0 ? ' · ' : ''}${children.length} 个子项目` : ''}
+            </span>
+          </div>
+          {children.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3">
+              {children.map((ch) => (
+                <Link key={ch.slug} to={`/projects/${ch.slug}`} className="r5-materials-card hover:border-[rgb(var(--c-accent))]" style={{ textDecoration: 'none', color: 'inherit' }}>
+                  <div className="flex items-center justify-between gap-2">
+                    <strong className="text-sm">{ch.name}</strong>
+                    <span className="r5-pill">{ch.status || '进行'}</span>
+                  </div>
+                  {ch.doing && <p className="text-xs text-dim mt-1">{ch.doing}</p>}
+                </Link>
+              ))}
+            </div>
+          )}
+          {blocks.length > 0 && (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {blocks.map((blk, bi) => (
+                <div key={`${blk.title || 'blk'}-${bi}`} className="r5-materials-card">
+                  {blk.title && <h3 className="text-sm font-semibold mb-2">{blk.title}</h3>}
+                  {blk.markdown && <Markdown markdown={blk.markdown} />}
+                  {blk.text && <p className="text-xs text-dim">{blk.text}</p>}
+                  {Array.isArray(blk.items) && blk.items.length > 0 && (
+                    <ul className="flex flex-col gap-1.5 mt-1">
+                      {blk.items.map((it, ii) => (
+                        <li key={ii} className="text-xs flex items-start justify-between gap-2">
+                          <span>{it.label || it.text || ''}</span>
+                          {(it.status || it.done) && <span className="r5-pill">{it.done ? '已完成' : it.status}</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
+
+      <ProjectR6Panel key={slug} projectSlug={slug} />
 
       <section id="documents" className="r5-section r5-docs-section">
-        <div className="r5-section-head"><h2>{nav.documents}</h2><span className="r5-section-sub">{primaryDocs.length} 份文稿{data.decisions.length ? ` · ${data.decisions.length} 项待决定` : ''}</span></div>
+        <div className="r5-section-head"><h2>{nav.documents}</h2><span className="r5-section-sub">{primaryDocs.length} 份文稿{data.decisions.length ? ` · ${data.decisions.length} 项决定` : ''}</span></div>
         {primaryDocs.length === 0 && data.decisions.length === 0 ? (
           <StateMessage>还没有方案文稿或待拍板决定。</StateMessage>
         ) : (
@@ -725,18 +998,16 @@ function ProjectContent({ slug, data }: { slug: string; data: R5Project }) {
               </Link>
             ))}
             {data.decisions.map((dec, i) => (
-              <div key={dec.id || dec.slug || i} className="r5-decision-row">
-                <div className="r5-decision-head"><strong>{dec.question}</strong>{dec.blocking && <span className="r5-pill r5-pill-warn">阻塞中</span>}</div>
-                {dec.evidence && <p>{dec.evidence}</p>}
-                {Array.isArray(dec.options) && dec.options.length > 0 && <div className="r5-option-list">{dec.options.map((opt, oi) => <span key={oi} className="r5-option">{opt}</span>)}</div>}
-              </div>
+              <DecisionRow key={dec.id || dec.slug || i} dec={dec} canWrite={canWrite} onReload={onReload} />
             ))}
           </div>
         )}
       </section>
 
+      <EvidenceSection data={data} slug={slug} today={today} onReload={onReload} />
+
       <section id="materials" className="r5-section r5-materials-section">
-        <div className="r5-section-head"><h2>{nav.materials}</h2><span className="r5-section-sub">资料入口、变更记录与手工反馈</span></div>
+        <div className="r5-section-head"><h2>{nav.materials}</h2><span className="r5-section-sub">资料入口、变更记录、近 30 天动态与协作备忘</span></div>
         <div className="r5-materials-grid">
           <div className="r5-materials-card">
             <h3>资料与工作入口</h3>
@@ -747,9 +1018,22 @@ function ProjectContent({ slug, data }: { slug: string; data: R5Project }) {
               ))}
               {!data.project.path && (data.resources || []).length === 0 && <li className="r5-muted">尚未登记资料入口。</li>}
             </ul>
+            {actions.length > 0 && (
+              <div className="mt-3 pt-2 border-t border-[rgb(var(--c-line))]">
+                <h3 className="mb-1.5">项目待办</h3>
+                <ul className="flex flex-col gap-1 text-xs">
+                  {actions.slice(0, 6).map((act, ai) => (
+                    <li key={act.id || ai} className="flex items-center justify-between gap-2">
+                      <span>{act.title || act.text || ''}</span>
+                      {act.status && <span className="r5-pill">{act.status}</span>}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
           <div className="r5-materials-card">
-            <h3>进展与已知问题</h3>
+            <h3>进展、已知问题与近 30 天动态</h3>
             {data.progress.length > 0 ? (
               <ul className="r5-progress-list">
                 {data.progress.slice(-5).reverse().map((p, i) => <li key={i}><time dateTime={p.date}>{p.date}</time><span>{p.text}</span></li>)}
@@ -758,6 +1042,16 @@ function ProjectContent({ slug, data }: { slug: string; data: R5Project }) {
             {data.issues.length > 0 && (
               <ul className="r5-issue-list">
                 {data.issues.slice(0, 4).map((issue, i) => <li key={i}><strong>{issue.title}</strong>{issue.status && <span className="r5-pill">{issue.status}</span>}{issue.detail && <p>{issue.detail}</p>}</li>)}
+              </ul>
+            )}
+            {recent.length > 0 && (
+              <ul className="r5-progress-list mt-2 pt-2 border-t border-[rgb(var(--c-line))]">
+                {recent.slice(0, 6).map((ev, ei) => (
+                  <li key={ei}>
+                    <time dateTime={ev.created_at || ''}>{(ev.created_at || '').slice(5, 16).replace('T', ' ')}</time>
+                    <span>{ev.summary || ev.detail || ''}</span>
+                  </li>
+                ))}
               </ul>
             )}
           </div>
@@ -779,7 +1073,6 @@ function ProjectContent({ slug, data }: { slug: string; data: R5Project }) {
         <MaintenancePanel slug={slug} data={data} today={today} onReload={onReload} />
         <MembersPanel slug={slug} members={data.members || []} canManage={canManage} myRole={data.my_role} onReload={onReload} />
       </section>
-      <ProjectR6Panel projectSlug={slug} />
       <AgentRequests slug={slug} requests={data.requests || []} proposals={data.proposals || []} canWrite={canWrite}
         onChanged={onReload} />
       <RescheduleDialog slug={slug} open={rescheduleOpen} deliverable={deliverable} onClose={() => setRescheduleOpen(false)} onDone={onReload} />

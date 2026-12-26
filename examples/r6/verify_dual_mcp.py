@@ -24,7 +24,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from examples.r6.r6_workspace import DUAL_DISPLAY_GRAPH, TOKENS, build_r6_workspace
+from examples.r6.r6_workspace import DUAL_DISPLAY_ARCHITECTURE, DUAL_DISPLAY_GRAPH, TOKENS, build_r6_workspace
 from loomind_bench.agent.mcp import auth_actor_var, auth_principal_var, auth_role_var, create_mcp_server
 from loomind_bench.core.identity import Principal
 from loomind_bench.core.r6_store import (
@@ -39,7 +39,9 @@ from loomind_bench.web.server import create_app
 
 def _unwrap_mcp(res):
     if isinstance(res, tuple):
-        return res[1]
+        res = res[1]
+    if isinstance(res, dict):
+        return res.get("result", res)
     if hasattr(res, "content") and res.content:
         return json.loads(res.content[0].text)
     if hasattr(res, "structured_content") and res.structured_content is not None:
@@ -81,7 +83,7 @@ def run_verification() -> dict:
             prop = await _call(mcp, c1, "write", "loomind_workflow", {
                 "action": "propose", "project_slug": "ink-frame", "workflow_id": "dual-display",
                 "expected_revision": 0, "request_id": "dual-mcp-01", "format": "graph",
-                "graph": DUAL_DISPLAY_GRAPH, "instance_id": "codex-01",
+                "graph": dict(DUAL_DISPLAY_GRAPH, architecture=DUAL_DISPLAY_ARCHITECTURE), "instance_id": "codex-01",
             })
             assert prop["ok"] and prop["summary"]["task_count"] == 6, prop
             pub = await _call(mcp, owner, "write", "loomind_workflow", {
@@ -89,6 +91,13 @@ def run_verification() -> dict:
             })
             assert pub["ok"] and pub["revision"] == 1, pub
             report["steps"].append({"step": "1_propose_and_approve", "revision": pub["revision"], "ok": True})
+
+            ref = {"project_slug": "ink-frame", "workflow_id": "dual-display"}
+            architecture = await _call(mcp, c2, "read", "loomind_workflow", {"action": "architecture", **ref})
+            assert architecture["workflows"][0]["architecture"] == DUAL_DISPLAY_ARCHITECTURE
+            plan = await _call(mcp, c2, "read", "loomind_work", {"action": "plan", **ref, "feature_id": "display"})
+            assert plan["parallel_candidates"] == ["F01", "F03"] and plan["alternatives"][0]["id"] == "F04"
+            report["plan"] = {"ready_together": plan["parallel_candidates"], "requires_coordination": plan["alternatives"]}
 
             # 2. Parallel claim F01 (Codex 01) + F03 (Claude Code) + F04 conflict (Codex 03)
             claim_f01 = await _call(mcp, c1, "write", "loomind_work", {

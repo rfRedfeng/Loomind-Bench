@@ -6,7 +6,7 @@ import base64
 from fastapi.testclient import TestClient
 
 from examples.r6.r6_workspace import DUAL_DISPLAY_GRAPH, TOKENS, build_r6_workspace
-from loomind_bench.agent.mcp import auth_actor_var, auth_principal_var, auth_role_var, create_mcp_server
+from loomind_bench.agent.mcp import create_mcp_server
 from loomind_bench.core.identity import Principal
 from loomind_bench.core.r6_store import BUDGET_CHANGES_BYTES, BUDGET_INDEX_BYTES, BUDGET_START_PACK_BYTES, measure_utf8_bytes
 from loomind_bench.web.server import create_app
@@ -181,9 +181,6 @@ def test_r6_http_and_mcp_e2e(tmp_path):
 
     # Verify MCP tool handlers directly (loomind_workflow + loomind_work + extended loomind_claim)
     mcp = create_mcp_server(db, cfg, r5_store=r5, r6_store=app.state.r6)
-    auth_role_var.set("write")
-    auth_actor_var.set("mcp-tester")
-    auth_principal_var.set(owner)
     assert hasattr(mcp, "_tool_manager") or hasattr(mcp, "call_tool")
 
 

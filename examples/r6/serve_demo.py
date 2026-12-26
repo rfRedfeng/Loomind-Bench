@@ -16,7 +16,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import uvicorn
 
-from examples.r6.r6_workspace import DUAL_DISPLAY_GRAPH, build_r6_workspace
+from examples.r6.r6_workspace import DUAL_DISPLAY_ARCHITECTURE, DUAL_DISPLAY_GRAPH, build_r6_workspace
 from loomind_bench.core.identity import Principal
 from loomind_bench.web.server import create_app
 
@@ -46,6 +46,7 @@ def main() -> None:
     gm = Principal("agent:gemini", "agent", frozenset({"read", "write"}), frozenset({"*"}), "bearer", "Gemini")
 
     graph = json.loads(json.dumps(DUAL_DISPLAY_GRAPH))
+    graph["architecture"] = DUAL_DISPLAY_ARCHITECTURE
     offsets = {"F01": 2, "F02": 4, "F03": 5, "F04": 3, "V01": 24, "D01": 27}
     for t in graph["tasks"]:
         t["due"] = _iso_offset(offsets.get(t["id"], 6))
@@ -71,18 +72,51 @@ def main() -> None:
     dp = r6.propose_workflow("tempo-note", "practice-check", gm, expected_revision=0, graph=tempo_wf)
     assert r6.approve_draft(dp["draft_id"], owner)["ok"]
 
-    # Three parallel active runs (Codex 01 live, Claude Code unmonitored, Gemini live)
+    # Strict 6-state demo:
+    # - F01: working (claimed then explicitly reported progress with heartbeat)
+    # - F03: claimed (claimed, NOT yet reported start — must display blue, NOT green!)
+    # - P08: unknown (claimed + started with heartbeat, then silent past threshold)
     now = time.time()
     r6.claim_task("ink-frame", "F01", c1, workflow_id="dual-display", instance_id="s1",
                   note="复测断连后的重试和回执", heartbeat_enabled=True, ttl_min=240, now_ts=now - 38 * 60)
+    r6.progress_task("ink-frame", "F01", "重构断连重试与回执状态机", c1, workflow_id="dual-display", instance_id="s1",
+                     state="working", now_ts=now - 32 * 60)
     r6.renew_task("ink-frame", "F01", c1, workflow_id="dual-display", instance_id="s1",
                   ttl_min=240, heartbeat=True, now_ts=now - 30)
     r6.claim_task("ink-frame", "F03", cc, workflow_id="dual-display", instance_id="s2",
-                  note="对照横屏与竖屏的安全区域", heartbeat_enabled=False, ttl_min=240, now_ts=now - 83 * 60)
+                  note="对照横屏与竖屏的安全区域", heartbeat_enabled=False, ttl_min=240, now_ts=now - 18 * 60)
     r6.claim_task("tempo-note", "P08", gm, workflow_id="practice-check", instance_id="s3",
-                  note="检查节拍按钮与操作间距", heartbeat_enabled=True, ttl_min=240, now_ts=now - 18 * 60)
-    r6.renew_task("tempo-note", "P08", gm, workflow_id="practice-check", instance_id="s3",
-                  ttl_min=240, heartbeat=True, now_ts=now - 45)
+                  note="检查节拍按钮与操作间距", heartbeat_enabled=True, ttl_min=240, now_ts=now - 45 * 60)
+    r6.progress_task("tempo-note", "P08", "已测量 390px 宽度按钮间距", gm, workflow_id="practice-check", instance_id="s3",
+                     state="working", now_ts=now - 40 * 60)
+    # Seed a personal schedule entry and an open decision so Overview & Unified Schedule show all sources
+    try:
+        from loomind_bench.core.operations import OperationService
+        ops = OperationService(db)
+        ops.execute("schedules", {
+            "operation": "create",
+            "request_id": "demo-sched-1",
+            "expected_revision": 0,
+            "data": {
+                "date": datetime.now(TZ).date().isoformat(),
+                "time": "16:30",
+                "title": "评审双屏安全区域样图",
+                "note": "核对横屏与竖屏边距",
+            },
+        }, owner)
+        ops.execute("decisions", {
+            "operation": "create",
+            "request_id": "demo-dec-1",
+            "data": {
+                "project_slug": "ink-frame",
+                "question": "双屏裁切默认留白采用 8px 还是 12px？",
+                "options": ["默认 8px（内容更紧凑）", "默认 12px（阅读更舒展）"],
+                "evidence": "F03 已在两种分辨率下生成样图对比",
+                "blocking": False,
+            },
+        }, owner)
+    except Exception:
+        pass
 
     # Task message explaining F01 <-> F04 conflict
     r6.send_message(

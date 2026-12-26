@@ -90,6 +90,35 @@ export type R5Home = {
   scene?: R5Scene;
   can_write?: boolean;
   can_manage_site?: boolean;
+  all_projects?: Array<{
+    slug: string; name: string; status: string; domain: string; owner: string;
+    brief_short: string; current_step: string; due_delivery: string;
+    image_url: string; is_main: boolean; doc_review_pending: boolean;
+  }>;
+  total_projects?: number;
+  decisions_open?: Array<{
+    id: string; project_slug: string; project_label: string;
+    question: string; blocking: boolean; evidence: string; options: string[];
+  }>;
+  recent_events?: Array<{
+    slug: string; kind: string; actor: string; summary: string; created_at: string;
+  }>;
+  ideas_recent?: Array<{
+    slug: string; title: string; stage: string; summary: string; project_slug: string; updated_at: string;
+  }>;
+  collab_summary?: {
+    state_counts: Record<string, number>;
+    active_run_count: number;
+    conflict_count: number;
+    draft_count: number;
+    handoff_available_count: number;
+    conflicts: Array<{ project_slug: string; workflow_id: string; task_id: string; task_title: string; scope: string; held_by_task: string }>;
+    pending_submissions: Array<{ project_slug: string; project_name: string; workflow_id: string; task_id: string; title: string }>;
+  };
+  upcoming_schedule?: Array<{
+    id: string; date: string; time: string; title: string; source_kind?: string; kind: string;
+    project_slug: string; project_name: string; target_route?: string; at_risk?: boolean;
+  }>;
 };
 
 export type R5ContentBlock = { id: string; kind: string; text: string; number: number | null };
@@ -139,7 +168,16 @@ export type R5Project = {
   project: {
     slug: string; name: string; status: string; domain: string; what: string;
     path: string; deadline: string; updated_at: string; is_main: boolean;
+    doing?: string; next?: string; parent_slug?: string;
   };
+  parent?: { slug: string; name: string } | null;
+  children?: Array<{ slug: string; name: string; status: string; doing: string; deadline: string }>;
+  blocks?: Array<{
+    title?: string; kind?: string; markdown?: string; text?: string;
+    items?: Array<{ label?: string; text?: string; status?: string; done?: boolean; detail?: string; evidence?: string }>;
+  }>;
+  actions?: Array<{ id?: string; text?: string; title?: string; status?: string; done?: boolean }>;
+  recent?: Array<{ kind?: string; actor?: string; actor_label?: string; summary?: string; created_at?: string; detail?: string }>;
   content: {
     owner: string; tagline: string;
     overview: { markdown: string; updated_at: string; revision: number; legacy: boolean };
@@ -155,7 +193,7 @@ export type R5Project = {
   evidence: EvidenceItem[];
   documents: DocumentSummary[];
   milestones: { date: string; label: string; status: string }[];
-  decisions: { id?: string; slug?: string; question: string; options?: string[]; evidence?: string; impact?: string; blocking?: boolean }[];
+  decisions: { id?: string; slug?: string; question: string; options?: string[]; evidence?: string; impact?: string; blocking?: boolean; status?: string; resolution?: string; revision?: number }[];
   issues: { title: string; status?: string; detail?: string; evidence?: string }[];
   resources: { name?: string; kind?: string; path?: string; value?: string }[];
   progress: { date: string; text: string }[];

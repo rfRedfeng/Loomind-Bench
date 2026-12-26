@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loomind_bench"
-version = "2.0.0"
+version = "2.1.0rc1"
 description = "Loomind dynamic workspace and MCP server for humans and AI agents"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -12,7 +12,7 @@ dependencies = [
     "fastapi>=0.110",
     "uvicorn>=0.29",
     "pydantic>=2.0",
-    "mcp>=2.0.0",
+    "mcp>=1.26,<3",
     "sse-starlette>=3.0.0",
     "python-multipart>=0.0.9",
     "babel>=2.12",
@@ -34,7 +34,7 @@ where = ["."]
 include = ["loomind*"]
 
 [tool.setuptools.package-data]
-loomind_bench = ["webdist/**/*", "page_system/component-manifest.json", "page_system/pages/*/*.json", "page_system/themes/*.json", "i18n/locales/**/*"]
+loomind_bench = ["webdist/**/*", "page_system/component-manifest.json", "page_system/r5-templates.json", "page_system/pages/*/*.json", "page_system/themes/*.json", "i18n/locales/**/*"]
 
 [tool.setuptools.data-files]
 "share/loomind-bench/collectors" = ["plugins/collector_sdk.py"]

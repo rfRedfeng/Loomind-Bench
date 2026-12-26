@@ -406,7 +406,10 @@ class BuilderService:
                                     "workflows": wfs,
                                     "capabilities": caps,
                                     "auth_version": str(av_row["value"]) if av_row else "1",
-                                    "tools": ["loomind_workflow", "loomind_work"],
+                                    "tools": ["loomind_workflow", "loomind_work", "loomind_register"],
+                                    "bindings": ["ProjectArchitecture", "WorkflowGraph", "task_ref_field"],
+                                    "start": "loomind_work plan → resume_pack → preflight → claim",
+                                    "design": "loomind_workflow architecture / describe",
                                 }
                 return res
             except OrganizationError as exc:
